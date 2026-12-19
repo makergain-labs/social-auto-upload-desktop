@@ -1,6 +1,18 @@
-import { useState } from "react";
-import { motion } from "framer-motion";
-import { AlertTriangle, Check, CheckCircle2, Send, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Film,
+  ImagePlus,
+  Loader2,
+  Send,
+  ShieldCheck,
+  UploadCloud,
+  X,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,8 +24,38 @@ import {
   sauApi,
   type Account,
   type AccountGroup,
+  type MediaFileInfo,
   type PreflightResult,
 } from "@/lib/api";
+
+type CoverRatioKey = "16:9" | "4:3" | "3:4";
+
+const COVER_SLOTS: Array<{ key: CoverRatioKey; label: string; hint: string }> = [
+  { key: "16:9", label: "16:9 横版", hint: "B 站 / YouTube" },
+  { key: "4:3", label: "4:3 标准", hint: "抖音横版 / B 站" },
+  { key: "3:4", label: "3:4 竖版", hint: "抖音 / 视频号 / 快手" },
+];
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function detectImageRatio(file: File): Promise<{ ratioKey: CoverRatioKey; previewUrl: string }> {
+  return new Promise((resolve) => {
+    const previewUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const r = img.naturalWidth / Math.max(1, img.naturalHeight);
+      const ratioKey: CoverRatioKey = r >= 1.55 ? "16:9" : r >= 1.1 ? "4:3" : "3:4";
+      resolve({ ratioKey, previewUrl });
+    };
+    img.onerror = () => resolve({ ratioKey: "16:9", previewUrl });
+    img.src = previewUrl;
+  });
+}
 
 export function PublishComposer({
   groups,
@@ -26,23 +68,134 @@ export function PublishComposer({
 }) {
   const [videoPath, setVideoPath] = useState("");
   const [videoSha, setVideoSha] = useState("");
+  const [videoMeta, setVideoMeta] = useState<MediaFileInfo | null>(null);
+  const [covers, setCovers] = useState<
+    Partial<Record<CoverRatioKey, { path: string; name: string; previewUrl?: string }>>
+  >({});
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [tags, setTags] = useState("");
-  const [cover169, setCover169] = useState("");
-  const [cover34, setCover34] = useState("");
   const [scheduledAt, setScheduledAt] = useState("");
   const [aiDeclaration, setAiDeclaration] = useState(false);
   const [dryRun, setDryRun] = useState(true);
   const [allowHighRisk, setAllowHighRisk] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [preflight, setPreflight] = useState<PreflightResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [ingesting, setIngesting] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [showManualPaths, setShowManualPaths] = useState(false);
+
+  const mainInputRef = useRef<HTMLInputElement | null>(null);
+  const coverInputRefs = useRef<Partial<Record<CoverRatioKey, HTMLInputElement | null>>>({});
 
   const hasXiaohongshu = selectedIds.some(
     (id) => accounts.find((a) => a.id === id)?.platform === "xiaohongshu",
   );
-  const [preflight, setPreflight] = useState<PreflightResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+
+  const buildCoverMap = useCallback((): Record<string, string> => {
+    const map: Record<string, string> = {};
+    for (const slot of COVER_SLOTS) {
+      const p = covers[slot.key]?.path?.trim();
+      if (p) map[slot.key] = p;
+    }
+    return map;
+  }, [covers]);
+
+  const applyVideoInfo = useCallback((info: MediaFileInfo) => {
+    setVideoMeta(info);
+    setVideoPath(info.path);
+    setVideoSha(info.sha256);
+    setTitle((prev) => (prev.trim() ? prev : info.suggested_title));
+  }, []);
+
+  const handleBrowserFiles = useCallback(
+    async (files: FileList | File[], forcedCoverSlot?: CoverRatioKey) => {
+      const list = Array.from(files);
+      if (list.length === 0) return;
+      setError(null);
+      setIngesting(true);
+      try {
+        for (const file of list) {
+          const info = await sauApi.intakeMediaFile(file);
+          if (forcedCoverSlot || info.kind === "image" || file.type.startsWith("image/")) {
+            const { ratioKey, previewUrl } = await detectImageRatio(file);
+            const targetKey = forcedCoverSlot ?? ratioKey;
+            setCovers((prev) => {
+              const old = prev[targetKey]?.previewUrl;
+              if (old) URL.revokeObjectURL(old);
+              return {
+                ...prev,
+                [targetKey]: { path: info.path, name: info.filename, previewUrl },
+              };
+            });
+          } else {
+            applyVideoInfo(info);
+          }
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setIngesting(false);
+      }
+    },
+    [applyVideoInfo],
+  );
+
+  // Native Tauri v2 zero-copy drag-and-drop (safe dynamic import so browser dev never breaks)
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    let unlisten: (() => void) | undefined;
+    import("@tauri-apps/api/webview")
+      .then(({ getCurrentWebview }) =>
+        getCurrentWebview().onDragDropEvent(async (event) => {
+          if (event.payload.type === "over" || event.payload.type === "enter") {
+            setIsDragging(true);
+          } else if (event.payload.type === "leave") {
+            setIsDragging(false);
+          } else if (event.payload.type === "drop") {
+            setIsDragging(false);
+            setIngesting(true);
+            setError(null);
+            try {
+              for (const path of event.payload.paths) {
+                const info = await sauApi.inspectLocalMedia(path);
+                if (info.kind === "image") {
+                  setCovers((prev) => {
+                    const slot: CoverRatioKey = !prev["16:9"]
+                      ? "16:9"
+                      : !prev["3:4"]
+                        ? "3:4"
+                        : "4:3";
+                    return { ...prev, [slot]: { path: info.path, name: info.filename } };
+                  });
+                } else {
+                  applyVideoInfo(info);
+                }
+              }
+            } catch (err) {
+              setError(err instanceof Error ? err.message : String(err));
+            } finally {
+              setIngesting(false);
+            }
+          }
+        }),
+      )
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [applyVideoInfo]);
+
+  const toggleAccount = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
 
   const selectByGroup = (group: AccountGroup) => {
     const excluded = new Set(group.excluded_platforms ?? []);
@@ -63,14 +216,11 @@ export function PublishComposer({
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    const coverMap: Record<string, string> = {};
-    if (cover169.trim()) coverMap["16:9"] = cover169.trim();
-    if (cover34.trim()) coverMap["3:4"] = cover34.trim();
     const res = await sauApi.validateBatch({
       title: title.trim(),
       description: description.trim(),
       tags: tagList,
-      cover_map: coverMap,
+      cover_map: buildCoverMap(),
       scheduled_at: scheduledAt.trim() || null,
       dry_run: dryRun,
       allow_high_risk_auto_publish: allowHighRisk,
@@ -79,16 +229,10 @@ export function PublishComposer({
     setPreflight(res);
   };
 
-  const toggleAccount = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!videoPath.trim()) return setError("请填写本地视频路径");
+    if (!videoPath.trim()) return setError("请拖入或选择视频文件");
     if (selectedIds.length === 0) return setError("请至少选择一个目标账号");
 
     const effectiveSha =
@@ -98,9 +242,6 @@ export function PublishComposer({
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    const coverMap: Record<string, string> = {};
-    if (cover169.trim()) coverMap["16:9"] = cover169.trim();
-    if (cover34.trim()) coverMap["3:4"] = cover34.trim();
 
     setSubmitting(true);
     try {
@@ -108,7 +249,7 @@ export function PublishComposer({
         title_hint: title.trim(),
         video_path: videoPath.trim(),
         video_sha256: effectiveSha,
-        cover_map: coverMap,
+        cover_map: buildCoverMap(),
         scheduled_at: scheduledAt.trim() || null,
         ai_declaration: aiDeclaration,
         dry_run: dryRun,
@@ -132,39 +273,260 @@ export function PublishComposer({
     }
   };
 
+  const clearVideo = () => {
+    setVideoMeta(null);
+    setVideoPath("");
+    setVideoSha("");
+  };
+
+  const clearCover = (key: CoverRatioKey) => {
+    setCovers((prev) => {
+      const old = prev[key]?.previewUrl;
+      if (old) URL.revokeObjectURL(old);
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">新建投稿</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          支持幂等键防重投、多画幅封面映射与可选 <code className="rounded bg-muted px-1 py-0.5 text-xs">dry_run</code> 演练模式。
+          直接把视频与封面拖进来即可自动计算 SHA-256 防重投并识别封面比例；也支持点击选取文件。
         </p>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>
-            <CardTitle>稿件信息</CardTitle>
+            <CardTitle>素材与稿件信息</CardTitle>
             <CardDescription>默认不勾选可选 AI 声明，避免普通实拍内容误标。</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-xs font-medium">视频文件路径 *</label>
-                <Input
-                  value={videoPath}
-                  onChange={(e) => setVideoPath(e.target.value)}
-                  placeholder="/path/to/video.mp4"
+          <CardContent className="space-y-5">
+            {/* Primary Drag & Drop Zone */}
+            <input
+              ref={mainInputRef}
+              type="file"
+              multiple
+              accept="video/*,image/*"
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) void handleBrowserFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+
+            <motion.div
+              animate={isDragging ? { scale: 1.01 } : { scale: 1 }}
+              transition={{ type: "spring", stiffness: 420, damping: 28 }}
+              onClick={() => mainInputRef.current?.click()}
+              onDragEnter={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDragging(true);
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDragging(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (e.currentTarget === e.target) setIsDragging(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDragging(false);
+                if (e.dataTransfer.files?.length) {
+                  void handleBrowserFiles(e.dataTransfer.files);
+                }
+              }}
+              className={`group relative cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition-all ${
+                isDragging
+                  ? "border-[var(--brand)] bg-[var(--brand)]/5 shadow-[0_0_0_4px_color-mix(in_oklch,var(--brand)_14%,transparent)]"
+                  : videoPath
+                    ? "border-emerald-300/80 bg-emerald-50/40 dark:border-emerald-900 dark:bg-emerald-950/20"
+                    : "border-border bg-surface-subtle/60 hover:border-foreground/30 hover:bg-surface-subtle"
+              }`}
+            >
+              <AnimatePresence mode="wait">
+                {ingesting ? (
+                  <motion.div
+                    key="loading"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="flex flex-col items-center gap-2 py-2"
+                  >
+                    <Loader2 className="h-7 w-7 animate-spin text-[var(--brand)]" />
+                    <div className="text-sm font-medium">正在读取文件并计算 SHA-256...</div>
+                  </motion.div>
+                ) : videoMeta ? (
+                  <motion.div
+                    key="ready"
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    className="flex flex-wrap items-center justify-between gap-3 text-left"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                        <Film className="h-5 w-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium">{videoMeta.filename}</div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                          <span>{formatBytes(videoMeta.size_bytes)}</span>
+                          <span className="font-mono">SHA256 {videoMeta.sha256.slice(0, 12)}...</span>
+                          <Badge variant="success">已就绪</Badge>
+                        </div>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        clearVideo();
+                      }}
+                      title="移除视频"
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="empty"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="flex flex-col items-center gap-2 py-2"
+                  >
+                    <motion.div
+                      animate={isDragging ? { y: -4 } : { y: 0 }}
+                      className="flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-card shadow-xs"
+                    >
+                      <UploadCloud className="h-5 w-5 text-foreground" />
+                    </motion.div>
+                    <div className="text-sm font-medium">
+                      {isDragging ? "松开即可导入视频 / 封面" : "拖入视频或封面图片到这里，或点击选择"}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      支持同时拖入 MP4 / MOV 与多比例封面（JPG / PNG / WebP），自动计算防重投指纹
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+
+            {/* Multi-ratio Cover Drop Slots */}
+            <div className="grid gap-3 sm:grid-cols-3">
+              {COVER_SLOTS.map((slot) => {
+                const entry = covers[slot.key];
+                return (
+                  <div
+                    key={slot.key}
+                    onClick={() => coverInputRefs.current[slot.key]?.click()}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (e.dataTransfer.files?.length) {
+                        void handleBrowserFiles(e.dataTransfer.files, slot.key);
+                      }
+                    }}
+                    className="group relative flex h-24 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-lg border border-dashed border-border bg-surface-subtle/50 px-2 text-center transition-colors hover:border-foreground/30"
+                  >
+                    <input
+                      ref={(el) => {
+                        coverInputRefs.current[slot.key] = el;
+                      }}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files) void handleBrowserFiles(e.target.files, slot.key);
+                        e.target.value = "";
+                      }}
+                    />
+                    {entry ? (
+                      <>
+                        {entry.previewUrl ? (
+                          <img
+                            src={entry.previewUrl}
+                            alt={slot.label}
+                            className="absolute inset-0 h-full w-full object-cover opacity-90"
+                          />
+                        ) : null}
+                        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/55 px-2 py-1 text-[10px] text-white backdrop-blur-[2px]">
+                          <span className="truncate">{slot.label} · {entry.name}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              clearCover(slot.key);
+                            }}
+                            className="ml-1 rounded p-0.5 hover:bg-white/20"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <ImagePlus className="mb-1 h-4 w-4 text-muted-foreground group-hover:text-foreground" />
+                        <div className="text-[11px] font-medium">{slot.label}</div>
+                        <div className="text-[10px] text-muted-foreground">{slot.hint}</div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Optional collapsible manual path override */}
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowManualPaths((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform ${showManualPaths ? "rotate-180" : ""}`}
                 />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-medium">视频 SHA-256（可选，幂等去重）</label>
-                <Input
-                  value={videoSha}
-                  onChange={(e) => setVideoSha(e.target.value)}
-                  placeholder="留空自动生成临时键"
-                />
-              </div>
+                手动输入本地路径 / SHA-256（高级）
+              </button>
+              <AnimatePresence>
+                {showManualPaths && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <Input
+                        value={videoPath}
+                        onChange={(e) => setVideoPath(e.target.value)}
+                        placeholder="/path/to/video.mp4"
+                      />
+                      <Input
+                        value={videoSha}
+                        onChange={(e) => setVideoSha(e.target.value)}
+                        placeholder="视频 SHA-256（留空自动生成）"
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
             <div>
@@ -172,7 +534,7 @@ export function PublishComposer({
               <Input
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="输入作品标题"
+                placeholder="拖入视频后自动填入文件名，可按需修改"
               />
             </div>
 
@@ -201,25 +563,6 @@ export function PublishComposer({
                   value={scheduledAt}
                   onChange={(e) => setScheduledAt(e.target.value)}
                   placeholder="2026-12-20T12:00:00Z"
-                />
-              </div>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-xs font-medium">横版封面 16:9（可选）</label>
-                <Input
-                  value={cover169}
-                  onChange={(e) => setCover169(e.target.value)}
-                  placeholder="/path/to/cover-16x9.jpg"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-medium">竖版封面 3:4（可选）</label>
-                <Input
-                  value={cover34}
-                  onChange={(e) => setCover34(e.target.value)}
-                  placeholder="/path/to/cover-3x4.jpg"
                 />
               </div>
             </div>
@@ -348,16 +691,11 @@ export function PublishComposer({
                   {error}
                 </p>
               )}
-              <Button
-                className="w-full"
-                type="button"
-                variant="outline"
-                onClick={handlePreflight}
-              >
+              <Button className="w-full" type="button" variant="outline" onClick={handlePreflight}>
                 <ShieldCheck className="h-3.5 w-3.5" />
                 执行平台规则预检
               </Button>
-              <Button className="w-full" type="submit" disabled={submitting}>
+              <Button className="w-full" type="submit" disabled={submitting || ingesting}>
                 <Send className="h-3.5 w-3.5" />
                 {submitting ? "正在提交..." : dryRun ? "提交演练批次" : "提交正式投稿"}
               </Button>

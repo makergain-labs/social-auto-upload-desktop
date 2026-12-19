@@ -78,6 +78,15 @@ export interface NotificationSettings {
   updated_at: string;
 }
 
+export interface MediaFileInfo {
+  path: string;
+  filename: string;
+  sha256: string;
+  size_bytes: number;
+  kind: "video" | "image" | "other";
+  suggested_title: string;
+}
+
 export interface PreflightResult {
   ok: boolean;
   accounts: Array<{
@@ -323,6 +332,34 @@ export const sauApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  inspectLocalMedia: (path: string) =>
+    apiRequest<MediaFileInfo>("/api/v1/media/inspect", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+  async intakeMediaFile(file: File): Promise<MediaFileInfo> {
+    const conn = await getDaemonConnection();
+    const res = await fetch(`http://${conn.host}:${conn.port}/api/v1/media/intake`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${conn.token}`,
+        "X-File-Name": encodeURIComponent(file.name),
+        "Content-Type": "application/octet-stream",
+      },
+      body: file,
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const payload = (await res.json()) as { detail?: string };
+        if (payload.detail) detail = payload.detail;
+      } catch {
+        // ignore non-JSON body
+      }
+      throw new Error(detail);
+    }
+    return (await res.json()) as MediaFileInfo;
+  },
   storage: () => apiRequest<StorageSummary>("/api/v1/system/storage"),
   pruneLogs: (retention_days = 7) =>
     apiRequest<{ deleted_log_files: number; deleted_job_log_rows: number; retention_days: number }>(

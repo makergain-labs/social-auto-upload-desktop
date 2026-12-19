@@ -1387,6 +1387,7 @@ class ControlPlaneService:
             "db_size_bytes": db_bytes,
             "profiles_dir": str(settings.profiles_dir),
             "logs_dir": str(settings.logs_dir),
+            "media_dir": str(settings.media_dir),
             "log_file_count": len(log_files),
             "log_files": log_files,
             "logs_size_bytes": log_bytes,

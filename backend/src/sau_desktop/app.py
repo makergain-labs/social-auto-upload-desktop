@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import signal
 import threading
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -107,6 +111,7 @@ def create_app(
         ensure_secure_dir(settings.home_dir, mode=0o700)
         ensure_secure_dir(settings.profiles_dir, mode=0o700)
         ensure_secure_dir(settings.logs_dir, mode=0o700)
+        ensure_secure_dir(settings.media_dir, mode=0o700)
         setup_file_logging(settings.logs_dir)
         db = Database(settings.db_path)
         db.init_schema()
@@ -435,6 +440,85 @@ def create_app(
             message=message or ("登录成功" if ok else "登录未完成"),
             events=events,
         )
+
+    VIDEO_EXTS = frozenset({".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"})
+    IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
+
+    def _classify_media(filename: str) -> str:
+        ext = Path(filename).suffix.lower()
+        if ext in VIDEO_EXTS:
+            return "video"
+        if ext in IMAGE_EXTS:
+            return "image"
+        return "other"
+
+    def _sanitize_media_name(raw_name: str) -> str:
+        decoded = unquote(raw_name or "").replace("\\", "/")
+        base = Path(decoded).name.strip()
+        if not base or base in (".", ".."):
+            return "upload.bin"
+        cleaned = re.sub(r"[\x00-\x1f\x7f<>:\"/\\|?*]", "_", base)
+        return cleaned[:160] or "upload.bin"
+
+    @app.post("/api/v1/media/inspect")
+    def inspect_media(body: dict[str, Any]) -> dict[str, Any]:
+        raw_path = str(body.get("path") or "").strip()
+        if not raw_path:
+            raise ValueError("path must not be empty")
+        target = Path(raw_path).expanduser().resolve()
+        if not target.is_file():
+            raise ValueError(f"File not found: {target}")
+        hasher = hashlib.sha256()
+        total = 0
+        with target.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(65536), b""):
+                hasher.update(chunk)
+                total += len(chunk)
+        return {
+            "path": str(target),
+            "filename": target.name,
+            "sha256": hasher.hexdigest(),
+            "size_bytes": total,
+            "kind": _classify_media(target.name),
+            "suggested_title": target.stem[:80],
+        }
+
+    @app.post("/api/v1/media/intake")
+    async def intake_media(request: Request) -> dict[str, Any]:
+        raw_name = request.headers.get("x-file-name", "")
+        safe_name = _sanitize_media_name(raw_name)
+        media_dir = ensure_secure_dir(request.app.state.settings.media_dir, mode=0o700)
+        tmp_path = media_dir / f".intake.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        hasher = hashlib.sha256()
+        total = 0
+        try:
+            with tmp_path.open("wb") as out:
+                async for chunk in request.stream():
+                    if not chunk:
+                        continue
+                    out.write(chunk)
+                    hasher.update(chunk)
+                    total += len(chunk)
+            if total == 0:
+                tmp_path.unlink(missing_ok=True)
+                raise ValueError("Uploaded file is empty")
+            digest = hasher.hexdigest()
+            final_path = media_dir / f"{digest[:12]}_{safe_name}"
+            if os.name != "nt":
+                os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, final_path)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        stem = Path(safe_name).stem[:80]
+        return {
+            "path": str(final_path.resolve()),
+            "filename": safe_name,
+            "sha256": digest,
+            "size_bytes": total,
+            "kind": _classify_media(safe_name),
+            "suggested_title": stem,
+        }
 
     @app.post("/api/v1/batches/validate")
     def validate_batch(request: Request, body: BatchValidateRequest) -> dict[str, Any]:

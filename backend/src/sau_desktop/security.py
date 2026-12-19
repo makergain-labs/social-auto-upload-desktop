@@ -125,7 +125,7 @@ class LocalSecurityMiddleware:
                         (b"access-control-allow-origin", origin_header.encode("latin-1")),
                         (
                             b"access-control-allow-headers",
-                            b"Authorization, Content-Type",
+                            b"Authorization, Content-Type, X-File-Name",
                         ),
                         (
                             b"access-control-allow-methods",
