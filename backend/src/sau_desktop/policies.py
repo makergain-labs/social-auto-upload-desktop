@@ -45,6 +45,7 @@ class PlatformPolicy:
     schedule_minute_step: int | None = None
     schedule_max_calendar_months: int | None = None
     disallow_bare_urls_in_desc: bool = False
+    auto_publish_enabled: bool = True
     risk_level: str = "normal"  # "normal" | "high"
     min_interval_seconds: int = 30 * 60
     max_per_24h: int = 6
@@ -101,10 +102,11 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         required_covers=("landscape_4_3",),
         schedule_min_lead_seconds=3600,
         schedule_max_lead_seconds=14 * 86400,
+        auto_publish_enabled=False,
         risk_level="high",
         min_interval_seconds=3 * 3600,
         max_per_24h=2,
-        notes="高风控平台：建议开启拟人化节律、降低频次（间隔 >=3h，日发 <=2）并人工复核。",
+        notes="默认禁止自动发布以保护主号（上游 #188/#289 及 Awesome 实测均有封禁/限发风险）；仅支持 dry_run 演练或显式高风险解锁。",
     ),
     "kuaishou": PlatformPolicy(
         key="kuaishou",
@@ -164,6 +166,40 @@ def normalize_platform_title(platform: str, title: str) -> str:
     return text
 
 
+def sanitize_tencent_short_title(short_title: str | None) -> str | None:
+    """Normalize optional Channels short title (PR #292 & PR #297).
+
+    Returns None when omitted or blank so callers NEVER auto-derive a short title
+    from the main title (which triggers platform special-character rejections).
+    """
+    if short_title is None:
+        return None
+    cleaned = str(short_title).strip()
+    if not cleaned:
+        return None
+    cleaned = cleaned.translate(
+        str.maketrans(
+            {
+                "「": "“",
+                "」": "”",
+                "『": "“",
+                "』": "”",
+                ",": " ",
+                "，": " ",
+                "\u200b": None,
+            }
+        )
+    )
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) < 6 or len(cleaned) > 16:
+        raise ValueError(f"视频号短标题需为 6~16 个字符（当前 {len(cleaned)} 字符）")
+    if not TENCENT_SHORT_TITLE_ALLOWED.fullmatch(cleaned):
+        raise ValueError("视频号短标题包含不支持的特殊符号")
+    return cleaned
+
+
 def plan_covers_for_platform(platform: str, cover_map: dict[str, str] | None) -> dict[str, Any]:
     """Resolve optimal cover slot mapping and fallbacks for a target platform."""
     key = platform.strip().lower()
@@ -210,12 +246,19 @@ def validate_publish_payload(
     tags: list[str] | None = None,
     scheduled_at: str | None = None,
     cover_map: dict[str, str] | None = None,
+    allow_high_risk: bool = False,
+    dry_run: bool = False,
     now: datetime | None = None,
 ) -> dict[str, list[str]]:
     """Run pre-flight policy checks and return blocking errors and soft warnings."""
     policy = get_platform_policy(platform)
     errors: list[str] = []
     warnings: list[str] = []
+
+    if not policy.auto_publish_enabled and not dry_run and not allow_high_risk:
+        errors.append(
+            f"{policy.label}默认禁止自动发布以保护主号防风控；请改用演练模式（dry_run）或显式勾选高风险解锁后再提交"
+        )
 
     clean_title = normalize_platform_title(policy.key, title)
     clean_desc = str(description or "").strip()

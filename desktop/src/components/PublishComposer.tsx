@@ -34,7 +34,12 @@ export function PublishComposer({
   const [scheduledAt, setScheduledAt] = useState("");
   const [aiDeclaration, setAiDeclaration] = useState(false);
   const [dryRun, setDryRun] = useState(true);
+  const [allowHighRisk, setAllowHighRisk] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  const hasXiaohongshu = selectedIds.some(
+    (id) => accounts.find((a) => a.id === id)?.platform === "xiaohongshu",
+  );
   const [preflight, setPreflight] = useState<PreflightResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -67,6 +72,8 @@ export function PublishComposer({
       tags: tagList,
       cover_map: coverMap,
       scheduled_at: scheduledAt.trim() || null,
+      dry_run: dryRun,
+      allow_high_risk_auto_publish: allowHighRisk,
       account_ids: selectedIds,
     });
     setPreflight(res);
@@ -105,6 +112,7 @@ export function PublishComposer({
         scheduled_at: scheduledAt.trim() || null,
         ai_declaration: aiDeclaration,
         dry_run: dryRun,
+        allow_high_risk_auto_publish: allowHighRisk,
         jobs: selectedIds.map((account_id) => ({
           account_id,
           payload: {
@@ -291,6 +299,21 @@ export function PublishComposer({
                 </div>
                 <Switch checked={aiDeclaration} onCheckedChange={setAiDeclaration} />
               </div>
+              {hasXiaohongshu && !dryRun && (
+                <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  <div className="flex items-center gap-1.5 font-medium">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>小红书防风控保护已开启</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed opacity-90">
+                    上游 #188/#289 与实测均有封禁/限发风险，默认禁止自动发布。仅在明确知晓风险时解锁。
+                  </p>
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-[11px] font-medium">我已了解风险，解锁本次自动发布</span>
+                    <Switch checked={allowHighRisk} onCheckedChange={setAllowHighRisk} />
+                  </div>
+                </div>
+              )}
               {preflight && (
                 <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-[11px]">
                   <div className="flex items-center gap-1.5 font-medium">

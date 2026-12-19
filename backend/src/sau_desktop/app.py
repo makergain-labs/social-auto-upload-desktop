@@ -445,6 +445,8 @@ def create_app(
             tags=body.tags,
             cover_map=body.cover_map,
             scheduled_at=body.scheduled_at,
+            dry_run=body.dry_run,
+            allow_high_risk=body.allow_high_risk_auto_publish,
             account_ids=body.account_ids,
         )
 
@@ -494,6 +496,7 @@ def create_app(
             cover_map=body.cover_map,
             scheduled_at=body.scheduled_at,
             ai_declaration=body.ai_declaration,
+            allow_high_risk_auto_publish=body.allow_high_risk_auto_publish,
             initial_status=JobStatus(body.initial_status),
             jobs_spec=jobs_spec,
         )

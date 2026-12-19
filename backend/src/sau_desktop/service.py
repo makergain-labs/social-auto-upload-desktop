@@ -283,8 +283,11 @@ class ControlPlaneService:
         gid = group_id or _new_id("grp")
         now = _utc_now()
         tags_json = json.dumps(default_tags or [], ensure_ascii=False)
+        effective_excluded = (
+            ["xiaohongshu"] if excluded_platforms is None else excluded_platforms
+        )
         excl_json = json.dumps(
-            [p.strip().lower() for p in (excluded_platforms or []) if p.strip()],
+            [p.strip().lower() for p in effective_excluded if p.strip()],
             ensure_ascii=False,
         )
         with self.db.transaction() as conn:
@@ -596,6 +599,7 @@ class ControlPlaneService:
         cover_map: dict[str, str] | None = None,
         scheduled_at: str | None = None,
         ai_declaration: bool = False,
+        allow_high_risk_auto_publish: bool = False,
         initial_status: JobStatus = JobStatus.QUEUED,
     ) -> dict[str, Any]:
         if initial_status not in (JobStatus.DRAFT, JobStatus.VALIDATING, JobStatus.QUEUED):
@@ -617,7 +621,8 @@ class ControlPlaneService:
             prepared_jobs: list[tuple[str, str, str, str, str]] = []
             for spec in jobs_spec:
                 account_id = str(spec["account_id"]).strip()
-                platform = str(spec.get("platform", "")).strip().lower()
+                raw_plat = spec.get("platform")
+                platform = str(raw_plat).strip().lower() if raw_plat else ""
                 payload = spec.get("payload") or {}
                 if not isinstance(payload, dict):
                     raise ValueError("job payload must be a JSON object")
@@ -629,6 +634,15 @@ class ControlPlaneService:
                     raise NotFoundError(f"Account not found: {account_id}")
                 if not platform:
                     platform = str(acc_row["platform"]).lower()
+
+                policy = get_platform_policy(platform)
+                is_dry_run = bool(payload.get("dry_run", False))
+                is_unlocked = bool(allow_high_risk_auto_publish or payload.get("allow_high_risk_auto_publish", False))
+                if not policy.auto_publish_enabled and not is_dry_run and not is_unlocked:
+                    raise ValueError(
+                        f"{policy.label}默认禁止自动发布以保护主号防风控；"
+                        "请使用 dry_run 演练模式或显式设置 allow_high_risk_auto_publish=true"
+                    )
 
                 idem_key = compute_idempotency_key(video_sha256, account_id, platform, payload)
                 if idem_key in seen_keys_in_batch:
@@ -1225,6 +1239,8 @@ class ControlPlaneService:
         tags: list[str] | None = None,
         cover_map: dict[str, str] | None = None,
         scheduled_at: str | None = None,
+        dry_run: bool = False,
+        allow_high_risk: bool = False,
         account_ids: list[str],
     ) -> dict[str, Any]:
         results: list[dict[str, Any]] = []
@@ -1242,6 +1258,8 @@ class ControlPlaneService:
                 tags=tags,
                 scheduled_at=scheduled_at,
                 cover_map=cover_map,
+                allow_high_risk=allow_high_risk,
+                dry_run=dry_run,
                 now=now,
             )
             policy = get_platform_policy(platform)

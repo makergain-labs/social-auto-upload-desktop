@@ -9,6 +9,12 @@ dependencies = [
     "pydantic>=2.9.0",
 ]
 
+[project.optional-dependencies]
+# PR #308: patchright >=1.64.4 fixes Douyin CSP blob: Worker 0% hang
+engine = [
+    "patchright>=1.64.4",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.3.0",

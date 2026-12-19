@@ -87,6 +87,12 @@ def _build_parser() -> argparse.ArgumentParser:
     pub_p.add_argument("--ai-declaration", action="store_true")
     pub_p.add_argument("--scheduled-at", default=None, help="ISO-8601 UTC scheduled publish time")
     pub_p.add_argument("--dry-run", action="store_true")
+    pub_p.add_argument(
+        "--allow-high-risk",
+        action="store_true",
+        dest="allow_high_risk",
+        help="Explicitly unlock auto-publish for high-risk platforms (e.g. xiaohongshu)",
+    )
 
     bat_p = sub.add_parser("batches", help="Inspect or retry publish batches")
     bat_sub = bat_p.add_subparsers(dest="batches_cmd", required=True)
@@ -226,6 +232,7 @@ def main(argv: list[str] | None = None) -> None:
                     "scheduled_at": args.scheduled_at,
                     "ai_declaration": bool(args.ai_declaration),
                     "dry_run": bool(args.dry_run),
+                    "allow_high_risk_auto_publish": bool(args.allow_high_risk),
                     "jobs": jobs,
                 }
             )

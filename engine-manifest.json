@@ -4,6 +4,8 @@
   "upstream_repo": "https://github.com/dreammis/social-auto-upload",
   "upstream_ref": "main",
   "upstream_commit": "pinned-in-release-ci",
+  "min_patchright_version": "1.64.4",
+  "adopted_upstream_prs": [292, 293, 294, 297, 308, 309, 315, 318, 323, 326, 327, 328, 330, 334, 335],
   "tested_chrome_major_range": [120, 145],
   "platforms": {
     "douyin": {
@@ -22,7 +24,9 @@
       "display_name": "小红书",
       "login_url": "https://creator.xiaohongshu.com/login",
       "creator_url": "https://creator.xiaohongshu.com/publish/publish",
-      "supported_in_v01": true
+      "supported_in_v01": true,
+      "auto_publish_enabled": false,
+      "risk_level": "high"
     },
     "tencent": {
       "display_name": "视频号",

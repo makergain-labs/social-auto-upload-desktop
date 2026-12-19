@@ -34,7 +34,7 @@ class AccountGroupCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     default_tags: list[str] = Field(default_factory=list)
     default_ai_declaration: bool = False
-    excluded_platforms: list[str] = Field(default_factory=list)
+    excluded_platforms: list[str] = Field(default_factory=lambda: ["xiaohongshu"])
 
 
 class AccountGroupUpdateRequest(BaseModel):
@@ -98,6 +98,7 @@ class BatchCreateRequest(BaseModel):
     scheduled_at: str | None = None
     ai_declaration: bool = False
     dry_run: bool = False
+    allow_high_risk_auto_publish: bool = False
     initial_status: Literal["draft", "validating", "queued"] = "queued"
     jobs: list[JobSpecRequest] = Field(min_length=1)
 
@@ -207,6 +208,8 @@ class BatchValidateRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
     cover_map: dict[str, str] = Field(default_factory=dict)
     scheduled_at: str | None = None
+    dry_run: bool = False
+    allow_high_risk_auto_publish: bool = False
     account_ids: list[str] = Field(min_length=1)
 
 

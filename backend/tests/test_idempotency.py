@@ -103,6 +103,7 @@ def test_retry_failed_in_batch_only_retries_failed_and_skips_success_unknown(
                 {"account_id": acc_bili["id"], "platform": "bilibili", "payload": {"title": "T"}},
                 {"account_id": acc_xhs["id"], "platform": "xiaohongshu", "payload": {"title": "T"}},
             ],
+            allow_high_risk_auto_publish=True,
             initial_status=JobStatus.QUEUED,
         )
         by_plat = {j["platform"]: j["id"] for j in batch["jobs"]}

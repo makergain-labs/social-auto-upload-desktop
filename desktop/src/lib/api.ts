@@ -315,6 +315,8 @@ export const sauApi = {
     tags: string[];
     cover_map: Record<string, string>;
     scheduled_at: string | null;
+    dry_run?: boolean;
+    allow_high_risk_auto_publish?: boolean;
     account_ids: string[];
   }) =>
     apiRequest<PreflightResult>("/api/v1/batches/validate", {

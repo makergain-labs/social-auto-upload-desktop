@@ -105,6 +105,34 @@ def _embedded_python_exe(runtime_dir: Path, target: str) -> Path:
     return runtime_dir / "bin" / "python3"
 
 
+def safe_extract_tar(tar_path: Path, dest_dir: Path) -> None:
+    """Safely extract a tar archive rejecting path traversal and unsafe links (PR #330)."""
+    dest_resolved = dest_dir.resolve()
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(tar_path, "r:*") as tf:
+        members = tf.getmembers()
+        for member in members:
+            name = member.name
+            if not name or name.startswith("/") or "\\" in name:
+                raise ValueError(f"Unsafe tar member path rejected: {name}")
+            target = (dest_resolved / name).resolve()
+            if target != dest_resolved and dest_resolved not in target.parents:
+                raise ValueError(f"Tar member escapes destination directory: {name}")
+            if member.isdev() or member.isfifo():
+                raise ValueError(f"Unsupported special tar member rejected: {name}")
+            if member.issym() or member.islnk():
+                link_raw = member.linkname
+                if link_raw.startswith("/"):
+                    raise ValueError(f"Absolute symlink/hardlink target rejected: {name} -> {link_raw}")
+                link_base = dest_resolved if member.islnk() else target.parent
+                link_target = (link_base / link_raw).resolve()
+                if link_target != dest_resolved and dest_resolved not in link_target.parents:
+                    raise ValueError(
+                        f"Symlink/hardlink escapes destination directory: {name} -> {link_raw}"
+                    )
+        tf.extractall(dest_resolved, members=members)
+
+
 def build_embedded_python(
     *,
     target: str,
@@ -130,8 +158,7 @@ def build_embedded_python(
 
     extract_dir = work_dir / "extracted"
     extract_dir.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(tarball, "r:gz") as tf:
-        tf.extractall(extract_dir)
+    safe_extract_tar(tarball, extract_dir)
 
     src_root = extract_dir / "python"
     if not src_root.is_dir():

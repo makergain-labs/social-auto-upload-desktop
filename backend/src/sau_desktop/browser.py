@@ -7,6 +7,8 @@ import platform
 import re
 import shutil
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -242,3 +244,60 @@ def ensure_account_profile_dir(profiles_root: Path, account_id: str) -> Path:
     if resolved_profile.parent != root:
         raise ValueError(f"Profile directory escapes profiles root: {account_id}")
     return resolved_profile
+
+
+class ProfileLockError(RuntimeError):
+    """Raised when an account browser profile is already locked by another runner process."""
+
+
+@contextmanager
+def acquire_profile_lock(profile_dir: Path) -> Iterator[Path]:
+    """Acquire an exclusive non-blocking advisory lock for an account profile (PR #294)."""
+    profile = ensure_secure_dir(Path(profile_dir), mode=0o700)
+    lock_path = profile / ".profile.lock"
+    flags = os.O_CREAT | os.O_RDWR
+    fd = os.open(lock_path, flags, 0o600)
+    locked = False
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                locked = True
+            except OSError as exc:
+                raise ProfileLockError(
+                    f"Account profile is currently in use by another process: {profile}"
+                ) from exc
+        else:
+            import fcntl
+
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+            except BlockingIOError as exc:
+                raise ProfileLockError(
+                    f"Account profile is currently in use by another process: {profile}"
+                ) from exc
+
+        os.ftruncate(fd, 0)
+        os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+        yield lock_path
+    finally:
+        if locked:
+            if os.name == "nt":
+                import msvcrt
+
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+            else:
+                import fcntl
+
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+        os.close(fd)

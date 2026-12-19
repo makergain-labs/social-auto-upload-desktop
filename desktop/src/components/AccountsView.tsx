@@ -27,7 +27,7 @@ export function AccountsView({
   const [notes, setNotes] = useState("");
   const [groupName, setGroupName] = useState("");
   const [groupTags, setGroupTags] = useState("");
-  const [excludedPlatforms, setExcludedPlatforms] = useState<string[]>([]);
+  const [excludedPlatforms, setExcludedPlatforms] = useState<string[]>(["xiaohongshu"]);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const visibleAccounts = accounts.filter((a) =>
@@ -69,7 +69,7 @@ export function AccountsView({
     });
     setGroupName("");
     setGroupTags("");
-    setExcludedPlatforms([]);
+    setExcludedPlatforms(["xiaohongshu"]);
     setShowAddGroup(false);
     onRefresh();
   };

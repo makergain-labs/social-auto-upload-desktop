@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TextIO
 
+from sau_desktop.browser import ProfileLockError, acquire_profile_lock
 from sau_desktop.protocol import (
     RunnerEvent,
     RunnerRequest,
@@ -148,38 +149,48 @@ def _run_live_login(req: RunnerRequest) -> int:
     _emit(make_log_event(f"正在打开 {req.platform} 登录页：{login_url}"))
     _emit(make_waiting_human_event("qr_login", "请在弹出的独立浏览器窗口中完成扫码登录"))
 
-    with sync_playwright() as p:
-        from sau_desktop.policies import playwright_proxy_config
+    try:
+        lock_ctx = acquire_profile_lock(profile)
+        lock_ctx.__enter__()
+    except ProfileLockError as exc:
+        _emit(make_error_event("platform_risk", f"该账号浏览器目录正被占用，请关闭重复窗口后重试：{exc}"))
+        return 1
 
-        launch_kwargs = {
-            "user_data_dir": str(profile),
-            "executable_path": req.chrome_executable,
-            "headless": False,
-        }
-        proxy_cfg = playwright_proxy_config(req.proxy_url)
-        if proxy_cfg is not None:
-            launch_kwargs["proxy"] = proxy_cfg
-        context = p.chromium.launch_persistent_context(**launch_kwargs)
-        try:
-            page = context.pages[0] if context.pages else context.new_page()
-            page.goto(login_url, wait_until="domcontentloaded", timeout=60_000)
-            # Poll until the user closes the browser window (never page.pause() per PR #335).
-            deadline = time.monotonic() + req.timeout_seconds
-            while time.monotonic() < deadline:
-                if not context.pages:
-                    break
-                time.sleep(1.0)
-            state_path = profile / "storage_state.json"
-            context.storage_state(path=str(state_path))
-            if state_path.exists():
-                import os
+    try:
+        with sync_playwright() as p:
+            from sau_desktop.policies import playwright_proxy_config
 
-                if os.name != "nt":
-                    os.chmod(state_path, 0o600)
-            _emit(make_receipt_event(status="success", message="登录态已保存至本机 0700 目录"))
-            return 0
-        finally:
-            context.close()
+            launch_kwargs = {
+                "user_data_dir": str(profile),
+                "executable_path": req.chrome_executable,
+                "headless": False,
+            }
+            proxy_cfg = playwright_proxy_config(req.proxy_url)
+            if proxy_cfg is not None:
+                launch_kwargs["proxy"] = proxy_cfg
+            context = p.chromium.launch_persistent_context(**launch_kwargs)
+            try:
+                page = context.pages[0] if context.pages else context.new_page()
+                page.goto(login_url, wait_until="domcontentloaded", timeout=60_000)
+                # Poll until the user closes the browser window (never page.pause() per PR #335).
+                deadline = time.monotonic() + req.timeout_seconds
+                while time.monotonic() < deadline:
+                    if not context.pages:
+                        break
+                    time.sleep(1.0)
+                state_path = profile / "storage_state.json"
+                context.storage_state(path=str(state_path))
+                if state_path.exists():
+                    import os
+
+                    if os.name != "nt":
+                        os.chmod(state_path, 0o600)
+                _emit(make_receipt_event(status="success", message="登录态已保存至本机 0700 目录"))
+                return 0
+            finally:
+                context.close()
+    finally:
+        lock_ctx.__exit__(None, None, None)
 
 
 def _run_live_publish(req: RunnerRequest) -> int:
@@ -190,30 +201,41 @@ def _run_live_publish(req: RunnerRequest) -> int:
         _emit(make_error_event("user_input", "未检测到本机 Chrome/Edge/Brave，请先安装浏览器"))
         return 1
 
+    profile = Path(req.profile_dir)
     try:
-        import social_auto_upload  # noqa: F401
-        import patchright  # noqa: F401
-    except ImportError:
+        lock_ctx = acquire_profile_lock(profile)
+        lock_ctx.__enter__()
+    except ProfileLockError as exc:
+        _emit(make_error_event("platform_risk", f"该账号浏览器目录正被占用，请稍后重试：{exc}"))
+        return 1
+
+    try:
+        try:
+            import social_auto_upload  # noqa: F401
+            import patchright  # noqa: F401
+        except ImportError:
+            _emit(
+                make_error_event(
+                    "engine_bug",
+                    "当前运行环境尚未打包上游 social-auto-upload / patchright 引擎。"
+                    "可开启 dry_run 演练模式验证全链路，或在发布环境安装 patchright>=1.64.4 及上游引擎。",
+                    retryable=False,
+                )
+            )
+            return 1
+
+        _emit(make_log_event(f"已加载上游引擎，准备发布至 {req.platform}"))
+        _emit(make_progress_event(5, "initializing"))
         _emit(
             make_error_event(
                 "engine_bug",
-                "当前运行环境尚未打包上游 social-auto-upload / patchright 引擎。"
-                "可开启 dry_run 演练模式验证全链路，或在发布环境安装锁定版上游引擎。",
+                f"平台 '{req.platform}' 的实时上传器适配器桥接尚未在此构建中启用，请先使用 dry_run 验证。",
                 retryable=False,
             )
         )
         return 1
-
-    _emit(make_log_event(f"已加载上游引擎，准备发布至 {req.platform}"))
-    _emit(make_progress_event(5, "initializing"))
-    _emit(
-        make_error_event(
-            "engine_bug",
-            f"平台 '{req.platform}' 的实时上传器适配器桥接尚未在此构建中启用，请先使用 dry_run 验证。",
-            retryable=False,
-        )
-    )
-    return 1
+    finally:
+        lock_ctx.__exit__(None, None, None)
 
 
 def execute_request(req: RunnerRequest) -> int:
