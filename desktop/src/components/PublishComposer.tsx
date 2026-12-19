@@ -306,7 +306,7 @@ export function PublishComposer({
                     <span>小红书防风控保护已开启</span>
                   </div>
                   <p className="text-[11px] leading-relaxed opacity-90">
-                    上游 #188/#289 与实测均有封禁/限发风险，默认禁止自动发布。仅在明确知晓风险时解锁。
+                    该平台风控较严，存在限发或封禁风险，默认禁止自动发布。仅在明确知晓风险时解锁。
                   </p>
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-[11px] font-medium">我已了解风险，解锁本次自动发布</span>

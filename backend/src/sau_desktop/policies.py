@@ -67,7 +67,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         required_covers=("portrait_3_4", "landscape_4_3"),
         schedule_min_lead_seconds=7200,
         schedule_max_lead_seconds=14 * 86400,
-        notes="默认禁用旧版 stealth.min.js 注入（上游 PR #326），防止卡在「文件解析中 0%」。",
+        notes="默认关闭旧版脚本注入，避免上传卡在「文件解析中 0%」。",
     ),
     "bilibili": PlatformPolicy(
         key="bilibili",
@@ -106,7 +106,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         risk_level="high",
         min_interval_seconds=3 * 3600,
         max_per_24h=2,
-        notes="默认禁止自动发布以保护主号（上游 #188/#289 及 Awesome 实测均有封禁/限发风险）；仅支持 dry_run 演练或显式高风险解锁。",
+        notes="该平台风控极严，默认禁止自动发布以保护主号；仅支持演练模式（dry_run）或显式解锁后提交。",
     ),
     "kuaishou": PlatformPolicy(
         key="kuaishou",
@@ -115,7 +115,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         description_max_chars=500,
         required_covers=("portrait_3_4",),
         schedule_max_lead_seconds=14 * 86400,
-        notes="描述长度建议计入标题与 #话题，定时需回读核验（上游 PR #334）。",
+        notes="描述长度建议计入标题与 #话题；定时发布提交前将自动回读核验时间。",
     ),
     "baijiahao": PlatformPolicy(
         key="baijiahao",
@@ -134,7 +134,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         title_max_chars=150,
         description_max_chars=2200,
         required_covers=("portrait_3_4",),
-        notes="登录流程采用轮询自动保存状态，禁止挂死 page.pause()（上游 PR #335）。",
+        notes="扫码登录采用状态轮询自动保存，避免进程阻塞。",
     ),
     "youtube": PlatformPolicy(
         key="youtube",
@@ -145,7 +145,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         schedule_min_lead_seconds=900,
         schedule_max_lead_seconds=365 * 86400,
         disallow_bare_urls_in_desc=True,
-        notes="简介尽量避免裸外链网址；登录需有界面模式并透传账号代理（上游 PR #324）。",
+        notes="简介尽量避免裸外链网址；登录使用有界面浏览器并自动透传账号代理。",
     ),
 }
 

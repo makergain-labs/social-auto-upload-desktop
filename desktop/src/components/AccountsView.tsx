@@ -333,7 +333,7 @@ export function AccountsView({
             />
           </div>
           <div>
-            <label className="mb-1.5 block text-xs font-medium">默认排除平台（借鉴蚁小二防串组）</label>
+            <label className="mb-1.5 block text-xs font-medium">默认排除平台（按组投稿时自动跳过）</label>
             <div className="flex flex-wrap gap-1.5">
               {Object.entries(PLATFORM_LABELS).map(([key, label]) => {
                 const active = excludedPlatforms.includes(key);

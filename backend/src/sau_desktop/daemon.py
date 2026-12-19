@@ -12,7 +12,14 @@ import uvicorn
 
 from sau_desktop import __version__
 from sau_desktop.app import create_app
-from sau_desktop.config import DEFAULT_HOST, DEFAULT_PORT, Settings, default_home_dir, ensure_secure_dir
+from sau_desktop.config import (
+    DEFAULT_ALLOWED_ORIGINS,
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    Settings,
+    default_home_dir,
+    ensure_secure_dir,
+)
 from sau_desktop.security import generate_token, write_daemon_info, write_daemon_token
 
 
@@ -33,13 +40,22 @@ def run_daemon(
     home_dir: Path | None = None,
     port: int = DEFAULT_PORT,
     host: str = DEFAULT_HOST,
+    dev_origins: tuple[str, ...] = (),
 ) -> None:
     """Bind strictly to 127.0.0.1, write 0600 token & daemon.json, and serve FastAPI."""
     if host != "127.0.0.1":
         raise ValueError("SAU Daemon must bind strictly to 127.0.0.1")
 
     resolved_home = Path(home_dir).expanduser().resolve() if home_dir else default_home_dir()
-    settings = Settings(home_dir=resolved_home, host=host, port=port)
+    allowed_origins = DEFAULT_ALLOWED_ORIGINS + tuple(
+        o.strip() for o in dev_origins if o.strip() and o.strip() not in DEFAULT_ALLOWED_ORIGINS
+    )
+    settings = Settings(
+        home_dir=resolved_home,
+        host=host,
+        port=port,
+        allowed_origins=allowed_origins,
+    )
 
     ensure_secure_dir(settings.home_dir, mode=0o700)
     ensure_secure_dir(settings.profiles_dir, mode=0o700)
@@ -103,8 +119,20 @@ def main(argv: list[str] | None = None) -> None:
         default=DEFAULT_HOST,
         help="Loopback host (must be 127.0.0.1)",
     )
+    parser.add_argument(
+        "--dev-origin",
+        action="append",
+        default=[],
+        dest="dev_origins",
+        help="Extra allowed Origin header for local Vite UI preview (dev only, repeatable)",
+    )
     args = parser.parse_args(argv)
-    run_daemon(home_dir=args.home, port=args.port, host=args.host)
+    run_daemon(
+        home_dir=args.home,
+        port=args.port,
+        host=args.host,
+        dev_origins=tuple(args.dev_origins),
+    )
 
 
 if __name__ == "__main__":
