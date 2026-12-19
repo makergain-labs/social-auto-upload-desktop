@@ -188,6 +188,7 @@ export default function App() {
                   accounts={accounts}
                   initialBatchId={focusedLogBatchId}
                   initialJobId={focusedLogJobId}
+                  onRefresh={() => void refreshAll()}
                   onClearFocus={() => {
                     setFocusedLogBatchId(null);
                     setFocusedLogJobId(null);

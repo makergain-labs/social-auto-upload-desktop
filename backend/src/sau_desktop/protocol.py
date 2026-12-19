@@ -7,7 +7,16 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-RunnerAction = Literal["publish_video", "publish_note", "publish_article", "login_account", "check_account"]
+RunnerAction = Literal[
+    "publish_video",
+    "publish_note",
+    "publish_article",
+    "verify_work",
+    "publish_draft",
+    "delete_work",
+    "login_account",
+    "check_account",
+]
 
 
 class RunnerRequest(BaseModel):
@@ -26,18 +35,28 @@ class RunnerRequest(BaseModel):
     media_paths: list[str] = Field(default_factory=list)
     content_body: str = ""
     article_theme: str = "modern"
+    article_assets: list[str] = Field(default_factory=list)
     cover_path: str | None = None
+    cover_index: int | None = None
     title: str = ""
     short_title: str | None = None  # Optional Channels short title (PR #292)
     description: str = ""
+    digest: str | None = None
+    author: str | None = None
+    category: str | None = None
+    originality: str | None = None  # "original" | "repost" | None
     tags: list[str] = Field(default_factory=list)
     ai_declaration: bool = False
     repost_source: str | None = None  # Opt-in repost source only (PR #318)
     paid_promotion: bool = False  # YouTube paid promotion flag (PR #309)
     channel_name: str | None = None  # YouTube Brand Channel selector (PR #309)
     creation_statement: str | None = None  # Explicit self-declaration
+    save_draft: bool = False
     publish_mode: Literal["automatic", "scheduled", "manual"] = "automatic"
     scheduled_at: str | None = None
+    work_id: str | None = None
+    work_url: str | None = None
+    permanent: bool = False
     dry_run: bool = False
     timeout_seconds: int = Field(default=600, ge=5, le=3600)
 

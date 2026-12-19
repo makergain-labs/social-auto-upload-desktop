@@ -121,6 +121,20 @@ export function PublishComposer({
   const [articleTheme, setArticleTheme] = useState<ArticleTheme>("modern");
   const [articleView, setArticleView] = useState<"split" | "edit" | "preview">("split");
   const [articleFileName, setArticleFileName] = useState<string | null>(null);
+  const [articleAssets, setArticleAssets] = useState<Array<{ path: string; name: string }>>([]);
+
+  // Platform-specific optional parameters
+  const [showPlatformParams, setShowPlatformParams] = useState(false);
+  const [shortTitle, setShortTitle] = useState("");
+  const [category, setCategory] = useState("");
+  const [originality, setOriginality] = useState("");
+  const [repostSource, setRepostSource] = useState("");
+  const [creationStatement, setCreationStatement] = useState("");
+  const [articleAuthor, setArticleAuthor] = useState("");
+  const [coverIndex, setCoverIndex] = useState("");
+  const [channelName, setChannelName] = useState("");
+  const [paidPromotion, setPaidPromotion] = useState(false);
+  const [saveDraft, setSaveDraft] = useState(false);
 
   // Common metadata
   const [title, setTitle] = useState("");
@@ -144,11 +158,9 @@ export function PublishComposer({
   const mainInputRef = useRef<HTMLInputElement | null>(null);
   const noteInputRef = useRef<HTMLInputElement | null>(null);
   const articleInputRef = useRef<HTMLInputElement | null>(null);
+  const articleAssetInputRef = useRef<HTMLInputElement | null>(null);
   const coverInputRefs = useRef<Partial<Record<CoverRatioKey, HTMLInputElement | null>>>({});
 
-  const hasXiaohongshu = selectedIds.some(
-    (id) => accounts.find((a) => a.id === id)?.platform === "xiaohongshu",
-  );
   const selectedPlatforms = Array.from(
     new Set(
       selectedIds
@@ -156,6 +168,20 @@ export function PublishComposer({
         .filter((p): p is string => Boolean(p)),
     ),
   );
+  const hasXiaohongshu = selectedPlatforms.includes("xiaohongshu");
+  const hasTencent = selectedPlatforms.includes("tencent");
+  const hasYoutube = selectedPlatforms.includes("youtube");
+  const needsCategory = selectedPlatforms.some((p) => ["bilibili", "dayu", "zhihu"].includes(p));
+  const needsDeclaration = selectedPlatforms.some((p) =>
+    ["zhihu", "dayu", "baijiahao", "wechat"].includes(p),
+  );
+  const categorySuggestions = Array.from(
+    new Set(
+      selectedPlatforms.flatMap((p) => policies[p]?.categories ?? []),
+    ),
+  );
+  const hasAnyExtraParam =
+    hasTencent || hasYoutube || needsCategory || needsDeclaration || contentType === "article";
 
   // Automatically deselect accounts that don't support the newly chosen content type
   const handleSwitchContentType = (next: ContentType) => {
@@ -346,6 +372,26 @@ export function PublishComposer({
     });
   };
 
+  const handleInsertArticleImages = async (files: FileList) => {
+    setError(null);
+    setIngesting(true);
+    try {
+      const additions: Array<{ path: string; name: string }> = [];
+      const snippets: string[] = [];
+      for (const file of Array.from(files)) {
+        const info = await sauApi.intakeMediaFile(file);
+        additions.push({ path: info.path, name: info.filename });
+        snippets.push(`![${info.suggested_title || info.filename}](${info.path})`);
+      }
+      setArticleAssets((prev) => [...prev, ...additions]);
+      setArticleBody((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${snippets.join("\n\n")}\n` : `${snippets.join("\n\n")}\n`));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIngesting(false);
+    }
+  };
+
   const handlePreflight = async () => {
     setError(null);
     if (selectedIds.length === 0) return setError("请先选择至少一个目标账号再执行预检");
@@ -364,6 +410,10 @@ export function PublishComposer({
       media_paths: contentType === "image_note" ? noteImages.map((i) => i.path) : [],
       content_body: contentType === "article" ? articleBody : "",
       title: title.trim(),
+      short_title: shortTitle.trim() || null,
+      category: category.trim() || null,
+      originality: originality || null,
+      creation_statement: creationStatement || null,
       description: description.trim(),
       tags: tagList,
       cover_map: buildCoverMap(),
@@ -417,7 +467,19 @@ export function PublishComposer({
         account_id,
         payload: {
           title: title.trim(),
+          short_title: shortTitle.trim() || null,
           description: description.trim(),
+          digest: contentType === "article" ? (description.trim() || null) : null,
+          author: articleAuthor.trim() || null,
+          cover_index: coverIndex ? Number(coverIndex) : null,
+          article_assets: contentType === "article" ? articleAssets.map((a) => a.path) : [],
+          category: category.trim() || null,
+          originality: originality || null,
+          repost_source: repostSource.trim() || null,
+          creation_statement: creationStatement || null,
+          channel_name: channelName.trim() || null,
+          paid_promotion: paidPromotion,
+          save_draft: saveDraft || publishMode === "manual",
           tags: tagList,
           ai_declaration: aiDeclaration,
           dry_run: dryRun,
@@ -920,6 +982,26 @@ export function PublishComposer({
                         <UploadCloud className="h-3.5 w-3.5" />
                         导入文稿
                       </Button>
+                      <input
+                        ref={articleAssetInputRef}
+                        type="file"
+                        multiple
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files) void handleInsertArticleImages(e.target.files);
+                          e.target.value = "";
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => articleAssetInputRef.current?.click()}
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        插入正文图片
+                      </Button>
                     </div>
                   </div>
 
@@ -959,6 +1041,28 @@ export function PublishComposer({
                         {articleFileName && (
                           <div className="text-[11px] text-muted-foreground">
                             已导入文稿：{articleFileName}
+                          </div>
+                        )}
+                        {articleAssets.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {articleAssets.map((asset, idx) => (
+                              <span
+                                key={`${asset.path}-${idx}`}
+                                className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-[10px] text-muted-foreground"
+                              >
+                                <span className="max-w-[140px] truncate">{asset.name}</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setArticleAssets((prev) => prev.filter((_, i) => i !== idx))
+                                  }
+                                  className="hover:text-foreground"
+                                  title="移除图片引用"
+                                >
+                                  <X className="h-2.5 w-2.5" />
+                                </button>
+                              </span>
+                            ))}
                           </div>
                         )}
                       </div>
@@ -1061,6 +1165,158 @@ export function PublishComposer({
                 placeholder="AI, 效率工具, 创作者"
               />
             </div>
+
+            {hasAnyExtraParam && (
+              <div className="rounded-lg border border-border bg-surface-subtle/50 p-3">
+                <button
+                  type="button"
+                  onClick={() => setShowPlatformParams((v) => !v)}
+                  className="flex w-full items-center justify-between text-xs font-medium text-foreground"
+                >
+                  <span>平台专属参数（按当前所选平台自动匹配，均可选）</span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-muted-foreground transition-transform ${showPlatformParams ? "rotate-180" : ""}`}
+                  />
+                </button>
+                <AnimatePresence>
+                  {showPlatformParams && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: "auto", opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                        {hasTencent && (
+                          <div>
+                            <label className="mb-1 block text-[11px] font-medium">
+                              视频号短标题（6~16 字符）
+                            </label>
+                            <Input
+                              value={shortTitle}
+                              onChange={(e) => setShortTitle(e.target.value)}
+                              placeholder="留空则不单独设置短标题"
+                            />
+                          </div>
+                        )}
+                        {needsCategory && (
+                          <div>
+                            <label className="mb-1 block text-[11px] font-medium">
+                              分区 / 领域分类
+                            </label>
+                            <Input
+                              list="sau-category-presets"
+                              value={category}
+                              onChange={(e) => setCategory(e.target.value)}
+                              placeholder="如：科技 / 人工智能 / 数码"
+                            />
+                            <datalist id="sau-category-presets">
+                              {categorySuggestions.map((c) => (
+                                <option key={c} value={c} />
+                              ))}
+                            </datalist>
+                          </div>
+                        )}
+                        {needsDeclaration && (
+                          <>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-medium">
+                                原创 / 转载
+                              </label>
+                              <select
+                                value={originality}
+                                onChange={(e) => setOriginality(e.target.value)}
+                                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-xs"
+                              >
+                                <option value="">不单独声明</option>
+                                <option value="original">原创</option>
+                                <option value="repost">转载</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-medium">
+                                创作 / 来源声明
+                              </label>
+                              <select
+                                value={creationStatement}
+                                onChange={(e) => setCreationStatement(e.target.value)}
+                                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-xs"
+                              >
+                                <option value="">无需声明</option>
+                                <option value="含AI生成内容">含AI生成内容</option>
+                                <option value="内容为转载">内容为转载</option>
+                                <option value="含虚构演绎内容">含虚构演绎内容</option>
+                                <option value="内容含营销信息">内容含营销信息</option>
+                                <option value="个人观点，仅供参考">个人观点，仅供参考</option>
+                              </select>
+                            </div>
+                            {originality === "repost" && (
+                              <div className="sm:col-span-2">
+                                <label className="mb-1 block text-[11px] font-medium">
+                                  转载来源说明
+                                </label>
+                                <Input
+                                  value={repostSource}
+                                  onChange={(e) => setRepostSource(e.target.value)}
+                                  placeholder="填写原作者或来源链接"
+                                />
+                              </div>
+                            )}
+                          </>
+                        )}
+                        {contentType === "article" && (
+                          <>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-medium">
+                                文章作者（选填）
+                              </label>
+                              <Input
+                                value={articleAuthor}
+                                onChange={(e) => setArticleAuthor(e.target.value)}
+                                placeholder="留空则使用账号默认昵称"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-medium">
+                                封面图序号（从正文第 N 张选）
+                              </label>
+                              <Input
+                                type="number"
+                                min={1}
+                                value={coverIndex}
+                                onChange={(e) => setCoverIndex(e.target.value)}
+                                placeholder="例如：1"
+                              />
+                            </div>
+                          </>
+                        )}
+                        {hasYoutube && (
+                          <>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-medium">
+                                YouTube 品牌频道（选填）
+                              </label>
+                              <Input
+                                value={channelName}
+                                onChange={(e) => setChannelName(e.target.value)}
+                                placeholder="多频道账号可指定切换"
+                              />
+                            </div>
+                            <div className="flex items-center justify-between rounded-md border border-border bg-card px-3 py-2 text-xs">
+                              <span>包含付费推广内容</span>
+                              <Switch
+                                checked={paidPromotion}
+                                onCheckedChange={setPaidPromotion}
+                              />
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
 
             <SchedulePicker
               mode={publishMode}
@@ -1174,6 +1430,13 @@ export function PublishComposer({
                   <div className="text-[11px] text-muted-foreground">仅模拟流程与检查，不会真正发稿</div>
                 </div>
                 <Switch checked={dryRun} onCheckedChange={setDryRun} />
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-medium">存为平台草稿</div>
+                  <div className="text-[11px] text-muted-foreground">仅上传并保存草稿，稍后在日志中心一键发布</div>
+                </div>
+                <Switch checked={saveDraft} onCheckedChange={setSaveDraft} />
               </div>
               <div className="flex items-center justify-between gap-3">
                 <div>

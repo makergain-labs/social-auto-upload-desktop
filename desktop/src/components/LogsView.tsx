@@ -10,12 +10,16 @@ import {
   Images,
   ScrollText,
   Search,
+  Send,
+  ShieldCheck,
   Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import {
   CONTENT_TYPE_LABELS,
   PLATFORM_LABELS,
@@ -79,12 +83,14 @@ export function LogsView({
   accounts,
   initialBatchId,
   initialJobId,
+  onRefresh,
   onClearFocus,
 }: {
   batches: PublishBatch[];
   accounts: Account[];
   initialBatchId: string | null;
   initialJobId: string | null;
+  onRefresh?: () => void;
   onClearFocus: () => void;
 }) {
   const [storage, setStorage] = useState<StorageSummary | null>(null);
@@ -97,6 +103,9 @@ export function LogsView({
   const [logs, setLogs] = useState<JobLogEntry[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deletePermanent, setDeletePermanent] = useState(false);
 
   const accountNameMap = useMemo(() => {
     const m: Record<string, string> = {};
@@ -235,6 +244,58 @@ export function LogsView({
     await navigator.clipboard.writeText(text || "暂无日志");
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
+  };
+
+  const reloadSelectedLogs = async (jobId: string) => {
+    const entries = await sauApi.getJobLogs(jobId);
+    setLogs(entries);
+  };
+
+  const handleVerifyWork = async () => {
+    if (!selectedContext) return;
+    setActionBusy(true);
+    try {
+      const res = await sauApi.verifyJob(selectedContext.job.id);
+      setNotice(`核验结果：${res.message}`);
+      await reloadSelectedLogs(selectedContext.job.id);
+      onRefresh?.();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handlePublishDraft = async () => {
+    if (!selectedContext) return;
+    setActionBusy(true);
+    try {
+      const res = await sauApi.publishDraftJob(selectedContext.job.id);
+      setNotice(`草稿发布结果：${res.message}`);
+      await reloadSelectedLogs(selectedContext.job.id);
+      onRefresh?.();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleDeleteWork = async () => {
+    if (!selectedContext) return;
+    setActionBusy(true);
+    try {
+      const res = await sauApi.deleteJobWork(selectedContext.job.id, deletePermanent);
+      setNotice(res.message);
+      setDeleteDialogOpen(false);
+      setDeletePermanent(false);
+      await reloadSelectedLogs(selectedContext.job.id);
+      onRefresh?.();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   return (
@@ -439,7 +500,43 @@ export function LogsView({
                   </CardDescription>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {["success", "unknown"].includes(selectedContext.job.status) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={actionBusy}
+                      onClick={handleVerifyWork}
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      线上核验
+                    </Button>
+                  )}
+                  {(Boolean(selectedContext.job.payload?.save_draft) ||
+                    selectedContext.job.payload?.publish_mode === "manual") && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={actionBusy}
+                      onClick={handlePublishDraft}
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      发布草稿
+                    </Button>
+                  )}
+                  {selectedContext.job.status === "success" &&
+                    (selectedContext.job.work_url || selectedContext.job.work_id) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={actionBusy}
+                        className="text-muted-foreground hover:text-rose-600"
+                        onClick={() => setDeleteDialogOpen(true)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        删除作品
+                      </Button>
+                    )}
                   <Button variant="outline" size="sm" onClick={handleCopyLogs}>
                     {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                     {copied ? "已复制" : "复制"}
@@ -528,6 +625,35 @@ export function LogsView({
           </CardContent>
         </Card>
       </div>
+
+      <Dialog
+        open={deleteDialogOpen}
+        onClose={() => setDeleteDialogOpen(false)}
+        title="删除线上已发布作品？"
+        description="将调用对应平台的删除指令处理该作品；试跑记录仅做模拟不会影响真实平台。"
+      >
+        <div className="space-y-4">
+          <div className="flex items-center justify-between rounded-lg border border-border bg-surface-subtle/60 px-3 py-2 text-xs">
+            <div>
+              <div className="font-medium">彻底永久删除</div>
+              <div className="text-[11px] text-muted-foreground">关闭时优先移入平台回收站</div>
+            </div>
+            <Switch checked={deletePermanent} onCheckedChange={setDeletePermanent} />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={actionBusy}
+              onClick={handleDeleteWork}
+            >
+              确认执行
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

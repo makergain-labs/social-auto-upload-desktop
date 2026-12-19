@@ -239,6 +239,20 @@ class AccountActionResponse(BaseModel):
     events: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class JobActionResponse(BaseModel):
+    job_id: str
+    platform: str
+    ok: bool
+    status: str
+    message: str
+    work_url: str | None = None
+    events: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class DeleteWorkRequest(BaseModel):
+    permanent: bool = False
+
+
 class DiagnosticBundleResponse(BaseModel):
     adapter_version: str
     exported_at: str
@@ -251,6 +265,10 @@ class BatchValidateRequest(BaseModel):
     media_paths: list[str] = Field(default_factory=list)
     content_body: str = ""
     title: str = ""
+    short_title: str | None = None
+    category: str | None = None
+    originality: str | None = None
+    creation_statement: str | None = None
     description: str = ""
     tags: list[str] = Field(default_factory=list)
     cover_map: dict[str, str] = Field(default_factory=dict)

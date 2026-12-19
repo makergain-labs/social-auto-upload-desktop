@@ -52,10 +52,12 @@ from sau_desktop.schemas import (
     BrowserInfoResponse,
     BrowserListResponse,
     CancelJobRequest,
+    DeleteWorkRequest,
     DiagnosticBundleResponse,
     GroupMemberAddRequest,
     GroupMembersReplaceRequest,
     HealthResponse,
+    JobActionResponse,
     JobLogResponse,
     JobResponse,
     LogPruneRequest,
@@ -608,6 +610,7 @@ def create_app(
             media_paths=body.media_paths,
             content_body=body.content_body,
             title=body.title,
+            short_title=body.short_title,
             description=body.description,
             tags=body.tags,
             cover_map=body.cover_map,
@@ -756,6 +759,120 @@ def create_app(
         cancelled = svc.cancel_job(job_id, reason=reason)
         request.app.state.event_bus.publish("job_updated", cancelled)
         return JobResponse(**cancelled)
+
+    async def _run_job_lifecycle_action(
+        request: Request,
+        job_id: str,
+        action: str,
+        *,
+        permanent: bool = False,
+    ) -> tuple[bool, str, str | None, list[dict[str, Any]], dict[str, Any]]:
+        svc = _get_service(request)
+        job = svc.get_job(job_id)
+        account = svc.get_account(job["account_id"])
+        adapter: SauAdapter = request.app.state.adapter
+        preferred = detect_preferred_browser()
+        payload = job.get("payload") or {}
+        runner_req = RunnerRequest(
+            action=action,  # type: ignore[arg-type]
+            job_id=job_id,
+            account_id=account["id"],
+            platform=job["platform"],
+            profile_dir=account["profile_dir"],
+            chrome_executable=preferred.executable_path if preferred else None,
+            proxy_url=svc.get_account_proxy_raw(account["id"]),
+            work_id=job.get("work_id"),
+            work_url=job.get("work_url"),
+            permanent=permanent,
+            dry_run=bool(payload.get("dry_run", False)),
+            timeout_seconds=180,
+        )
+        events: list[dict[str, Any]] = []
+        ok = False
+        message = ""
+        work_url = job.get("work_url")
+
+        async def _collect(evt: RunnerEvent) -> None:
+            nonlocal ok, message, work_url
+            events.append(evt.model_dump(exclude_none=True))
+            if evt.event == "receipt" and evt.status == "success":
+                ok = True
+                message = evt.message or "操作已完成"
+                if evt.work_url:
+                    work_url = evt.work_url
+            elif evt.event == "error":
+                message = evt.message or "操作失败"
+
+        await adapter.run(runner_req, _collect)
+        return ok, message, work_url, events, job
+
+    @app.post("/api/v1/jobs/{job_id}/verify", response_model=JobActionResponse)
+    async def verify_job_work(request: Request, job_id: str) -> JobActionResponse:
+        ok, message, work_url, events, job = await _run_job_lifecycle_action(
+            request, job_id, "verify_work"
+        )
+        updated = _get_service(request).apply_verify_result(
+            job_id, ok=ok, work_url=work_url, message=message
+        )
+        request.app.state.event_bus.publish("job_updated", updated)
+        return JobActionResponse(
+            job_id=job_id,
+            platform=job["platform"],
+            ok=ok,
+            status=updated["status"],
+            message=message or ("线上核验通过" if ok else "未能确认线上作品状态"),
+            work_url=updated.get("work_url"),
+            events=events,
+        )
+
+    @app.post("/api/v1/jobs/{job_id}/publish-draft", response_model=JobActionResponse)
+    async def publish_job_draft(request: Request, job_id: str) -> JobActionResponse:
+        svc = _get_service(request)
+        ok, message, work_url, events, job = await _run_job_lifecycle_action(
+            request, job_id, "publish_draft"
+        )
+        svc.append_job_log(
+            job_id,
+            "info" if ok else "warning",
+            f"草稿发布：{message or ('完成' if ok else '未完成')}",
+        )
+        updated = svc.apply_verify_result(job_id, ok=ok, work_url=work_url, message=message)
+        request.app.state.event_bus.publish("job_updated", updated)
+        return JobActionResponse(
+            job_id=job_id,
+            platform=job["platform"],
+            ok=ok,
+            status=updated["status"],
+            message=message or ("草稿已发布" if ok else "草稿发布未完成"),
+            work_url=updated.get("work_url"),
+            events=events,
+        )
+
+    @app.post("/api/v1/jobs/{job_id}/delete-work", response_model=JobActionResponse)
+    async def delete_job_work(
+        request: Request,
+        job_id: str,
+        body: DeleteWorkRequest | None = None,
+    ) -> JobActionResponse:
+        permanent = bool(body.permanent) if body is not None else False
+        ok, message, work_url, events, job = await _run_job_lifecycle_action(
+            request, job_id, "delete_work", permanent=permanent
+        )
+        updated = _get_service(request).record_work_deleted(
+            job_id,
+            message=message or ("操作成功" if ok else "操作失败"),
+            permanent=permanent,
+        )
+        request.app.state.event_bus.publish("job_updated", updated)
+        return JobActionResponse(
+            job_id=job_id,
+            platform=job["platform"],
+            ok=ok,
+            status=updated["status"],
+            message=message or ("已执行删除操作" if ok else "删除操作失败"),
+            work_url=work_url,
+            events=events,
+        )
 
     @app.get("/api/v1/ai-providers", response_model=list[AIProviderResponse])
     def list_ai_providers(request: Request) -> list[AIProviderResponse]:

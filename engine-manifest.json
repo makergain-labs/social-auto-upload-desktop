@@ -64,6 +64,41 @@
       "creator_url": "https://weibo.com/upload/channel",
       "supported_in_v01": true
     },
+    "dayu": {
+      "display_name": "大鱼号",
+      "region": "domestic",
+      "login_url": "https://mp.dayu.com/",
+      "creator_url": "https://mp.dayu.com/dashboard/index",
+      "supported_in_v01": true
+    },
+    "zhihu": {
+      "display_name": "知乎",
+      "region": "domestic",
+      "login_url": "https://www.zhihu.com/signin",
+      "creator_url": "https://zhuanlan.zhihu.com/write",
+      "supported_in_v01": true
+    },
+    "alipay": {
+      "display_name": "支付宝生活号",
+      "region": "domestic",
+      "login_url": "https://c.alipay.com/",
+      "creator_url": "https://c.alipay.com/",
+      "supported_in_v01": true
+    },
+    "hupu": {
+      "display_name": "虎扑",
+      "region": "domestic",
+      "login_url": "https://my.hupu.com/",
+      "creator_url": "https://bbs.hupu.com/",
+      "supported_in_v01": true
+    },
+    "xueqiu": {
+      "display_name": "雪球",
+      "region": "domestic",
+      "login_url": "https://xueqiu.com/",
+      "creator_url": "https://mp.xueqiu.com/",
+      "supported_in_v01": true
+    },
     "xiaohongshu": {
       "display_name": "小红书",
       "region": "domestic",
@@ -92,6 +127,20 @@
       "region": "overseas",
       "login_url": "https://www.instagram.com/accounts/login/",
       "creator_url": "https://www.instagram.com/",
+      "supported_in_v01": true
+    },
+    "facebook": {
+      "display_name": "Facebook 个人",
+      "region": "overseas",
+      "login_url": "https://www.facebook.com/login",
+      "creator_url": "https://www.facebook.com/",
+      "supported_in_v01": true
+    },
+    "facebook-page": {
+      "display_name": "Facebook 专页",
+      "region": "overseas",
+      "login_url": "https://business.facebook.com/",
+      "creator_url": "https://business.facebook.com/latest/composer",
       "supported_in_v01": true
     },
     "x": {

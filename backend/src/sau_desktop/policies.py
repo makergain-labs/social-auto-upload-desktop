@@ -48,6 +48,10 @@ class PlatformPolicy:
     tag_max_chars: int | None = None
     required_covers: tuple[str, ...] = ()
     supported_content_types: tuple[str, ...] = ("video",)
+    supports_verify: bool = True
+    supports_draft: bool = True
+    supports_delete: bool = False
+    categories: tuple[str, ...] = ()
     schedule_min_lead_seconds: int | None = None
     schedule_max_lead_seconds: int | None = None
     schedule_minute_step: int | None = None
@@ -63,6 +67,7 @@ class PlatformPolicy:
         payload = asdict(self)
         payload["required_covers"] = list(self.required_covers)
         payload["supported_content_types"] = list(self.supported_content_types)
+        payload["categories"] = list(self.categories)
         return payload
 
 
@@ -88,6 +93,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         tag_max_chars=20,
         required_covers=("landscape_4_3", "landscape_16_9"),
         supported_content_types=("video", "article"),
+        categories=("科技", "知识", "数码", "软件应用", "生活", "娱乐", "影视", "游戏"),
         schedule_min_lead_seconds=300,
         schedule_max_lead_seconds=15 * 86400,
         schedule_minute_step=5,
@@ -193,7 +199,79 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         description_max_chars=2000,
         required_covers=("landscape_16_9",),
         supported_content_types=("video", "image_note", "article"),
+        supports_delete=True,
         notes="支持横版视频、图文与文章投稿及话题标签。",
+    ),
+    "dayu": PlatformPolicy(
+        key="dayu",
+        label="大鱼号",
+        title_min_chars=5,
+        title_max_chars=60,
+        description_max_chars=1000,
+        required_covers=("landscape_16_9",),
+        supported_content_types=("video", "article"),
+        categories=("科技", "互联网", "数码", "财经", "职场", "教育", "文化", "生活", "影视", "游戏"),
+        schedule_min_lead_seconds=3600,
+        schedule_max_lead_seconds=7 * 86400,
+        notes="标题 5~60 字；支持视频与 Markdown/HTML 文章发布及来源声明。",
+    ),
+    "zhihu": PlatformPolicy(
+        key="zhihu",
+        label="知乎",
+        title_max_chars=100,
+        description_max_chars=1000,
+        required_covers=("landscape_16_9",),
+        supported_content_types=("video", "article"),
+        supports_delete=True,
+        categories=("科技", "互联网", "人工智能", "数码", "商业", "职场", "教育", "生活", "文化", "科学"),
+        notes="支持文章保留原位插图及视频原创/领域分类声明。",
+    ),
+    "alipay": PlatformPolicy(
+        key="alipay",
+        label="支付宝生活号",
+        title_max_chars=50,
+        description_max_chars=1000,
+        required_covers=("portrait_3_4",),
+        supported_content_types=("video", "image_note"),
+        notes="支持竖版视频与图文动态发布。",
+    ),
+    "hupu": PlatformPolicy(
+        key="hupu",
+        label="虎扑",
+        title_max_chars=60,
+        description_max_chars=2000,
+        required_covers=("landscape_16_9",),
+        supported_content_types=("video", "image_note", "article"),
+        notes="支持视频、图文与长帖投稿。",
+    ),
+    "xueqiu": PlatformPolicy(
+        key="xueqiu",
+        label="雪球",
+        title_max_chars=80,
+        description_max_chars=5000,
+        required_covers=("landscape_16_9",),
+        supported_content_types=("article", "image_note"),
+        notes="支持专栏文章与图文动态发布。",
+    ),
+    "facebook": PlatformPolicy(
+        key="facebook",
+        label="Facebook 个人",
+        title_max_chars=None,
+        description_max_chars=63206,
+        supported_content_types=("video", "image_note"),
+        supports_delete=True,
+        notes="支持个人主页视频与多图发布及线上删除。",
+    ),
+    "facebook-page": PlatformPolicy(
+        key="facebook-page",
+        label="Facebook 专页",
+        title_max_chars=None,
+        description_max_chars=63206,
+        supported_content_types=("video", "image_note"),
+        supports_delete=True,
+        schedule_min_lead_seconds=1200,
+        schedule_max_lead_seconds=75 * 86400,
+        notes="支持专页视频与图文定时发布（提前 20 分钟至 75 天内）及线上删除。",
     ),
     "instagram": PlatformPolicy(
         key="instagram",
@@ -212,6 +290,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         title_max_chars=None,
         description_max_chars=280,
         supported_content_types=("video", "image_note"),
+        supports_delete=True,
         schedule_min_lead_seconds=600,
         schedule_max_lead_seconds=540 * 86400,
         notes="普通账号单条正文上限 280 字符；定时需提前 10 分钟。",
@@ -222,6 +301,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         title_max_chars=None,
         description_max_chars=500,
         supported_content_types=("video", "image_note"),
+        supports_delete=True,
         schedule_min_lead_seconds=900,
         schedule_max_lead_seconds=75 * 86400,
         notes="单条正文上限 500 字符；定时需提前 15 分钟且在 75 天内。",
@@ -324,6 +404,7 @@ def validate_publish_payload(
     media_paths: list[str] | None = None,
     content_body: str = "",
     title: str = "",
+    short_title: str | None = None,
     description: str = "",
     tags: list[str] | None = None,
     scheduled_at: str | None = None,
@@ -370,6 +451,14 @@ def validate_publish_payload(
             errors.append(f"视频号短标题至少 {policy.title_min_chars} 个字符")
         if not TENCENT_SHORT_TITLE_ALLOWED.fullmatch(clean_title):
             errors.append("视频号短标题包含不支持的特殊符号")
+    if policy.key == "tencent" and short_title is not None and short_title.strip():
+        try:
+            sanitize_tencent_short_title(short_title)
+        except ValueError as exc:
+            errors.append(str(exc))
+    if policy.key == "dayu" and clean_title and policy.title_min_chars is not None:
+        if len(clean_title) < policy.title_min_chars:
+            errors.append(f"大鱼号标题至少需要 {policy.title_min_chars} 个字符")
 
     if policy.description_max_chars is not None and len(clean_desc) > policy.description_max_chars:
         errors.append(

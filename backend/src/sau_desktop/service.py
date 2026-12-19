@@ -1570,6 +1570,7 @@ class ControlPlaneService:
         media_paths: list[str] | None = None,
         content_body: str = "",
         title: str = "",
+        short_title: str | None = None,
         description: str = "",
         tags: list[str] | None = None,
         cover_map: dict[str, str] | None = None,
@@ -1595,6 +1596,7 @@ class ControlPlaneService:
                 media_paths=media_paths,
                 content_body=content_body,
                 title=title,
+                short_title=short_title,
                 description=description,
                 tags=tags,
                 scheduled_at=effective_schedule,
@@ -1981,7 +1983,41 @@ class ControlPlaneService:
             )
         return self.get_notification_settings()
 
+    def apply_verify_result(
+        self,
+        job_id: str,
+        *,
+        ok: bool,
+        work_url: str | None = None,
+        message: str = "",
+    ) -> dict[str, Any]:
+        job = self.get_job(job_id)
+        if ok and job["status"] == JobStatus.UNKNOWN.value:
+            return self.resolve_unknown_job(
+                job_id,
+                JobStatus.SUCCESS,
+                work_url=work_url or job.get("work_url"),
+                note=message or "线上核验确认已发布成功",
+            )
+        level = "info" if ok else "warning"
+        self.append_job_log(job_id, level, f"线上核验：{message or ('通过' if ok else '未确认')}")
+        if work_url and not job.get("work_url"):
+            with self.db.transaction() as conn:
+                conn.execute(
+                    "UPDATE publish_jobs SET work_url = ?, updated_at = ? WHERE id = ?",
+                    (work_url, _utc_now(), job_id),
+                )
+        return self.get_job(job_id)
+
+    def record_work_deleted(self, job_id: str, *, message: str, permanent: bool = False) -> dict[str, Any]:
+        mode = "彻底永久删除" if permanent else "移至回收站"
+        self.append_job_log(job_id, "warning", f"线上作品操作（{mode}）：{message}")
+        return self.get_job(job_id)
+
     def storage_summary(self, settings: Settings, *, retention_days: int | None = None) -> dict[str, Any]:
+        from sau_desktop.upstream_bridge import resolve_upstream_sau_executable
+
+        upstream_cmd = resolve_upstream_sau_executable()
         db_bytes = 0
         for suffix in ("", "-wal", "-shm"):
             p = Path(str(settings.db_path) + suffix)
@@ -2015,5 +2051,6 @@ class ControlPlaneService:
             "token_path": str(settings.token_path),
             "daemon_info_path": str(settings.daemon_info_path),
             "patchright_installed": importlib.util.find_spec("patchright") is not None,
-            "upstream_sau_installed": importlib.util.find_spec("social_auto_upload") is not None,
+            "upstream_sau_installed": upstream_cmd is not None,
+            "upstream_sau_bin": " ".join(upstream_cmd) if upstream_cmd else None,
         }

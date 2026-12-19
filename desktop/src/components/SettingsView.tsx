@@ -449,7 +449,10 @@ export function SettingsView({
               </CardTitle>
               <CardDescription>
                 版本 v{manifest?.adapter_version ?? "0.1.0"} · 浏览器自动驱动：
-                {storage?.patchright_installed ? "已安装" : "未安装（当前为试跑模式）"}
+                {storage?.patchright_installed ? "已安装" : "未安装（试跑模式可用）"} · 发布执行引擎：
+                {storage?.upstream_sau_installed
+                  ? `已连接（${storage.upstream_sau_bin ?? "sau"}）`
+                  : "未检测到本地 sau 命令（可设置 SAU_UPSTREAM_BIN）"}
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-wrap gap-2">

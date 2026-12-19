@@ -539,15 +539,15 @@ export function AccountsView({
               onChange={(e) => setPlatform(e.target.value)}
               className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
             >
-              <optgroup label="国内平台（9）">
+              <optgroup label={`国内平台（${PLATFORM_CATALOG.filter((p) => p.region === "domestic").length}）`}>
                 {PLATFORM_CATALOG.filter((p) => p.region === "domestic").map((p) => (
                   <option key={p.key} value={p.key}>
                     {p.label}
-                    {p.highRisk ? "（高风控 · 默认仅演练）" : ""}
+                    {p.highRisk ? "（高风控 · 默认仅试跑）" : ""}
                   </option>
                 ))}
               </optgroup>
-              <optgroup label="海外平台（5）">
+              <optgroup label={`海外平台（${PLATFORM_CATALOG.filter((p) => p.region === "overseas").length}）`}>
                 {PLATFORM_CATALOG.filter((p) => p.region === "overseas").map((p) => (
                   <option key={p.key} value={p.key}>
                     {p.label}

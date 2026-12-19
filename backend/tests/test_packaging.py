@@ -32,14 +32,21 @@ def test_engine_manifest_schema() -> None:
         "toutiao",
         "wechat",
         "weibo",
+        "dayu",
+        "zhihu",
+        "alipay",
+        "hupu",
+        "xueqiu",
         "xiaohongshu",
         "youtube",
         "tiktok",
         "instagram",
+        "facebook",
+        "facebook-page",
         "x",
         "threads",
     )
-    assert len(manifest["platforms"]) == 14
+    assert len(manifest["platforms"]) == 21
     for platform in expected:
         assert platform in manifest["platforms"]
         assert "display_name" in manifest["platforms"][platform]

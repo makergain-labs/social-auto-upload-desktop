@@ -125,6 +125,7 @@ export function DashboardView({
   const [workUrl, setWorkUrl] = useState("");
   const [note, setNote] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const loadAnalytics = useCallback(async () => {
     try {
@@ -873,6 +874,11 @@ export function DashboardView({
                 </div>
               )}
             </div>
+            {actionNotice && (
+              <div className="mb-3 rounded-md border border-border bg-card px-3 py-1.5 text-[11px] text-foreground">
+                {actionNotice}
+              </div>
+            )}
 
             {!selectedDayObj || selectedDayObj.items.length === 0 ? (
               <div className="py-4 text-center text-xs text-muted-foreground">
@@ -939,6 +945,20 @@ export function DashboardView({
                                 >
                                   <ExternalLink className="h-3 w-3" />
                                 </a>
+                              )}
+                              {j.status === "success" && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const res = await sauApi.verifyJob(j.id);
+                                    setActionNotice(`${PLATFORM_LABELS[j.platform] ?? j.platform}：${res.message}`);
+                                    onRefresh();
+                                    await loadAnalytics();
+                                  }}
+                                  className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                                >
+                                  核验
+                                </button>
                               )}
                               {j.status === "unknown" && (
                                 <button

@@ -82,6 +82,7 @@ export interface StorageSummary {
   daemon_info_path: string;
   patchright_installed: boolean;
   upstream_sau_installed: boolean;
+  upstream_sau_bin?: string | null;
 }
 
 export interface NotificationSettings {
@@ -443,6 +444,10 @@ export const sauApi = {
     media_paths?: string[];
     content_body?: string;
     title: string;
+    short_title?: string | null;
+    category?: string | null;
+    originality?: string | null;
+    creation_statement?: string | null;
     description: string;
     tags: string[];
     cover_map: Record<string, string>;
@@ -566,6 +571,36 @@ export const sauApi = {
       method: "POST",
       body: JSON.stringify({ reason: "用户从桌面端取消" }),
     }),
+  verifyJob: (jobId: string) =>
+    apiRequest<{
+      job_id: string;
+      platform: string;
+      ok: boolean;
+      status: string;
+      message: string;
+      work_url?: string | null;
+    }>(`/api/v1/jobs/${jobId}/verify`, { method: "POST" }),
+  publishDraftJob: (jobId: string) =>
+    apiRequest<{
+      job_id: string;
+      platform: string;
+      ok: boolean;
+      status: string;
+      message: string;
+      work_url?: string | null;
+    }>(`/api/v1/jobs/${jobId}/publish-draft`, { method: "POST" }),
+  deleteJobWork: (jobId: string, permanent = false) =>
+    apiRequest<{
+      job_id: string;
+      platform: string;
+      ok: boolean;
+      status: string;
+      message: string;
+      work_url?: string | null;
+    }>(`/api/v1/jobs/${jobId}/delete-work`, {
+      method: "POST",
+      body: JSON.stringify({ permanent }),
+    }),
   resolveUnknown: (
     jobId: string,
     body: {
@@ -610,6 +645,10 @@ export interface PlatformPolicyItem {
   schedule_max_calendar_months: number | null;
   auto_publish_enabled: boolean;
   supported_content_types?: ContentType[];
+  supports_verify?: boolean;
+  supports_draft?: boolean;
+  supports_delete?: boolean;
+  categories?: string[];
   risk_level: string;
   notes: string;
 }
@@ -631,10 +670,17 @@ export const PLATFORM_CATALOG: PlatformCatalogEntry[] = [
   { key: "toutiao", label: "今日头条", region: "domestic", supportedContentTypes: ["video", "article", "image_note"] },
   { key: "wechat", label: "微信公众号", region: "domestic", supportedContentTypes: ["article", "image_note", "video"] },
   { key: "weibo", label: "微博", region: "domestic", supportedContentTypes: ["video", "image_note", "article"] },
+  { key: "dayu", label: "大鱼号", region: "domestic", supportedContentTypes: ["video", "article"] },
+  { key: "zhihu", label: "知乎", region: "domestic", supportedContentTypes: ["video", "article"] },
+  { key: "alipay", label: "支付宝生活号", region: "domestic", supportedContentTypes: ["video", "image_note"] },
+  { key: "hupu", label: "虎扑", region: "domestic", supportedContentTypes: ["video", "image_note", "article"] },
+  { key: "xueqiu", label: "雪球", region: "domestic", supportedContentTypes: ["article", "image_note"] },
   { key: "xiaohongshu", label: "小红书", region: "domestic", supportedContentTypes: ["video", "image_note"], highRisk: true },
   { key: "youtube", label: "YouTube", region: "overseas", supportedContentTypes: ["video"] },
   { key: "tiktok", label: "TikTok", region: "overseas", supportedContentTypes: ["video", "image_note"] },
   { key: "instagram", label: "Instagram", region: "overseas", supportedContentTypes: ["video", "image_note"] },
+  { key: "facebook", label: "Facebook 个人", region: "overseas", supportedContentTypes: ["video", "image_note"] },
+  { key: "facebook-page", label: "Facebook 专页", region: "overseas", supportedContentTypes: ["video", "image_note"] },
   { key: "x", label: "X / Twitter", region: "overseas", supportedContentTypes: ["video", "image_note"] },
   { key: "threads", label: "Threads", region: "overseas", supportedContentTypes: ["video", "image_note"] },
 ];

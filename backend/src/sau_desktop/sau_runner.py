@@ -8,13 +8,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TextIO
 
 from sau_desktop.browser import ProfileLockError, acquire_profile_lock
+from sau_desktop.upstream_bridge import (
+    build_upstream_command,
+    extract_work_url,
+    resolve_upstream_sau_executable,
+)
 from sau_desktop.protocol import (
     RunnerEvent,
     RunnerRequest,
@@ -36,9 +43,16 @@ PLATFORM_LOGIN_URLS: dict[str, str] = {
     "toutiao": "https://mp.toutiao.com/",
     "wechat": "https://mp.weixin.qq.com/",
     "weibo": "https://weibo.com/login.php",
+    "dayu": "https://mp.dayu.com/",
+    "zhihu": "https://www.zhihu.com/signin",
+    "alipay": "https://c.alipay.com/",
+    "hupu": "https://my.hupu.com/",
+    "xueqiu": "https://xueqiu.com/",
     "tiktok": "https://www.tiktok.com/login",
     "youtube": "https://accounts.google.com/",
     "instagram": "https://www.instagram.com/accounts/login/",
+    "facebook": "https://www.facebook.com/login",
+    "facebook-page": "https://business.facebook.com/",
     "x": "https://x.com/i/flow/login",
     "threads": "https://www.threads.net/login",
 }
@@ -219,6 +233,84 @@ def _run_live_login(req: RunnerRequest) -> int:
         lock_ctx.__exit__(None, None, None)
 
 
+def _stream_upstream_command(req: RunnerRequest, *, emit_commit_point: bool = False) -> int:
+    sau_bin = resolve_upstream_sau_executable()
+    if sau_bin is None:
+        _emit(
+            make_error_event(
+                "engine_bug",
+                "当前环境尚未检测到发布引擎命令（sau）。"
+                "可开启试跑模式验证流程，或设置环境变量 SAU_UPSTREAM_BIN 指向本地可执行引擎后重试。",
+                retryable=False,
+            )
+        )
+        return 1
+
+    profile = Path(req.profile_dir)
+    profile.mkdir(parents=True, exist_ok=True)
+    try:
+        lock_ctx = acquire_profile_lock(profile)
+        lock_ctx.__enter__()
+    except ProfileLockError as exc:
+        _emit(make_error_event("platform_risk", f"该账号浏览器目录正被占用，请稍后重试：{exc}"))
+        return 1
+
+    collected_lines: list[str] = []
+    try:
+        with tempfile.TemporaryDirectory(prefix="sau_desk_work_") as tmp_dir:
+            cmd, env = build_upstream_command(req, work_dir=Path(tmp_dir), sau_bin=sau_bin)
+            _emit(make_log_event(f"调用执行引擎：{' '.join(cmd[:4])} ..."))
+            _emit(make_progress_event(15, "launching_engine"))
+            if emit_commit_point:
+                _emit(make_commit_point_event("正在执行线上发布动作"))
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=env,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            deadline = time.monotonic() + req.timeout_seconds
+            assert proc.stdout is not None
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if line:
+                    collected_lines.append(line)
+                    _emit(make_log_event(line))
+                if time.monotonic() > deadline:
+                    proc.terminate()
+                    _emit(make_error_event("network", f"执行引擎超时（>{req.timeout_seconds}s）"))
+                    return 1
+            exit_code = proc.wait(timeout=10)
+            if exit_code != 0:
+                _emit(
+                    make_error_event(
+                        "engine_bug",
+                        f"执行引擎返回非零退出码 {exit_code}",
+                        retryable=False,
+                    )
+                )
+                return 1
+            work_url = extract_work_url(collected_lines) or req.work_url
+            _emit(make_progress_event(100, "verifying"))
+            _emit(
+                make_receipt_event(
+                    status="success",
+                    work_id=req.work_id,
+                    work_url=work_url,
+                    message="执行引擎已完成操作",
+                )
+            )
+            return 0
+    except ValueError as exc:
+        _emit(make_error_event("user_input", str(exc)))
+        return 1
+    finally:
+        lock_ctx.__exit__(None, None, None)
+
+
 def _run_live_publish(req: RunnerRequest) -> int:
     if req.content_type == "video":
         if not req.video_path or not Path(req.video_path).is_file():
@@ -235,42 +327,66 @@ def _run_live_publish(req: RunnerRequest) -> int:
     if not req.chrome_executable:
         _emit(make_error_event("user_input", "未检测到本机 Chrome/Edge/Brave，请先安装浏览器"))
         return 1
+    return _stream_upstream_command(req, emit_commit_point=True)
 
-    profile = Path(req.profile_dir)
-    try:
-        lock_ctx = acquire_profile_lock(profile)
-        lock_ctx.__enter__()
-    except ProfileLockError as exc:
-        _emit(make_error_event("platform_risk", f"该账号浏览器目录正被占用，请稍后重试：{exc}"))
-        return 1
 
-    try:
-        try:
-            import social_auto_upload  # noqa: F401
-            import patchright  # noqa: F401
-        except ImportError:
-            _emit(
-                make_error_event(
-                    "engine_bug",
-                    "当前运行环境尚未打包上游 social-auto-upload / patchright 引擎。"
-                    "可开启 dry_run 演练模式验证全链路，或在发布环境安装 patchright>=1.64.4 及上游引擎。",
-                    retryable=False,
-                )
-            )
-            return 1
+def _is_dry_run_work(req: RunnerRequest) -> bool:
+    if req.dry_run:
+        return True
+    if req.work_id and req.work_id.startswith("dryrun_"):
+        return True
+    if req.work_url and "dry-run.sau-desktop.local" in req.work_url:
+        return True
+    return False
 
-        _emit(make_log_event(f"已加载上游引擎，准备发布至 {req.platform}"))
-        _emit(make_progress_event(5, "initializing"))
+
+def _run_verify_work(req: RunnerRequest) -> int:
+    if _is_dry_run_work(req):
+        _emit(make_log_event(f"[dry_run] 正在核验 {req.platform} 作品状态..."))
+        _emit(make_progress_event(100, "verified"))
         _emit(
-            make_error_event(
-                "engine_bug",
-                f"平台 '{req.platform}' 的实时上传器适配器桥接尚未在此构建中启用，请先使用 dry_run 验证。",
-                retryable=False,
+            make_receipt_event(
+                status="success",
+                work_id=req.work_id,
+                work_url=req.work_url,
+                message="[dry_run] 线上作品状态核验通过（模拟回执）",
             )
         )
-        return 1
-    finally:
-        lock_ctx.__exit__(None, None, None)
+        return 0
+    return _stream_upstream_command(req, emit_commit_point=False)
+
+
+def _run_publish_draft(req: RunnerRequest) -> int:
+    if _is_dry_run_work(req):
+        _emit(make_log_event(f"[dry_run] 正在将 {req.platform} 草稿提交正式发布..."))
+        _emit(make_progress_event(100, "published_draft"))
+        _emit(
+            make_receipt_event(
+                status="success",
+                work_id=req.work_id,
+                work_url=req.work_url,
+                message="[dry_run] 草稿已模拟发布完成",
+            )
+        )
+        return 0
+    return _stream_upstream_command(req, emit_commit_point=True)
+
+
+def _run_delete_work(req: RunnerRequest) -> int:
+    if _is_dry_run_work(req):
+        mode_text = "彻底永久删除" if req.permanent else "移至回收站"
+        _emit(make_log_event(f"[dry_run] 模拟将 {req.platform} 作品{mode_text}..."))
+        _emit(make_progress_event(100, "deleted"))
+        _emit(
+            make_receipt_event(
+                status="success",
+                work_id=req.work_id,
+                work_url=req.work_url,
+                message=f"[dry_run] 已模拟{mode_text}该作品（未影响真实平台）",
+            )
+        )
+        return 0
+    return _stream_upstream_command(req, emit_commit_point=False)
 
 
 def execute_request(req: RunnerRequest) -> int:
@@ -279,6 +395,12 @@ def execute_request(req: RunnerRequest) -> int:
         return _run_check_account(req)
     if req.action == "login_account":
         return _run_live_login(req)
+    if req.action == "verify_work":
+        return _run_verify_work(req)
+    if req.action == "publish_draft":
+        return _run_publish_draft(req)
+    if req.action == "delete_work":
+        return _run_delete_work(req)
     if req.dry_run:
         return _run_dry_publish(req)
     return _run_live_publish(req)
