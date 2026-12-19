@@ -173,6 +173,8 @@ class Database:
             self._ensure_column("publish_batches", "content_body", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column("publish_batches", "article_theme", "TEXT NOT NULL DEFAULT 'modern'")
             self._ensure_column("publish_batches", "group_ids_json", "TEXT NOT NULL DEFAULT '[]'")
+            # Multi-URL webhook targets on notification_settings.
+            self._ensure_column("notification_settings", "webhooks_json", "TEXT NOT NULL DEFAULT '[]'")
             # Idempotent backfill from legacy accounts.group_id into many-to-many table.
             self._conn.execute(
                 """

@@ -1643,7 +1643,8 @@ class ControlPlaneService:
     def analytics_overview(
         self,
         *,
-        days: int = 14,
+        days: int | None = None,
+        trend_range: str | None = None,
         month: str | None = None,
         group_id: str | None = None,
         content_type: str | None = None,
@@ -1767,17 +1768,16 @@ class ControlPlaneService:
         )
         active_jobs = sum(1 for j in all_jobs_flat if j["status"] in ("queued", "running"))
 
-        # Trend series
-        window = max(7, min(90, int(days)))
-        trend_buckets: dict[str, dict[str, Any]] = {}
-        trend_dates: list[str] = []
-        for offset in range(window - 1, -1, -1):
-            d = today_date - timedelta(days=offset)
-            dk = d.isoformat()
-            trend_dates.append(dk)
-            trend_buckets[dk] = {
-                "date": dk,
-                "label": f"{d.month}/{d.day}",
+        # Trend series (supports legacy ?days=N and new ?range=7d|30d|90d|365d|all)
+        effective_range = trend_range.strip().lower() if trend_range else None
+        trend_granularity = "day"
+        trend_list: list[dict[str, Any]] = []
+
+        def _empty_bucket(key: str, label: str, range_label: str) -> dict[str, Any]:
+            return {
+                "date": key,
+                "label": label,
+                "range_label": range_label,
                 "total_works": 0,
                 "total_jobs": 0,
                 "success_works": 0,
@@ -1785,10 +1785,7 @@ class ControlPlaneService:
                 "by_group": {g["id"]: {"works": 0, "jobs": 0} for g in groups_list},
             }
 
-        for entry in enriched_batches:
-            bucket = trend_buckets.get(entry["date"])
-            if bucket is None:
-                continue
+        def _add_entry_to_bucket(bucket: dict[str, Any], entry: dict[str, Any]) -> None:
             b_jobs = entry["jobs"]
             job_count = len(b_jobs)
             ok_count = sum(1 for j in b_jobs if j["status"] == "success")
@@ -1802,6 +1799,103 @@ class ControlPlaneService:
                 if gid in bucket["by_group"]:
                     bucket["by_group"][gid]["works"] += 1
                     bucket["by_group"][gid]["jobs"] += job_count
+
+        def _build_daily_series(num_days: int) -> list[dict[str, Any]]:
+            buckets_map: dict[str, dict[str, Any]] = {}
+            keys_order: list[str] = []
+            for offset in range(num_days - 1, -1, -1):
+                d = today_date - timedelta(days=offset)
+                dk = d.isoformat()
+                keys_order.append(dk)
+                buckets_map[dk] = _empty_bucket(dk, f"{d.month}/{d.day}", dk)
+            for entry in enriched_batches:
+                bucket = buckets_map.get(entry["date"])
+                if bucket is not None:
+                    _add_entry_to_bucket(bucket, entry)
+            return [buckets_map[dk] for dk in keys_order]
+
+        def _build_weekly_series(num_weeks: int) -> list[dict[str, Any]]:
+            windows: list[tuple[Any, Any, dict[str, Any]]] = []
+            for w in range(num_weeks - 1, -1, -1):
+                end_d = today_date - timedelta(days=w * 7)
+                start_d = end_d - timedelta(days=6)
+                bucket = _empty_bucket(
+                    end_d.isoformat(),
+                    f"{end_d.month}/{end_d.day}",
+                    f"{start_d.isoformat()} ~ {end_d.isoformat()}",
+                )
+                windows.append((start_d, end_d, bucket))
+            for entry in enriched_batches:
+                try:
+                    ed = datetime.strptime(entry["date"], "%Y-%m-%d").date()
+                except ValueError:
+                    continue
+                for start_d, end_d, bucket in windows:
+                    if start_d <= ed <= end_d:
+                        _add_entry_to_bucket(bucket, entry)
+                        break
+            return [b for _, _, b in windows]
+
+        def _build_monthly_series(start_ym: tuple[int, int], end_ym: tuple[int, int]) -> list[dict[str, Any]]:
+            buckets_map: dict[str, dict[str, Any]] = {}
+            keys_order: list[str] = []
+            cy, cm = start_ym
+            ey, em = end_ym
+            while (cy, cm) <= (ey, em):
+                mk = f"{cy:04d}-{cm:02d}"
+                keys_order.append(mk)
+                lbl = f"{cy % 100}/{cm}" if start_ym[0] != end_ym[0] else f"{cm}月"
+                buckets_map[mk] = _empty_bucket(mk, lbl, f"{cy} 年 {cm} 月")
+                if cm == 12:
+                    cy, cm = cy + 1, 1
+                else:
+                    cm += 1
+            for entry in enriched_batches:
+                mk = entry["date"][:7]
+                bucket = buckets_map.get(mk)
+                if bucket is not None:
+                    _add_entry_to_bucket(bucket, entry)
+            return [buckets_map[mk] for mk in keys_order]
+
+        if effective_range == "7d":
+            trend_granularity = "day"
+            trend_list = _build_daily_series(7)
+        elif effective_range == "30d":
+            trend_granularity = "day"
+            trend_list = _build_daily_series(30)
+        elif effective_range == "90d":
+            trend_granularity = "week"
+            trend_list = _build_weekly_series(13)
+        elif effective_range == "365d":
+            trend_granularity = "month"
+            m_idx = today_date.year * 12 + (today_date.month - 1) - 11
+            start_ym = (m_idx // 12, m_idx % 12 + 1)
+            trend_list = _build_monthly_series(start_ym, (today_date.year, today_date.month))
+        elif effective_range == "all":
+            parsed_dates = []
+            for entry in enriched_batches:
+                try:
+                    parsed_dates.append(datetime.strptime(entry["date"], "%Y-%m-%d").date())
+                except ValueError:
+                    pass
+            earliest = min(parsed_dates) if parsed_dates else today_date
+            span_days = max(0, (today_date - earliest).days)
+            if span_days <= 30:
+                trend_granularity = "day"
+                trend_list = _build_daily_series(max(7, span_days + 1))
+            elif span_days <= 120:
+                trend_granularity = "week"
+                trend_list = _build_weekly_series(max(4, (span_days + 6) // 7))
+            else:
+                trend_granularity = "month"
+                trend_list = _build_monthly_series(
+                    (earliest.year, earliest.month),
+                    (today_date.year, today_date.month),
+                )
+        else:
+            window = max(7, min(365, int(days if days is not None else 14)))
+            trend_granularity = "day"
+            trend_list = _build_daily_series(window)
 
         # Monthly calendar
         cal_days_map: dict[str, dict[str, Any]] = {}
@@ -1909,7 +2003,9 @@ class ControlPlaneService:
                 "total_works": total_works,
                 "total_jobs": total_jobs,
             },
-            "trend": [trend_buckets[dk] for dk in trend_dates],
+            "trend_range": effective_range or f"{len(trend_list)}d",
+            "trend_granularity": trend_granularity,
+            "trend": trend_list,
             "calendar": {
                 "month": month_str,
                 "year": target_year,
@@ -1919,21 +2015,43 @@ class ControlPlaneService:
         }
 
     def get_notification_settings(self) -> dict[str, Any]:
+        from sau_desktop.notifier import detect_webhook_kind
+
         row = self.db.fetchone("SELECT * FROM notification_settings WHERE id = 'default'")
         if row is None:
             return {
                 "desktop_enabled": True,
                 "webhook_url": "",
                 "webhook_kind": "generic",
+                "webhooks": [],
                 "notify_on_complete": True,
                 "notify_on_waiting_human": True,
                 "notify_on_unknown": True,
                 "updated_at": "",
             }
+        raw_webhooks = row["webhooks_json"] if "webhooks_json" in row.keys() else "[]"
+        try:
+            webhooks = json.loads(raw_webhooks or "[]")
+            if not isinstance(webhooks, list):
+                webhooks = []
+        except ValueError:
+            webhooks = []
+        legacy_url = row["webhook_url"] or ""
+        if not webhooks and legacy_url:
+            webhooks = [
+                {
+                    "id": "wh_legacy",
+                    "name": "",
+                    "url": legacy_url,
+                    "kind": detect_webhook_kind(legacy_url),
+                    "enabled": True,
+                }
+            ]
         return {
             "desktop_enabled": bool(row["desktop_enabled"]),
-            "webhook_url": row["webhook_url"],
+            "webhook_url": legacy_url,
             "webhook_kind": row["webhook_kind"],
+            "webhooks": webhooks,
             "notify_on_complete": bool(row["notify_on_complete"]),
             "notify_on_waiting_human": bool(row["notify_on_waiting_human"]),
             "notify_on_unknown": bool(row["notify_on_unknown"]),
@@ -1946,26 +2064,70 @@ class ControlPlaneService:
         desktop_enabled: bool = True,
         webhook_url: str = "",
         webhook_kind: str = "generic",
+        webhooks: list[dict[str, Any]] | None = None,
         notify_on_complete: bool = True,
         notify_on_waiting_human: bool = True,
         notify_on_unknown: bool = True,
     ) -> dict[str, Any]:
-        clean_url = webhook_url.strip()
-        if clean_url and not clean_url.startswith(("https://", "http://")):
-            raise ValueError("Webhook URL must start with http:// or https://")
+        from sau_desktop.notifier import detect_webhook_kind
+
+        normalized_webhooks: list[dict[str, Any]] = []
+        if webhooks is not None:
+            for item in webhooks:
+                u = str(item.get("url") or "").strip()
+                if not u:
+                    continue
+                if not u.startswith(("https://", "http://")):
+                    raise ValueError(f"通知地址必须以 http:// 或 https:// 开头：{u}")
+                wid = str(item.get("id") or "").strip() or f"wh_{uuid.uuid4().hex[:8]}"
+                raw_kind = str(item.get("kind") or "auto").strip().lower()
+                resolved_kind = detect_webhook_kind(u) if raw_kind in ("", "auto", "generic") else raw_kind
+                normalized_webhooks.append(
+                    {
+                        "id": wid,
+                        "name": str(item.get("name") or "").strip(),
+                        "url": u,
+                        "kind": resolved_kind,
+                        "enabled": bool(item.get("enabled", True)),
+                    }
+                )
+            first_enabled = next((w for w in normalized_webhooks if w["enabled"]), None)
+            clean_url = first_enabled["url"] if first_enabled else ""
+            clean_kind = first_enabled["kind"] if first_enabled else "generic"
+        else:
+            clean_url = webhook_url.strip()
+            if clean_url and not clean_url.startswith(("https://", "http://")):
+                raise ValueError("Webhook URL must start with http:// or https://")
+            clean_kind = (
+                detect_webhook_kind(clean_url)
+                if clean_url and webhook_kind.strip().lower() in ("", "auto", "generic")
+                else (webhook_kind.strip().lower() or "generic")
+            )
+            if clean_url:
+                normalized_webhooks.append(
+                    {
+                        "id": "wh_legacy",
+                        "name": "",
+                        "url": clean_url,
+                        "kind": clean_kind,
+                        "enabled": True,
+                    }
+                )
+
         now = _utc_now()
         with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO notification_settings (
-                    id, desktop_enabled, webhook_url, webhook_kind,
+                    id, desktop_enabled, webhook_url, webhook_kind, webhooks_json,
                     notify_on_complete, notify_on_waiting_human, notify_on_unknown, updated_at
                 )
-                VALUES ('default', ?, ?, ?, ?, ?, ?, ?)
+                VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     desktop_enabled = excluded.desktop_enabled,
                     webhook_url = excluded.webhook_url,
                     webhook_kind = excluded.webhook_kind,
+                    webhooks_json = excluded.webhooks_json,
                     notify_on_complete = excluded.notify_on_complete,
                     notify_on_waiting_human = excluded.notify_on_waiting_human,
                     notify_on_unknown = excluded.notify_on_unknown,
@@ -1974,10 +2136,11 @@ class ControlPlaneService:
                 (
                     int(bool(desktop_enabled)),
                     clean_url,
-                    webhook_kind.strip().lower() or "generic",
-                    int(bool(notify_on_complete)),
-                    int(bool(notify_on_waiting_human)),
-                    int(bool(notify_on_unknown)),
+                    clean_kind,
+                    json.dumps(normalized_webhooks, ensure_ascii=False),
+                    1,
+                    1,
+                    1,
                     now,
                 ),
             )

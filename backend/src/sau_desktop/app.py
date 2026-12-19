@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import unquote
 
 from fastapi import FastAPI, Query, Request
@@ -63,6 +63,7 @@ from sau_desktop.schemas import (
     LogPruneRequest,
     NotificationSettingsRequest,
     NotificationSettingsResponse,
+    NotificationTestRequest,
     ResolveUnknownRequest,
     RetryFailedBatchResponse,
 )
@@ -589,7 +590,8 @@ def create_app(
     @app.get("/api/v1/analytics/overview")
     def get_analytics_overview(
         request: Request,
-        days: int = Query(default=14, ge=7, le=90),
+        days: int | None = Query(default=None, ge=7, le=365),
+        range: Literal["7d", "30d", "90d", "365d", "all"] | None = Query(default=None),
         month: str | None = Query(default=None),
         group_id: str | None = Query(default=None),
         content_type: str | None = Query(default=None),
@@ -597,6 +599,7 @@ def create_app(
         svc = _get_service(request)
         return svc.analytics_overview(
             days=days,
+            trend_range=range,
             month=month,
             group_id=group_id,
             content_type=content_type,
@@ -635,6 +638,7 @@ def create_app(
             desktop_enabled=body.desktop_enabled,
             webhook_url=body.webhook_url,
             webhook_kind=body.webhook_kind,
+            webhooks=[w.model_dump() for w in body.webhooks] if body.webhooks is not None else None,
             notify_on_complete=body.notify_on_complete,
             notify_on_waiting_human=body.notify_on_waiting_human,
             notify_on_unknown=body.notify_on_unknown,
@@ -642,13 +646,16 @@ def create_app(
         return NotificationSettingsResponse(**updated)
 
     @app.post("/api/v1/notifications/test")
-    def test_notification(request: Request) -> dict[str, Any]:
+    def test_notification(
+        request: Request, body: NotificationTestRequest | None = None
+    ) -> dict[str, Any]:
         notifier: Notifier = request.app.state.notifier
         return notifier.notify(
             "complete",
             title="SAU Desktop 通知测试",
             subtitle="系统提醒已就绪",
-            message="投稿完成、扫码接力与 unknown 核对将通过此通道提醒你。",
+            message="投稿完成、扫码接力与待确认提醒将通过已启用的通道发送。",
+            target_webhook_id=body.webhook_id if body is not None else None,
         )
 
     @app.post("/api/v1/batches", response_model=BatchResponse, status_code=201)

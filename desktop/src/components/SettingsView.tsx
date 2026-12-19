@@ -7,6 +7,8 @@ import {
   Download,
   HardDrive,
   KeyRound,
+  Plus,
+  Send,
   ShieldCheck,
   Terminal,
   Trash2,
@@ -25,7 +27,59 @@ import {
   type EngineManifest,
   type NotificationSettings,
   type StorageSummary,
+  type WebhookTarget,
 } from "@/lib/api";
+
+const WEBHOOK_KIND_META: Record<
+  string,
+  { label: string; badge: "info" | "success" | "warning" | "secondary" | "outline" }
+> = {
+  feishu: { label: "飞书机器人", badge: "info" },
+  wecom: { label: "企业微信", badge: "success" },
+  dingtalk: { label: "钉钉机器人", badge: "info" },
+  discord: { label: "Discord", badge: "secondary" },
+  slack: { label: "Slack", badge: "warning" },
+  bark: { label: "Bark", badge: "warning" },
+  serverchan: { label: "Server酱", badge: "secondary" },
+  generic: { label: "通用 Webhook", badge: "outline" },
+};
+
+function detectWebhookKindClient(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "generic";
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.toLowerCase();
+    if (
+      host === "open.feishu.cn" ||
+      host === "open.larksuite.com" ||
+      `${host}${path}`.includes("feishu.cn/open-apis/bot") ||
+      `${host}${path}`.includes("larksuite.com/open-apis/bot")
+    ) {
+      return "feishu";
+    }
+    if (host === "qyapi.weixin.qq.com" && path.includes("/cgi-bin/webhook/send")) return "wecom";
+    if (host === "oapi.dingtalk.com" && path.includes("/robot/send")) return "dingtalk";
+    if (
+      (host === "discord.com" ||
+        host === "discordapp.com" ||
+        host === "canary.discord.com" ||
+        host === "ptb.discord.com") &&
+      path.includes("/api/webhooks/")
+    ) {
+      return "discord";
+    }
+    if (host === "hooks.slack.com" && path.includes("/services/")) return "slack";
+    if (host === "api.day.app" || host.includes("bark") || path.includes("/bark/")) return "bark";
+    if (host === "sctapi.ftqq.com" || host === "push.ft07.com" || host.endsWith(".ftqq.com")) {
+      return "serverchan";
+    }
+  } catch {
+    return "generic";
+  }
+  return "generic";
+}
 
 const MCP_SNIPPET = `{
   "mcpServers": {
@@ -61,6 +115,8 @@ export function SettingsView({
   const [saving, setSaving] = useState(false);
   const [storage, setStorage] = useState<StorageSummary | null>(null);
   const [notif, setNotif] = useState<NotificationSettings | null>(null);
+  const [newWebhookName, setNewWebhookName] = useState("");
+  const [newWebhookUrl, setNewWebhookUrl] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadMeta = async () => {
@@ -115,18 +171,68 @@ export function SettingsView({
     await loadMeta();
   };
 
-  const handleSaveNotif = async () => {
-    if (!notif) return;
+  const handleSaveNotif = async (nextState?: NotificationSettings) => {
+    const target = nextState ?? notif;
+    if (!target) return;
     const saved = await sauApi.saveNotificationSettings({
-      desktop_enabled: notif.desktop_enabled,
-      webhook_url: notif.webhook_url,
-      webhook_kind: notif.webhook_kind,
-      notify_on_complete: notif.notify_on_complete,
-      notify_on_waiting_human: notif.notify_on_waiting_human,
-      notify_on_unknown: notif.notify_on_unknown,
+      desktop_enabled: target.desktop_enabled,
+      webhook_url: target.webhooks.find((w) => w.enabled)?.url ?? "",
+      webhook_kind: target.webhooks.find((w) => w.enabled)?.kind ?? "generic",
+      webhooks: target.webhooks,
+      notify_on_complete: true,
+      notify_on_waiting_human: true,
+      notify_on_unknown: true,
     });
     setNotif(saved);
     setNotice("提醒设置已保存。");
+  };
+
+  const handleAddWebhook = async () => {
+    if (!notif) return;
+    const url = newWebhookUrl.trim();
+    if (!url) return;
+    if (!/^https?:\/\//i.test(url)) {
+      setNotice("通知地址必须以 http:// 或 https:// 开头。");
+      return;
+    }
+    const kind = detectWebhookKindClient(url);
+    const entry: WebhookTarget = {
+      id: `wh_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 6)}`,
+      name: newWebhookName.trim(),
+      url,
+      kind,
+      enabled: true,
+    };
+    const next: NotificationSettings = {
+      ...notif,
+      webhooks: [...(notif.webhooks ?? []), entry],
+    };
+    setNewWebhookName("");
+    setNewWebhookUrl("");
+    setNotif(next);
+    await handleSaveNotif(next);
+    setNotice(`已添加 ${WEBHOOK_KIND_META[kind]?.label ?? kind} 通知通道并保存。`);
+  };
+
+  const handleToggleWebhook = async (id: string, enabled: boolean) => {
+    if (!notif) return;
+    const next: NotificationSettings = {
+      ...notif,
+      webhooks: notif.webhooks.map((w) => (w.id === id ? { ...w, enabled } : w)),
+    };
+    setNotif(next);
+    await handleSaveNotif(next);
+  };
+
+  const handleDeleteWebhook = async (id: string) => {
+    if (!notif) return;
+    const next: NotificationSettings = {
+      ...notif,
+      webhooks: notif.webhooks.filter((w) => w.id !== id),
+    };
+    setNotif(next);
+    await handleSaveNotif(next);
+    setNotice("已移除该通知地址。");
   };
 
   const domesticList = PLATFORM_CATALOG.filter((p) => p.region === "domestic");
@@ -238,71 +344,165 @@ export function SettingsView({
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Bell className="h-4 w-4" />
-                发布完成提醒
+                发布提醒
               </CardTitle>
-              <CardDescription>开启后，发布完成、需要扫码验证或结果待确认时会主动提醒你。</CardDescription>
+              <CardDescription>
+                开启后，发布完成、扫码验证与结果待确认都会自动提醒你；下方可添加多个免密群机器人或 Webhook 地址。
+              </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-5">
               {notif && (
                 <>
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-xs">
-                      <span>系统桌面通知</span>
-                      <Switch
-                        checked={notif.desktop_enabled}
-                        onCheckedChange={(v) => setNotif({ ...notif, desktop_enabled: v })}
-                      />
+                  {/* Single master desktop toggle */}
+                  <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-surface-subtle/60 px-4 py-3">
+                    <div>
+                      <div className="text-sm font-medium">系统桌面通知</div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">
+                        仅保留一个总开关：开启后将自动提醒发布完成、需人工扫码验证及结果待确认事件
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-xs">
-                      <span>发布完成提醒</span>
-                      <Switch
-                        checked={notif.notify_on_complete}
-                        onCheckedChange={(v) => setNotif({ ...notif, notify_on_complete: v })}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-xs">
-                      <span>扫码/验证提醒</span>
-                      <Switch
-                        checked={notif.notify_on_waiting_human}
-                        onCheckedChange={(v) => setNotif({ ...notif, notify_on_waiting_human: v })}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-xs">
-                      <span>待确认提醒</span>
-                      <Switch
-                        checked={notif.notify_on_unknown}
-                        onCheckedChange={(v) => setNotif({ ...notif, notify_on_unknown: v })}
-                      />
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <select
-                      value={notif.webhook_kind}
-                      onChange={(e) => setNotif({ ...notif, webhook_kind: e.target.value })}
-                      className="h-9 rounded-md border border-input bg-background px-3 text-xs"
-                    >
-                      <option value="generic">通用提醒地址</option>
-                      <option value="feishu">飞书群机器人</option>
-                      <option value="wecom">企业微信机器人</option>
-                    </select>
-                    <Input
-                      className="min-w-[240px] flex-1"
-                      value={notif.webhook_url}
-                      onChange={(e) => setNotif({ ...notif, webhook_url: e.target.value })}
-                      placeholder="可选：填写群机器人通知链接（https://...）"
-                    />
-                    <Button variant="outline" size="sm" onClick={handleSaveNotif}>
-                      保存设置
-                    </Button>
-                    <Button
-                      size="sm"
-                      onClick={async () => {
-                        await sauApi.testNotification();
-                        setNotice("已发送测试提醒。");
+                    <Switch
+                      checked={notif.desktop_enabled}
+                      onCheckedChange={async (v) => {
+                        const next = { ...notif, desktop_enabled: v };
+                        setNotif(next);
+                        await handleSaveNotif(next);
                       }}
-                    >
-                      测试提醒
-                    </Button>
+                    />
+                  </div>
+
+                  {/* Multi-URL auto-detect webhooks */}
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-medium">群机器人与 Webhook 通知通道（可添加多个）</div>
+                        <div className="mt-0.5 text-[11px] text-muted-foreground">
+                          粘贴链接自动识别：飞书、企业微信、钉钉、Discord、Slack、Bark、Server酱及通用 Webhook（均免 AK/SK）
+                        </div>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={async () => {
+                          const res = await sauApi.testNotification();
+                          const total = res.webhook_results?.length ?? 0;
+                          const okCount = res.webhook_results?.filter((r) => r.ok).length ?? 0;
+                          setNotice(
+                            total > 0
+                              ? `已触发测试提醒：桌面通知${res.desktop_sent ? "已发送" : "已跳过"}，通道成功 ${okCount}/${total}。`
+                              : "已发送桌面测试提醒。",
+                          );
+                        }}
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        测试全部提醒
+                      </Button>
+                    </div>
+
+                    {/* Add new webhook row with live auto-detection badge */}
+                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-border bg-surface-subtle/40 p-2.5">
+                      <Input
+                        className="w-full sm:w-36"
+                        value={newWebhookName}
+                        onChange={(e) => setNewWebhookName(e.target.value)}
+                        placeholder="备注（如：运营群）"
+                      />
+                      <div className="relative flex min-w-[240px] flex-1 items-center gap-2">
+                        <Input
+                          className="pr-24"
+                          value={newWebhookUrl}
+                          onChange={(e) => setNewWebhookUrl(e.target.value)}
+                          placeholder="粘贴机器人 Webhook 地址（https://...）"
+                        />
+                        {newWebhookUrl.trim() && (() => {
+                          const detected = detectWebhookKindClient(newWebhookUrl);
+                          const meta = WEBHOOK_KIND_META[detected] ?? WEBHOOK_KIND_META.generic;
+                          return (
+                            <Badge
+                              variant={meta.badge}
+                              className="pointer-events-none absolute right-2 text-[10px]"
+                            >
+                              {meta.label}
+                            </Badge>
+                          );
+                        })()}
+                      </div>
+                      <Button
+                        size="sm"
+                        disabled={!newWebhookUrl.trim()}
+                        onClick={handleAddWebhook}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        添加通道
+                      </Button>
+                    </div>
+
+                    {/* Configured webhooks list */}
+                    {notif.webhooks && notif.webhooks.length > 0 ? (
+                      <div className="space-y-2">
+                        {notif.webhooks.map((wh) => {
+                          const resolvedKind =
+                            wh.kind && wh.kind !== "auto" ? wh.kind : detectWebhookKindClient(wh.url);
+                          const meta = WEBHOOK_KIND_META[resolvedKind] ?? WEBHOOK_KIND_META.generic;
+                          return (
+                            <div
+                              key={wh.id}
+                              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5 text-xs"
+                            >
+                              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                <Badge variant={meta.badge} className="shrink-0">
+                                  {meta.label}
+                                </Badge>
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate font-medium text-foreground">
+                                    {wh.name || meta.label}
+                                  </div>
+                                  <div
+                                    className="truncate font-mono text-[11px] text-muted-foreground"
+                                    title={wh.url}
+                                  >
+                                    {wh.url}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={async () => {
+                                    const res = await sauApi.testNotification(wh.id);
+                                    const r = res.webhook_results?.[0];
+                                    setNotice(
+                                      r
+                                        ? `${wh.name || meta.label} 测试${r.ok ? "成功" : "失败"}（${r.detail}）`
+                                        : "未找到该通道。",
+                                    );
+                                  }}
+                                >
+                                  测试
+                                </Button>
+                                <Switch
+                                  checked={wh.enabled}
+                                  onCheckedChange={(v) => handleToggleWebhook(wh.id, v)}
+                                />
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  title="移除此通知地址"
+                                  onClick={() => handleDeleteWebhook(wh.id)}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="rounded-lg border border-border/60 bg-surface-subtle/30 px-4 py-3 text-center text-xs text-muted-foreground">
+                        暂未添加群机器人或 Webhook 地址，可上方粘贴链接自动识别添加（支持同时添加多个飞书 / 企业微信 / 钉钉机器人）。
+                      </div>
+                    )}
                   </div>
                 </>
               )}

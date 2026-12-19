@@ -85,10 +85,19 @@ export interface StorageSummary {
   upstream_sau_bin?: string | null;
 }
 
+export interface WebhookTarget {
+  id: string;
+  name: string;
+  url: string;
+  kind: string;
+  enabled: boolean;
+}
+
 export interface NotificationSettings {
   desktop_enabled: boolean;
   webhook_url: string;
   webhook_kind: string;
+  webhooks: WebhookTarget[];
   notify_on_complete: boolean;
   notify_on_waiting_human: boolean;
   notify_on_unknown: boolean;
@@ -170,9 +179,12 @@ export interface PublishBatch {
   jobs: PublishJob[];
 }
 
+export type TrendRange = "7d" | "30d" | "90d" | "365d" | "all";
+
 export interface AnalyticsTrendPoint {
   date: string;
   label: string;
+  range_label?: string;
   total_works: number;
   total_jobs: number;
   success_works: number;
@@ -229,6 +241,8 @@ export interface AnalyticsOverview {
     total_works: number;
     total_jobs: number;
   };
+  trend_range?: string;
+  trend_granularity?: "day" | "week" | "month";
   trend: AnalyticsTrendPoint[];
   calendar: {
     month: string;
@@ -463,12 +477,14 @@ export const sauApi = {
     }),
   getAnalyticsOverview: (params?: {
     days?: number;
+    range?: TrendRange;
     month?: string;
     group_id?: string;
     content_type?: string;
   }) => {
     const qs = new URLSearchParams();
-    if (params?.days) qs.set("days", String(params.days));
+    if (params?.range) qs.set("range", params.range);
+    else if (params?.days) qs.set("days", String(params.days));
     if (params?.month) qs.set("month", params.month);
     if (params?.group_id && params.group_id !== "all") qs.set("group_id", params.group_id);
     if (params?.content_type && params.content_type !== "all") {
@@ -532,9 +548,14 @@ export const sauApi = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  testNotification: () =>
-    apiRequest<{ desktop_sent: boolean; webhook_sent: boolean }>("/api/v1/notifications/test", {
+  testNotification: (webhookId?: string) =>
+    apiRequest<{
+      desktop_sent: boolean;
+      webhook_sent: boolean;
+      webhook_results?: Array<{ id: string; name: string; kind: string; ok: boolean; detail: string }>;
+    }>("/api/v1/notifications/test", {
       method: "POST",
+      body: JSON.stringify(webhookId ? { webhook_id: webhookId } : {}),
     }),
   deleteAccount: (id: string) =>
     apiRequest<{ deleted: boolean }>(`/api/v1/accounts/${id}`, { method: "DELETE" }),

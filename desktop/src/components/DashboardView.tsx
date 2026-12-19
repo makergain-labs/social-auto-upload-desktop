@@ -34,7 +34,16 @@ import {
   type ContentType,
   type PublishBatch,
   type PublishJob,
+  type TrendRange,
 } from "@/lib/api";
+
+const TREND_RANGES: Array<{ key: TrendRange; label: string }> = [
+  { key: "7d", label: "7天" },
+  { key: "30d", label: "30天" },
+  { key: "90d", label: "90天" },
+  { key: "365d", label: "365天" },
+  { key: "all", label: "累计" },
+];
 
 type MetricMode = "works" | "jobs";
 type ChartMode = "total" | "group";
@@ -111,7 +120,7 @@ export function DashboardView({
 }) {
   const [metricMode, setMetricMode] = useState<MetricMode>("works");
   const [chartMode, setChartMode] = useState<ChartMode>("total");
-  const [trendDays, setTrendDays] = useState<7 | 14 | 30>(14);
+  const [trendRange, setTrendRange] = useState<TrendRange>("30d");
   const [groupFilter, setGroupFilter] = useState<string>("all");
   const [contentFilter, setContentFilter] = useState<string>("all");
   const [month, setMonth] = useState<string>(currentBeijingMonth);
@@ -130,7 +139,7 @@ export function DashboardView({
   const loadAnalytics = useCallback(async () => {
     try {
       const data = await sauApi.getAnalyticsOverview({
-        days: trendDays,
+        range: trendRange,
         month,
         group_id: groupFilter,
         content_type: contentFilter,
@@ -145,7 +154,7 @@ export function DashboardView({
     } catch {
       // handled gracefully by top-level banner
     }
-  }, [contentFilter, groupFilter, month, trendDays]);
+  }, [contentFilter, groupFilter, month, trendRange]);
 
   useEffect(() => {
     void loadAnalytics();
@@ -466,6 +475,12 @@ export function DashboardView({
             </CardTitle>
             <CardDescription className="mt-1">
               当前口径：{metricMode === "works" ? "作品数（1 个批次算 1 个作品）" : "平台分发数（1 个平台账号算 1 条）"}
+              {" · "}
+              {overview?.trend_granularity === "month"
+                ? "按月汇总"
+                : overview?.trend_granularity === "week"
+                  ? "按周汇总"
+                  : "按日汇总"}
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -479,18 +494,18 @@ export function DashboardView({
               ]}
             />
             <div className="inline-flex rounded-lg border border-border bg-muted/60 p-0.5 text-xs">
-              {([7, 14, 30] as const).map((d) => (
+              {TREND_RANGES.map((opt) => (
                 <button
-                  key={d}
+                  key={opt.key}
                   type="button"
-                  onClick={() => setTrendDays(d)}
+                  onClick={() => setTrendRange(opt.key)}
                   className={`rounded-md px-2.5 py-1 transition-colors ${
-                    trendDays === d
+                    trendRange === opt.key
                       ? "bg-background font-medium text-foreground shadow-2xs"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  {d}天
+                  {opt.label}
                 </button>
               ))}
             </div>
@@ -574,7 +589,7 @@ export function DashboardView({
               {/* Lines */}
               {seriesList.map((s) => (
                 <motion.path
-                  key={`${s.key}-${trendDays}-${metricMode}`}
+                  key={`${s.key}-${trendRange}-${metricMode}`}
                   d={buildPath(s.values)}
                   fill="none"
                   stroke={s.key === "total" ? "currentColor" : s.color}
@@ -623,8 +638,11 @@ export function DashboardView({
 
               {/* X-axis labels */}
               {trend.map((pt, i) => {
+                const step = trend.length <= 14 ? 1 : Math.ceil(trend.length / 8);
+                const isLast = i === trend.length - 1;
+                const tooCloseToLast = !isLast && trend.length - 1 - i < step;
                 const showLabel =
-                  trend.length <= 14 || i === 0 || i === trend.length - 1 || i % 3 === 0;
+                  i === 0 || isLast || (i % step === 0 && !tooCloseToLast);
                 if (!showLabel) return null;
                 return (
                   <text
@@ -668,7 +686,9 @@ export function DashboardView({
                   right: hoveredIdx > trend.length * 0.65 ? "16px" : undefined,
                 }}
               >
-                <div className="font-medium text-foreground">{hoveredPoint.date}</div>
+                <div className="font-medium text-foreground">
+                  {hoveredPoint.range_label ?? hoveredPoint.date}
+                </div>
                 <div className="mt-1 flex justify-between gap-4 text-muted-foreground">
                   <span>作品数</span>
                   <span className="font-medium tabular-nums text-foreground">

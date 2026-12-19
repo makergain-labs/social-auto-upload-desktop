@@ -279,17 +279,37 @@ class BatchValidateRequest(BaseModel):
     account_ids: list[str] = Field(min_length=1)
 
 
+class WebhookTargetModel(BaseModel):
+    id: str = ""
+    name: str = ""
+    url: str = Field(min_length=1)
+    kind: str = "auto"
+    enabled: bool = True
+
+
 class NotificationSettingsRequest(BaseModel):
     desktop_enabled: bool = True
     webhook_url: str = ""
     webhook_kind: str = "generic"
+    webhooks: list[WebhookTargetModel] | None = None
     notify_on_complete: bool = True
     notify_on_waiting_human: bool = True
     notify_on_unknown: bool = True
 
 
-class NotificationSettingsResponse(NotificationSettingsRequest):
+class NotificationSettingsResponse(BaseModel):
+    desktop_enabled: bool = True
+    webhook_url: str = ""
+    webhook_kind: str = "generic"
+    webhooks: list[WebhookTargetModel] = Field(default_factory=list)
+    notify_on_complete: bool = True
+    notify_on_waiting_human: bool = True
+    notify_on_unknown: bool = True
     updated_at: str = ""
+
+
+class NotificationTestRequest(BaseModel):
+    webhook_id: str | None = None
 
 
 class LogPruneRequest(BaseModel):
