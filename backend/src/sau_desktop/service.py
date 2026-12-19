@@ -1,0 +1,953 @@
+"""Control plane service coordinating SQLite WAL, state machine, and account profiles."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from sau_desktop.browser import ensure_account_profile_dir
+from sau_desktop.db import Database
+from sau_desktop.state_machine import (
+    CANCELLABLE_STATUSES,
+    DuplicateJobError,
+    ErrorCode,
+    InvalidTransitionError,
+    JobStatus,
+    NotFoundError,
+    compute_idempotency_key,
+    validate_transition,
+)
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def _row_to_account_group(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "default_tags": json.loads(row["default_tags_json"]),
+        "default_ai_declaration": bool(row["default_ai_declaration"]),
+        "created_at": row["created_at"],
+    }
+
+
+def _row_to_account(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "platform": row["platform"],
+        "display_name": row["display_name"],
+        "group_id": row["group_id"],
+        "profile_dir": row["profile_dir"],
+        "health_status": row["health_status"],
+        "last_ok_at": row["last_ok_at"],
+        "last_checked_at": row["last_checked_at"],
+        "created_at": row["created_at"],
+    }
+
+
+def _row_to_job(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "batch_id": row["batch_id"],
+        "account_id": row["account_id"],
+        "platform": row["platform"],
+        "payload": json.loads(row["payload_json"]),
+        "status": row["status"],
+        "idempotency_key": row["idempotency_key"],
+        "work_id": row["work_id"],
+        "work_url": row["work_url"],
+        "error_code": row["error_code"],
+        "error_detail": row["error_detail"],
+        "clicked_publish": bool(row["clicked_publish"]),
+        "lease_until": row["lease_until"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def _row_to_batch(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "title_hint": row["title_hint"],
+        "video_path": row["video_path"],
+        "video_sha256": row["video_sha256"],
+        "cover_map": json.loads(row["cover_map_json"]),
+        "scheduled_at": row["scheduled_at"],
+        "ai_declaration": bool(row["ai_declaration"]),
+        "created_at": row["created_at"],
+    }
+
+
+def _row_to_log(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "job_id": row["job_id"],
+        "ts": row["ts"],
+        "level": row["level"],
+        "message": row["message"],
+    }
+
+
+def _row_to_ai_provider(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "kind": row["kind"],
+        "base_url": row["base_url"],
+        "model": row["model"],
+        "keychain_ref": row["keychain_ref"],
+        "enabled": bool(row["enabled"]),
+    }
+
+
+class ControlPlaneService:
+    """Single source of truth for accounts, batches, jobs, logs, and recovery."""
+
+    def __init__(self, db: Database, profiles_dir: Path) -> None:
+        self.db = db
+        self.profiles_dir = Path(profiles_dir)
+
+    def _append_log(
+        self,
+        conn: sqlite3.Connection,
+        job_id: str,
+        level: str,
+        message: str,
+        ts: str | None = None,
+    ) -> None:
+        conn.execute(
+            "INSERT INTO job_logs (job_id, ts, level, message) VALUES (?, ?, ?, ?)",
+            (job_id, ts or _utc_now(), level, message),
+        )
+
+    def _fetch_job_row(self, conn: sqlite3.Connection, job_id: str) -> sqlite3.Row:
+        row = conn.execute("SELECT * FROM publish_jobs WHERE id = ?", (job_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"Job not found: {job_id}")
+        return row
+
+    # ------------------------------------------------------------------
+    # Crash recovery
+    # ------------------------------------------------------------------
+    def recover_stale_jobs(self) -> dict[str, int]:
+        """Recover orphaned running/waiting_human jobs on daemon startup.
+
+        - All `running` jobs become `unknown` (never blindly queued or failed).
+        - `waiting_human` jobs become `unknown` if clicked_publish=1, else `failed(auth_required)`.
+        """
+        now = _utc_now()
+        running_to_unknown = 0
+        waiting_human_to_unknown = 0
+        waiting_human_to_failed = 0
+
+        with self.db.transaction() as conn:
+            running_rows = conn.execute(
+                "SELECT id FROM publish_jobs WHERE status = ?",
+                (JobStatus.RUNNING.value,),
+            ).fetchall()
+            for row in running_rows:
+                job_id = row["id"]
+                conn.execute(
+                    """
+                    UPDATE publish_jobs
+                    SET status = ?,
+                        lease_until = NULL,
+                        error_detail = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        JobStatus.UNKNOWN.value,
+                        "Daemon restarted while job was running; manual verification required before retrying",
+                        now,
+                        job_id,
+                    ),
+                )
+                self._append_log(
+                    conn,
+                    job_id,
+                    "warning",
+                    "Recovered stale running job as unknown after daemon restart",
+                    ts=now,
+                )
+                running_to_unknown += 1
+
+            waiting_rows = conn.execute(
+                "SELECT id, clicked_publish FROM publish_jobs WHERE status = ?",
+                (JobStatus.WAITING_HUMAN.value,),
+            ).fetchall()
+            for row in waiting_rows:
+                job_id = row["id"]
+                if row["clicked_publish"]:
+                    conn.execute(
+                        """
+                        UPDATE publish_jobs
+                        SET status = ?,
+                            lease_until = NULL,
+                            error_detail = ?,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            JobStatus.UNKNOWN.value,
+                            "Daemon restarted while waiting for human verification after commit point; manual verification required",
+                            now,
+                            job_id,
+                        ),
+                    )
+                    self._append_log(
+                        conn,
+                        job_id,
+                        "warning",
+                        "Recovered stale waiting_human job (post-commit) as unknown after daemon restart",
+                        ts=now,
+                    )
+                    waiting_human_to_unknown += 1
+                else:
+                    conn.execute(
+                        """
+                        UPDATE publish_jobs
+                        SET status = ?,
+                            error_code = ?,
+                            error_detail = ?,
+                            lease_until = NULL,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            JobStatus.FAILED.value,
+                            ErrorCode.AUTH_REQUIRED.value,
+                            "Daemon restarted while waiting for human verification",
+                            now,
+                            job_id,
+                        ),
+                    )
+                    self._append_log(
+                        conn,
+                        job_id,
+                        "warning",
+                        "Recovered stale waiting_human job (pre-commit) as failed:auth_required after daemon restart",
+                        ts=now,
+                    )
+                    waiting_human_to_failed += 1
+
+        return {
+            "running_to_unknown": running_to_unknown,
+            "waiting_human_to_unknown": waiting_human_to_unknown,
+            "waiting_human_to_failed": waiting_human_to_failed,
+        }
+
+    # ------------------------------------------------------------------
+    # Account groups & accounts
+    # ------------------------------------------------------------------
+    def create_account_group(
+        self,
+        name: str,
+        *,
+        default_tags: list[str] | None = None,
+        default_ai_declaration: bool = False,
+        group_id: str | None = None,
+    ) -> dict[str, Any]:
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("Account group name must not be empty")
+        gid = group_id or _new_id("grp")
+        now = _utc_now()
+        tags_json = json.dumps(default_tags or [], ensure_ascii=False)
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO account_groups (id, name, default_tags_json, default_ai_declaration, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (gid, clean_name, tags_json, int(bool(default_ai_declaration)), now),
+            )
+            row = conn.execute("SELECT * FROM account_groups WHERE id = ?", (gid,)).fetchone()
+        assert row is not None
+        return _row_to_account_group(row)
+
+    def list_account_groups(self) -> list[dict[str, Any]]:
+        rows = self.db.fetchall("SELECT * FROM account_groups ORDER BY created_at ASC, id ASC")
+        return [_row_to_account_group(r) for r in rows]
+
+    def create_account(
+        self,
+        platform: str,
+        display_name: str,
+        *,
+        group_id: str | None = None,
+        account_id: str | None = None,
+    ) -> dict[str, Any]:
+        clean_platform = platform.strip().lower()
+        clean_name = display_name.strip()
+        if not clean_platform:
+            raise ValueError("platform must not be empty")
+        if not clean_name:
+            raise ValueError("display_name must not be empty")
+
+        aid = account_id or _new_id("acc")
+        profile_dir = ensure_account_profile_dir(self.profiles_dir, aid)
+        now = _utc_now()
+
+        with self.db.transaction() as conn:
+            if group_id is not None:
+                group_row = conn.execute(
+                    "SELECT id FROM account_groups WHERE id = ?", (group_id,)
+                ).fetchone()
+                if group_row is None:
+                    raise NotFoundError(f"Account group not found: {group_id}")
+            conn.execute(
+                """
+                INSERT INTO accounts (id, platform, display_name, group_id, profile_dir, health_status, created_at)
+                VALUES (?, ?, ?, ?, ?, 'unknown', ?)
+                """,
+                (aid, clean_platform, clean_name, group_id, str(profile_dir), now),
+            )
+            row = conn.execute("SELECT * FROM accounts WHERE id = ?", (aid,)).fetchone()
+        assert row is not None
+        return _row_to_account(row)
+
+    def list_accounts(self) -> list[dict[str, Any]]:
+        rows = self.db.fetchall("SELECT * FROM accounts ORDER BY created_at ASC, id ASC")
+        return [_row_to_account(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Batches & jobs
+    # ------------------------------------------------------------------
+    def create_batch_with_jobs(
+        self,
+        *,
+        title_hint: str = "",
+        video_path: str,
+        video_sha256: str,
+        jobs_spec: list[dict[str, Any]],
+        cover_map: dict[str, str] | None = None,
+        scheduled_at: str | None = None,
+        ai_declaration: bool = False,
+        initial_status: JobStatus = JobStatus.QUEUED,
+    ) -> dict[str, Any]:
+        if initial_status not in (JobStatus.DRAFT, JobStatus.VALIDATING, JobStatus.QUEUED):
+            raise ValueError(
+                f"initial_status must be draft, validating, or queued, got '{initial_status.value}'"
+            )
+        if not video_path.strip():
+            raise ValueError("video_path must not be empty")
+        if not video_sha256.strip():
+            raise ValueError("video_sha256 must not be empty")
+        if not jobs_spec:
+            raise ValueError("jobs_spec must contain at least one job")
+
+        batch_id = _new_id("bat")
+        now = _utc_now()
+        seen_keys_in_batch: set[str] = set()
+
+        with self.db.transaction() as conn:
+            prepared_jobs: list[tuple[str, str, str, str, str]] = []
+            for spec in jobs_spec:
+                account_id = str(spec["account_id"]).strip()
+                platform = str(spec.get("platform", "")).strip().lower()
+                payload = spec.get("payload") or {}
+                if not isinstance(payload, dict):
+                    raise ValueError("job payload must be a JSON object")
+
+                acc_row = conn.execute(
+                    "SELECT id, platform FROM accounts WHERE id = ?", (account_id,)
+                ).fetchone()
+                if acc_row is None:
+                    raise NotFoundError(f"Account not found: {account_id}")
+                if not platform:
+                    platform = str(acc_row["platform"]).lower()
+
+                idem_key = compute_idempotency_key(video_sha256, account_id, platform, payload)
+                if idem_key in seen_keys_in_batch:
+                    raise DuplicateJobError(
+                        existing_job_id="(within same batch)",
+                        existing_status=initial_status.value,
+                        idempotency_key=idem_key,
+                    )
+                existing = conn.execute(
+                    """
+                    SELECT id, status FROM publish_jobs
+                    WHERE idempotency_key = ? AND status NOT IN ('failed', 'cancelled')
+                    LIMIT 1
+                    """,
+                    (idem_key,),
+                ).fetchone()
+                if existing is not None:
+                    raise DuplicateJobError(
+                        existing_job_id=existing["id"],
+                        existing_status=existing["status"],
+                        idempotency_key=idem_key,
+                    )
+                seen_keys_in_batch.add(idem_key)
+                job_id = _new_id("job")
+                payload_json = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+                prepared_jobs.append((job_id, account_id, platform, payload_json, idem_key))
+
+            conn.execute(
+                """
+                INSERT INTO publish_batches (
+                    id, title_hint, video_path, video_sha256, cover_map_json,
+                    scheduled_at, ai_declaration, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    batch_id,
+                    title_hint,
+                    video_path,
+                    video_sha256,
+                    json.dumps(cover_map or {}, ensure_ascii=False),
+                    scheduled_at,
+                    int(bool(ai_declaration)),
+                    now,
+                ),
+            )
+
+            for job_id, account_id, platform, payload_json, idem_key in prepared_jobs:
+                conn.execute(
+                    """
+                    INSERT INTO publish_jobs (
+                        id, batch_id, account_id, platform, payload_json, status,
+                        idempotency_key, clicked_publish, created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                    """,
+                    (
+                        job_id,
+                        batch_id,
+                        account_id,
+                        platform,
+                        payload_json,
+                        initial_status.value,
+                        idem_key,
+                        now,
+                        now,
+                    ),
+                )
+                self._append_log(
+                    conn,
+                    job_id,
+                    "info",
+                    f"Job created with status '{initial_status.value}'",
+                    ts=now,
+                )
+
+            batch_row = conn.execute(
+                "SELECT * FROM publish_batches WHERE id = ?", (batch_id,)
+            ).fetchone()
+            job_rows = conn.execute(
+                "SELECT * FROM publish_jobs WHERE batch_id = ? ORDER BY created_at ASC, id ASC",
+                (batch_id,),
+            ).fetchall()
+
+        assert batch_row is not None
+        result = _row_to_batch(batch_row)
+        result["jobs"] = [_row_to_job(r) for r in job_rows]
+        return result
+
+    def get_batch(self, batch_id: str) -> dict[str, Any]:
+        with self.db.read() as conn:
+            batch_row = conn.execute(
+                "SELECT * FROM publish_batches WHERE id = ?", (batch_id,)
+            ).fetchone()
+            if batch_row is None:
+                raise NotFoundError(f"Batch not found: {batch_id}")
+            job_rows = conn.execute(
+                "SELECT * FROM publish_jobs WHERE batch_id = ? ORDER BY created_at ASC, id ASC",
+                (batch_id,),
+            ).fetchall()
+        result = _row_to_batch(batch_row)
+        result["jobs"] = [_row_to_job(r) for r in job_rows]
+        return result
+
+    def get_job(self, job_id: str) -> dict[str, Any]:
+        row = self.db.fetchone("SELECT * FROM publish_jobs WHERE id = ?", (job_id,))
+        if row is None:
+            raise NotFoundError(f"Job not found: {job_id}")
+        return _row_to_job(row)
+
+    def list_jobs(
+        self,
+        *,
+        batch_id: str | None = None,
+        status: JobStatus | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if batch_id is not None:
+            clauses.append("batch_id = ?")
+            params.append(batch_id)
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status.value)
+        sql = "SELECT * FROM publish_jobs"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY created_at ASC, id ASC"
+        rows = self.db.fetchall(sql, tuple(params))
+        return [_row_to_job(r) for r in rows]
+
+    def get_job_logs(self, job_id: str) -> list[dict[str, Any]]:
+        self.get_job(job_id)  # Ensure job exists
+        rows = self.db.fetchall(
+            "SELECT * FROM job_logs WHERE job_id = ? ORDER BY id ASC", (job_id,)
+        )
+        return [_row_to_log(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # State machine transitions
+    # ------------------------------------------------------------------
+    def transition_job(
+        self,
+        job_id: str,
+        target_status: JobStatus,
+        *,
+        error_code: ErrorCode | None = None,
+        error_detail: str | None = None,
+        work_id: str | None = None,
+        work_url: str | None = None,
+        lease_until: str | None = None,
+        log_level: str = "info",
+        log_message: str | None = None,
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            row = self._fetch_job_row(conn, job_id)
+            current = JobStatus(row["status"])
+            clicked_publish = bool(row["clicked_publish"])
+            validate_transition(
+                current,
+                target_status,
+                clicked_publish=clicked_publish,
+            )
+
+            next_lease = lease_until if target_status in (JobStatus.RUNNING, JobStatus.WAITING_HUMAN) else None
+            conn.execute(
+                """
+                UPDATE publish_jobs
+                SET status = ?,
+                    error_code = COALESCE(?, error_code),
+                    error_detail = COALESCE(?, error_detail),
+                    work_id = COALESCE(?, work_id),
+                    work_url = COALESCE(?, work_url),
+                    lease_until = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    target_status.value,
+                    error_code.value if error_code is not None else None,
+                    error_detail,
+                    work_id,
+                    work_url,
+                    next_lease,
+                    now,
+                    job_id,
+                ),
+            )
+            self._append_log(
+                conn,
+                job_id,
+                log_level,
+                log_message or f"Status transitioned '{current.value}' -> '{target_status.value}'",
+                ts=now,
+            )
+            updated = self._fetch_job_row(conn, job_id)
+        return _row_to_job(updated)
+
+    def mark_commit_point(
+        self,
+        job_id: str,
+        message: str = "即将点击发布按钮",
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            row = self._fetch_job_row(conn, job_id)
+            if JobStatus(row["status"]) is not JobStatus.RUNNING:
+                raise InvalidTransitionError(
+                    f"Cannot mark commit_point while job status is '{row['status']}'"
+                )
+            conn.execute(
+                "UPDATE publish_jobs SET clicked_publish = 1, updated_at = ? WHERE id = ?",
+                (now, job_id),
+            )
+            self._append_log(conn, job_id, "info", f"commit_point: {message}", ts=now)
+            updated = self._fetch_job_row(conn, job_id)
+        return _row_to_job(updated)
+
+    def enter_waiting_human(
+        self,
+        job_id: str,
+        reason: str,
+        message: str,
+    ) -> dict[str, Any]:
+        return self.transition_job(
+            job_id,
+            JobStatus.WAITING_HUMAN,
+            log_level="warning",
+            log_message=f"waiting_human ({reason}): {message}",
+        )
+
+    def resume_from_waiting_human(
+        self,
+        job_id: str,
+        *,
+        lease_until: str | None = None,
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            row = self._fetch_job_row(conn, job_id)
+            current = JobStatus(row["status"])
+            if current is not JobStatus.WAITING_HUMAN:
+                raise InvalidTransitionError(
+                    f"Only waiting_human jobs can resume, got '{current.value}'"
+                )
+            validate_transition(current, JobStatus.RUNNING, clicked_publish=bool(row["clicked_publish"]))
+            conn.execute(
+                """
+                UPDATE publish_jobs
+                SET status = ?, lease_until = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (JobStatus.RUNNING.value, lease_until, now, job_id),
+            )
+            self._append_log(conn, job_id, "info", "Resumed from waiting_human -> running", ts=now)
+            updated = self._fetch_job_row(conn, job_id)
+        return _row_to_job(updated)
+
+    def timeout_waiting_human(
+        self,
+        job_id: str,
+        detail: str = "Human verification timed out",
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            row = self._fetch_job_row(conn, job_id)
+            current = JobStatus(row["status"])
+            if current is not JobStatus.WAITING_HUMAN:
+                raise InvalidTransitionError(
+                    f"Only waiting_human jobs can time out, got '{current.value}'"
+                )
+            if row["clicked_publish"]:
+                target = JobStatus.UNKNOWN
+                err_code = None
+                msg = f"waiting_human timed out after commit point -> unknown: {detail}"
+            else:
+                target = JobStatus.FAILED
+                err_code = ErrorCode.AUTH_REQUIRED.value
+                msg = f"waiting_human timed out -> failed:auth_required: {detail}"
+            validate_transition(current, target, clicked_publish=bool(row["clicked_publish"]))
+            conn.execute(
+                """
+                UPDATE publish_jobs
+                SET status = ?, error_code = ?, error_detail = ?, lease_until = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (target.value, err_code, detail, now, job_id),
+            )
+            self._append_log(conn, job_id, "warning", msg, ts=now)
+            updated = self._fetch_job_row(conn, job_id)
+        return _row_to_job(updated)
+
+    def handle_runner_crash(
+        self,
+        job_id: str,
+        detail: str,
+        *,
+        error_code: ErrorCode = ErrorCode.ENGINE_BUG,
+        ambiguous: bool = False,
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            row = self._fetch_job_row(conn, job_id)
+            current = JobStatus(row["status"])
+            if current is not JobStatus.RUNNING:
+                raise InvalidTransitionError(
+                    f"handle_runner_crash only applies to running jobs, got '{current.value}'"
+                )
+            if row["clicked_publish"] or ambiguous:
+                target = JobStatus.UNKNOWN
+                err_code_val = error_code.value if not row["clicked_publish"] else None
+                msg = f"Runner crashed/disconnected -> unknown: {detail}"
+            else:
+                target = JobStatus.FAILED
+                err_code_val = error_code.value
+                msg = f"Runner crashed before commit point -> failed:{err_code_val}: {detail}"
+            validate_transition(current, target, clicked_publish=bool(row["clicked_publish"]))
+            conn.execute(
+                """
+                UPDATE publish_jobs
+                SET status = ?, error_code = ?, error_detail = ?, lease_until = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (target.value, err_code_val, detail, now, job_id),
+            )
+            self._append_log(conn, job_id, "error", msg, ts=now)
+            updated = self._fetch_job_row(conn, job_id)
+        return _row_to_job(updated)
+
+    def resolve_unknown_job(
+        self,
+        job_id: str,
+        resolution: JobStatus,
+        *,
+        work_id: str | None = None,
+        work_url: str | None = None,
+        error_code: ErrorCode | None = None,
+        error_detail: str | None = None,
+        note: str = "",
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            row = self._fetch_job_row(conn, job_id)
+            current = JobStatus(row["status"])
+            validate_transition(
+                current,
+                resolution,
+                manual_resolution=True,
+                clicked_publish=bool(row["clicked_publish"]),
+            )
+            if resolution is JobStatus.FAILED:
+                conn.execute(
+                    """
+                    UPDATE publish_jobs
+                    SET status = ?,
+                        error_code = ?,
+                        error_detail = ?,
+                        clicked_publish = 0,
+                        lease_until = NULL,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        JobStatus.FAILED.value,
+                        error_code.value if error_code is not None else None,
+                        error_detail or note or "Manually marked failed after verification",
+                        now,
+                        job_id,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE publish_jobs
+                    SET status = ?,
+                        work_id = COALESCE(?, work_id),
+                        work_url = COALESCE(?, work_url),
+                        error_code = NULL,
+                        error_detail = NULL,
+                        lease_until = NULL,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (JobStatus.SUCCESS.value, work_id, work_url, now, job_id),
+                )
+            suffix = f" ({note})" if note else ""
+            self._append_log(
+                conn,
+                job_id,
+                "info",
+                f"Manually resolved unknown -> '{resolution.value}'{suffix}",
+                ts=now,
+            )
+            updated = self._fetch_job_row(conn, job_id)
+        return _row_to_job(updated)
+
+    def cancel_job(self, job_id: str, reason: str = "Cancelled by user") -> dict[str, Any]:
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            row = self._fetch_job_row(conn, job_id)
+            current = JobStatus(row["status"])
+            if current not in CANCELLABLE_STATUSES:
+                raise InvalidTransitionError(
+                    f"Job in status '{current.value}' cannot be cancelled"
+                )
+            validate_transition(
+                current,
+                JobStatus.CANCELLED,
+                clicked_publish=bool(row["clicked_publish"]),
+            )
+            conn.execute(
+                """
+                UPDATE publish_jobs
+                SET status = ?, error_detail = ?, lease_until = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (JobStatus.CANCELLED.value, reason, now, job_id),
+            )
+            self._append_log(conn, job_id, "info", f"Job cancelled: {reason}", ts=now)
+            updated = self._fetch_job_row(conn, job_id)
+        return _row_to_job(updated)
+
+    def retry_job(self, job_id: str) -> dict[str, Any]:
+        """Explicitly requeue a failed job. Never retries unknown/success/other states."""
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            row = self._fetch_job_row(conn, job_id)
+            current = JobStatus(row["status"])
+            validate_transition(
+                current,
+                JobStatus.QUEUED,
+                allow_retry=True,
+                clicked_publish=bool(row["clicked_publish"]),
+            )
+            conflict = conn.execute(
+                """
+                SELECT id, status FROM publish_jobs
+                WHERE idempotency_key = ?
+                  AND id != ?
+                  AND status NOT IN ('failed', 'cancelled')
+                LIMIT 1
+                """,
+                (row["idempotency_key"], job_id),
+            ).fetchone()
+            if conflict is not None:
+                raise DuplicateJobError(
+                    existing_job_id=conflict["id"],
+                    existing_status=conflict["status"],
+                    idempotency_key=row["idempotency_key"],
+                )
+            conn.execute(
+                """
+                UPDATE publish_jobs
+                SET status = ?,
+                    error_code = NULL,
+                    error_detail = NULL,
+                    clicked_publish = 0,
+                    lease_until = NULL,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (JobStatus.QUEUED.value, now, job_id),
+            )
+            self._append_log(conn, job_id, "info", "Job explicitly retried: failed -> queued", ts=now)
+            updated = self._fetch_job_row(conn, job_id)
+        return _row_to_job(updated)
+
+    def retry_failed_in_batch(self, batch_id: str) -> dict[str, Any]:
+        """Retry ONLY failed jobs in a batch; explicitly skip success, unknown, and all others."""
+        now = _utc_now()
+        retried_job_ids: list[str] = []
+        skipped: list[dict[str, str]] = []
+
+        with self.db.transaction() as conn:
+            batch_row = conn.execute(
+                "SELECT id FROM publish_batches WHERE id = ?", (batch_id,)
+            ).fetchone()
+            if batch_row is None:
+                raise NotFoundError(f"Batch not found: {batch_id}")
+
+            job_rows = conn.execute(
+                "SELECT * FROM publish_jobs WHERE batch_id = ? ORDER BY created_at ASC, id ASC",
+                (batch_id,),
+            ).fetchall()
+
+            for row in job_rows:
+                job_id = row["id"]
+                status = JobStatus(row["status"])
+                if status is not JobStatus.FAILED:
+                    reason = (
+                        "unknown status requires manual verification; never auto-retried"
+                        if status is JobStatus.UNKNOWN
+                        else f"status is '{status.value}', only 'failed' jobs are retried"
+                    )
+                    skipped.append(
+                        {"job_id": job_id, "status": status.value, "reason": reason}
+                    )
+                    continue
+
+                conflict = conn.execute(
+                    """
+                    SELECT id, status FROM publish_jobs
+                    WHERE idempotency_key = ?
+                      AND id != ?
+                      AND status NOT IN ('failed', 'cancelled')
+                    LIMIT 1
+                    """,
+                    (row["idempotency_key"], job_id),
+                ).fetchone()
+                if conflict is not None:
+                    skipped.append(
+                        {
+                            "job_id": job_id,
+                            "status": status.value,
+                            "reason": (
+                                f"active duplicate job {conflict['id']} exists "
+                                f"with status '{conflict['status']}'"
+                            ),
+                        }
+                    )
+                    continue
+
+                conn.execute(
+                    """
+                    UPDATE publish_jobs
+                    SET status = ?,
+                        error_code = NULL,
+                        error_detail = NULL,
+                        clicked_publish = 0,
+                        lease_until = NULL,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (JobStatus.QUEUED.value, now, job_id),
+                )
+                self._append_log(
+                    conn,
+                    job_id,
+                    "info",
+                    "Job retried via batch retry-failed: failed -> queued",
+                    ts=now,
+                )
+                retried_job_ids.append(job_id)
+
+        return {"batch_id": batch_id, "retried_job_ids": retried_job_ids, "skipped": skipped}
+
+    # ------------------------------------------------------------------
+    # AI providers (stores keychain_ref only — never raw API keys)
+    # ------------------------------------------------------------------
+    def upsert_ai_provider(
+        self,
+        *,
+        provider_id: str | None = None,
+        name: str,
+        kind: str,
+        base_url: str = "",
+        model: str = "",
+        keychain_ref: str = "",
+        enabled: bool = True,
+    ) -> dict[str, Any]:
+        pid = provider_id or _new_id("aip")
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO ai_providers (id, name, kind, base_url, model, keychain_ref, enabled)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    kind = excluded.kind,
+                    base_url = excluded.base_url,
+                    model = excluded.model,
+                    keychain_ref = excluded.keychain_ref,
+                    enabled = excluded.enabled
+                """,
+                (pid, name, kind, base_url, model, keychain_ref, int(bool(enabled))),
+            )
+            row = conn.execute("SELECT * FROM ai_providers WHERE id = ?", (pid,)).fetchone()
+        assert row is not None
+        return _row_to_ai_provider(row)
+
+    def list_ai_providers(self) -> list[dict[str, Any]]:
+        rows = self.db.fetchall("SELECT * FROM ai_providers ORDER BY id ASC")
+        return [_row_to_ai_provider(r) for r in rows]
