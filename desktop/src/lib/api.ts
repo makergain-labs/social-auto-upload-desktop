@@ -32,6 +32,7 @@ export interface AccountGroup {
   name: string;
   default_tags: string[];
   default_ai_declaration: boolean;
+  excluded_platforms: string[];
   created_at: string;
 }
 
@@ -42,9 +43,50 @@ export interface Account {
   group_id: string | null;
   profile_dir: string;
   health_status: string;
+  has_proxy: boolean;
+  proxy_url_masked: string | null;
+  notes: string;
   last_ok_at: string | null;
   last_checked_at: string | null;
   created_at: string;
+}
+
+export interface StorageSummary {
+  home_dir: string;
+  db_path: string;
+  db_size_bytes: number;
+  profiles_dir: string;
+  logs_dir: string;
+  log_file_count: number;
+  log_files: Array<{ name: string; size_bytes: number }>;
+  logs_size_bytes: number;
+  job_log_count: number;
+  log_retention_days: number;
+  token_path: string;
+  daemon_info_path: string;
+  patchright_installed: boolean;
+  upstream_sau_installed: boolean;
+}
+
+export interface NotificationSettings {
+  desktop_enabled: boolean;
+  webhook_url: string;
+  webhook_kind: string;
+  notify_on_complete: boolean;
+  notify_on_waiting_human: boolean;
+  notify_on_unknown: boolean;
+  updated_at: string;
+}
+
+export interface PreflightResult {
+  ok: boolean;
+  accounts: Array<{
+    account_id: string;
+    display_name: string;
+    platform: string;
+    errors: string[];
+    warnings: string[];
+  }>;
 }
 
 export type JobStatus =
@@ -235,16 +277,79 @@ export const sauApi = {
   browsers: () => apiRequest<BrowserListResponse>("/api/v1/system/browsers"),
   manifest: () => apiRequest<EngineManifest>("/api/v1/system/manifest"),
   listGroups: () => apiRequest<AccountGroup[]>("/api/v1/account-groups"),
-  createGroup: (body: { name: string; default_tags: string[]; default_ai_declaration: boolean }) =>
+  createGroup: (body: {
+    name: string;
+    default_tags: string[];
+    default_ai_declaration: boolean;
+    excluded_platforms?: string[];
+  }) =>
     apiRequest<AccountGroup>("/api/v1/account-groups", {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  deleteGroup: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/v1/account-groups/${id}`, { method: "DELETE" }),
   listAccounts: () => apiRequest<Account[]>("/api/v1/accounts"),
-  createAccount: (body: { platform: string; display_name: string; group_id?: string | null }) =>
+  createAccount: (body: {
+    platform: string;
+    display_name: string;
+    group_id?: string | null;
+    proxy_url?: string | null;
+    notes?: string;
+  }) =>
     apiRequest<Account>("/api/v1/accounts", {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+  updateAccount: (
+    id: string,
+    body: { display_name?: string; group_id?: string | null; proxy_url?: string | null; notes?: string },
+  ) =>
+    apiRequest<Account>(`/api/v1/accounts/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  validateBatch: (body: {
+    title: string;
+    description: string;
+    tags: string[];
+    cover_map: Record<string, string>;
+    scheduled_at: string | null;
+    account_ids: string[];
+  }) =>
+    apiRequest<PreflightResult>("/api/v1/batches/validate", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  storage: () => apiRequest<StorageSummary>("/api/v1/system/storage"),
+  pruneLogs: (retention_days = 7) =>
+    apiRequest<{ deleted_log_files: number; deleted_job_log_rows: number; retention_days: number }>(
+      "/api/v1/logs/prune",
+      { method: "POST", body: JSON.stringify({ retention_days }) },
+    ),
+  async downloadLogsZip(): Promise<void> {
+    const conn = await getDaemonConnection();
+    const res = await fetch(`http://${conn.host}:${conn.port}/api/v1/logs/export`, {
+      headers: { Authorization: `Bearer ${conn.token}` },
+    });
+    if (!res.ok) throw new Error(`导出日志失败: HTTP ${res.status}`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "sau-desktop-logs.zip";
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  getNotificationSettings: () => apiRequest<NotificationSettings>("/api/v1/notifications/settings"),
+  saveNotificationSettings: (body: Omit<NotificationSettings, "updated_at">) =>
+    apiRequest<NotificationSettings>("/api/v1/notifications/settings", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  testNotification: () =>
+    apiRequest<{ desktop_sent: boolean; webhook_sent: boolean }>("/api/v1/notifications/test", {
+      method: "POST",
     }),
   deleteAccount: (id: string) =>
     apiRequest<{ deleted: boolean }>(`/api/v1/accounts/${id}`, { method: "DELETE" }),

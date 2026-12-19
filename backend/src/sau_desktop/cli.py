@@ -38,6 +38,14 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("health", help="Check daemon health (auto-starts daemon)")
     sub.add_parser("browsers", help="Detect installed local Chromium browsers")
+    sub.add_parser("storage", help="Show exact local data/log paths and retention settings")
+
+    logs_p = sub.add_parser("logs", help="Manage 7-day rotating logs and export")
+    logs_sub = logs_p.add_subparsers(dest="logs_cmd", required=True)
+    logs_prune = logs_sub.add_parser("prune", help="Delete logs older than N days (default 7)")
+    logs_prune.add_argument("--days", type=int, default=7)
+    logs_export = logs_sub.add_parser("export", help="Export sanitized logs archive (.zip)")
+    logs_export.add_argument("--output", type=Path, required=True)
 
     daemon_p = sub.add_parser("daemon", help="Manage local daemon lifecycle")
     daemon_sub = daemon_p.add_subparsers(dest="daemon_cmd", required=True)
@@ -70,7 +78,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     pub_p = sub.add_parser("publish", help="Submit a publish batch")
     pub_p.add_argument("--video", required=True, help="Path to video file")
-    pub_p.add_argument("--account", action="append", required=True, dest="accounts", help="Target account ID (repeatable)")
+    pub_p.add_argument("--account", action="append", default=[], dest="accounts", help="Target account ID (repeatable)")
+    pub_p.add_argument("--group", default=None, help="Select all accounts in a named group (honors excluded_platforms)")
     pub_p.add_argument("--title", default="")
     pub_p.add_argument("--desc", default="")
     pub_p.add_argument("--tags", default="", help="Comma-separated tags")
@@ -133,6 +142,13 @@ def main(argv: list[str] | None = None) -> None:
             result = client.health(auto_start=True)
         elif args.command == "browsers":
             result = client.list_browsers()
+        elif args.command == "storage":
+            result = client.storage_info()
+        elif args.command == "logs":
+            if args.logs_cmd == "prune":
+                result = client.prune_logs(retention_days=args.days)
+            else:
+                result = client.export_logs_zip(args.output)
         elif args.command == "daemon":
             if args.daemon_cmd == "status":
                 healthy = client.is_healthy()
@@ -173,6 +189,21 @@ def main(argv: list[str] | None = None) -> None:
             video_sha = _compute_file_sha256(video_path)
             tags = _split_tags(args.tags)
             cover_map = {"default": str(Path(args.cover).expanduser().resolve())} if args.cover else {}
+            target_account_ids = list(args.accounts or [])
+            if args.group:
+                groups = client.list_groups()
+                matched = next((g for g in groups if g["name"] == args.group or g["id"] == args.group), None)
+                if matched is None:
+                    raise DaemonClientError(f"Group not found: {args.group}")
+                excluded = set(matched.get("excluded_platforms") or [])
+                for acc in client.list_accounts():
+                    if acc.get("group_id") == matched["id"] and acc["platform"] not in excluded:
+                        if acc["id"] not in target_account_ids:
+                            target_account_ids.append(acc["id"])
+                if not tags and matched.get("default_tags"):
+                    tags = list(matched["default_tags"])
+            if not target_account_ids:
+                raise DaemonClientError("Specify at least one --account or a --group with eligible accounts")
             jobs = [
                 {
                     "account_id": acc_id,
@@ -184,7 +215,7 @@ def main(argv: list[str] | None = None) -> None:
                         "dry_run": bool(args.dry_run),
                     },
                 }
-                for acc_id in args.accounts
+                for acc_id in target_account_ids
             ]
             result = client.create_batch(
                 {

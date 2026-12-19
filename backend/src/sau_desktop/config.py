@@ -49,6 +49,10 @@ class Settings:
     def profiles_dir(self) -> Path:
         return self.home_dir / "profiles"
 
+    @property
+    def logs_dir(self) -> Path:
+        return self.home_dir / "logs"
+
 
 def ensure_secure_dir(path: Path, mode: int = 0o700) -> Path:
     """Create directory if needed and explicitly enforce POSIX permissions where supported."""

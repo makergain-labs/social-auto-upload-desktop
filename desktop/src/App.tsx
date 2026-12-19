@@ -98,7 +98,7 @@ export default function App() {
         onToggleTheme={() => setDark((d) => !d)}
       />
 
-      <main className="bg-subtle-grid relative flex-1 overflow-y-auto px-7 py-6">
+      <main className="bg-studio-canvas relative flex-1 overflow-y-auto px-7 py-6">
         <div className="mx-auto max-w-6xl">
           {bootError && (
             <div className="mb-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
@@ -128,6 +128,7 @@ export default function App() {
               )}
               {nav === "publish" && (
                 <PublishComposer
+                  groups={groups}
                   accounts={accounts}
                   onSubmitted={() => {
                     void refreshAll();

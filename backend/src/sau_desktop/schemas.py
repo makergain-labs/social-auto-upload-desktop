@@ -34,6 +34,14 @@ class AccountGroupCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     default_tags: list[str] = Field(default_factory=list)
     default_ai_declaration: bool = False
+    excluded_platforms: list[str] = Field(default_factory=list)
+
+
+class AccountGroupUpdateRequest(BaseModel):
+    name: str | None = None
+    default_tags: list[str] | None = None
+    default_ai_declaration: bool | None = None
+    excluded_platforms: list[str] | None = None
 
 
 class AccountGroupResponse(BaseModel):
@@ -41,6 +49,7 @@ class AccountGroupResponse(BaseModel):
     name: str
     default_tags: list[str]
     default_ai_declaration: bool
+    excluded_platforms: list[str] = Field(default_factory=list)
     created_at: str
 
 
@@ -49,6 +58,15 @@ class AccountCreateRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=120)
     group_id: str | None = None
     account_id: str | None = None
+    proxy_url: str | None = None
+    notes: str = ""
+
+
+class AccountUpdateRequest(BaseModel):
+    display_name: str | None = None
+    group_id: str | None = None
+    proxy_url: str | None = None
+    notes: str | None = None
 
 
 class AccountResponse(BaseModel):
@@ -58,6 +76,9 @@ class AccountResponse(BaseModel):
     group_id: str | None = None
     profile_dir: str
     health_status: str
+    has_proxy: bool = False
+    proxy_url_masked: str | None = None
+    notes: str = ""
     last_ok_at: str | None = None
     last_checked_at: str | None = None
     created_at: str
@@ -178,3 +199,29 @@ class DiagnosticBundleResponse(BaseModel):
     exported_at: str
     job: dict[str, Any]
     logs: list[dict[str, Any]]
+
+
+class BatchValidateRequest(BaseModel):
+    title: str = ""
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+    cover_map: dict[str, str] = Field(default_factory=dict)
+    scheduled_at: str | None = None
+    account_ids: list[str] = Field(min_length=1)
+
+
+class NotificationSettingsRequest(BaseModel):
+    desktop_enabled: bool = True
+    webhook_url: str = ""
+    webhook_kind: str = "generic"
+    notify_on_complete: bool = True
+    notify_on_waiting_human: bool = True
+    notify_on_unknown: bool = True
+
+
+class NotificationSettingsResponse(NotificationSettingsRequest):
+    updated_at: str = ""
+
+
+class LogPruneRequest(BaseModel):
+    retention_days: int = Field(default=7, ge=1, le=365)

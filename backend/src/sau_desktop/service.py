@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from sau_desktop import __version__
-
 from sau_desktop.browser import ensure_account_profile_dir
+from sau_desktop.config import Settings
 from sau_desktop.db import Database
+from sau_desktop.logging_store import default_retention_days
+from sau_desktop.policies import (
+    get_platform_policy,
+    mask_proxy_url,
+    normalize_proxy_url,
+    validate_publish_payload,
+)
 from sau_desktop.state_machine import (
     CANCELLABLE_STATUSES,
     DuplicateJobError,
@@ -35,16 +43,20 @@ def _new_id(prefix: str) -> str:
 
 
 def _row_to_account_group(row: sqlite3.Row) -> dict[str, Any]:
+    excluded_raw = row["excluded_platforms_json"] if "excluded_platforms_json" in row.keys() else "[]"
     return {
         "id": row["id"],
         "name": row["name"],
         "default_tags": json.loads(row["default_tags_json"]),
         "default_ai_declaration": bool(row["default_ai_declaration"]),
+        "excluded_platforms": json.loads(excluded_raw or "[]"),
         "created_at": row["created_at"],
     }
 
 
 def _row_to_account(row: sqlite3.Row) -> dict[str, Any]:
+    raw_proxy = row["proxy_url"] if "proxy_url" in row.keys() else None
+    notes = row["notes"] if "notes" in row.keys() else ""
     return {
         "id": row["id"],
         "platform": row["platform"],
@@ -52,6 +64,9 @@ def _row_to_account(row: sqlite3.Row) -> dict[str, Any]:
         "group_id": row["group_id"],
         "profile_dir": row["profile_dir"],
         "health_status": row["health_status"],
+        "has_proxy": bool(raw_proxy),
+        "proxy_url_masked": mask_proxy_url(raw_proxy),
+        "notes": notes or "",
         "last_ok_at": row["last_ok_at"],
         "last_checked_at": row["last_checked_at"],
         "created_at": row["created_at"],
@@ -259,6 +274,7 @@ class ControlPlaneService:
         *,
         default_tags: list[str] | None = None,
         default_ai_declaration: bool = False,
+        excluded_platforms: list[str] | None = None,
         group_id: str | None = None,
     ) -> dict[str, Any]:
         clean_name = name.strip()
@@ -267,17 +283,79 @@ class ControlPlaneService:
         gid = group_id or _new_id("grp")
         now = _utc_now()
         tags_json = json.dumps(default_tags or [], ensure_ascii=False)
+        excl_json = json.dumps(
+            [p.strip().lower() for p in (excluded_platforms or []) if p.strip()],
+            ensure_ascii=False,
+        )
         with self.db.transaction() as conn:
             conn.execute(
                 """
-                INSERT INTO account_groups (id, name, default_tags_json, default_ai_declaration, created_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO account_groups (
+                    id, name, default_tags_json, default_ai_declaration,
+                    excluded_platforms_json, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (gid, clean_name, tags_json, int(bool(default_ai_declaration)), now),
+                (gid, clean_name, tags_json, int(bool(default_ai_declaration)), excl_json, now),
             )
             row = conn.execute("SELECT * FROM account_groups WHERE id = ?", (gid,)).fetchone()
         assert row is not None
         return _row_to_account_group(row)
+
+    def update_account_group(
+        self,
+        group_id: str,
+        *,
+        name: str | None = None,
+        default_tags: list[str] | None = None,
+        default_ai_declaration: bool | None = None,
+        excluded_platforms: list[str] | None = None,
+    ) -> dict[str, Any]:
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT * FROM account_groups WHERE id = ?", (group_id,)).fetchone()
+            if row is None:
+                raise NotFoundError(f"Account group not found: {group_id}")
+            next_name = name.strip() if name is not None else row["name"]
+            if not next_name:
+                raise ValueError("Account group name must not be empty")
+            next_tags = (
+                json.dumps(default_tags, ensure_ascii=False)
+                if default_tags is not None
+                else row["default_tags_json"]
+            )
+            next_ai = (
+                int(bool(default_ai_declaration))
+                if default_ai_declaration is not None
+                else row["default_ai_declaration"]
+            )
+            next_excl = (
+                json.dumps(
+                    [p.strip().lower() for p in excluded_platforms if p.strip()],
+                    ensure_ascii=False,
+                )
+                if excluded_platforms is not None
+                else row["excluded_platforms_json"]
+            )
+            conn.execute(
+                """
+                UPDATE account_groups
+                SET name = ?, default_tags_json = ?, default_ai_declaration = ?,
+                    excluded_platforms_json = ?
+                WHERE id = ?
+                """,
+                (next_name, next_tags, next_ai, next_excl, group_id),
+            )
+            updated = conn.execute("SELECT * FROM account_groups WHERE id = ?", (group_id,)).fetchone()
+        assert updated is not None
+        return _row_to_account_group(updated)
+
+    def delete_account_group(self, group_id: str) -> dict[str, Any]:
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT id FROM account_groups WHERE id = ?", (group_id,)).fetchone()
+            if row is None:
+                raise NotFoundError(f"Account group not found: {group_id}")
+            conn.execute("DELETE FROM account_groups WHERE id = ?", (group_id,))
+        return {"deleted": True, "id": group_id}
 
     def list_account_groups(self) -> list[dict[str, Any]]:
         rows = self.db.fetchall("SELECT * FROM account_groups ORDER BY created_at ASC, id ASC")
@@ -290,6 +368,8 @@ class ControlPlaneService:
         *,
         group_id: str | None = None,
         account_id: str | None = None,
+        proxy_url: str | None = None,
+        notes: str = "",
     ) -> dict[str, Any]:
         clean_platform = platform.strip().lower()
         clean_name = display_name.strip()
@@ -298,6 +378,7 @@ class ControlPlaneService:
         if not clean_name:
             raise ValueError("display_name must not be empty")
 
+        clean_proxy = normalize_proxy_url(proxy_url) if proxy_url is not None else None
         aid = account_id or _new_id("acc")
         profile_dir = ensure_account_profile_dir(self.profiles_dir, aid)
         now = _utc_now()
@@ -311,14 +392,61 @@ class ControlPlaneService:
                     raise NotFoundError(f"Account group not found: {group_id}")
             conn.execute(
                 """
-                INSERT INTO accounts (id, platform, display_name, group_id, profile_dir, health_status, created_at)
-                VALUES (?, ?, ?, ?, ?, 'unknown', ?)
+                INSERT INTO accounts (
+                    id, platform, display_name, group_id, profile_dir,
+                    health_status, proxy_url, notes, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, 'unknown', ?, ?, ?)
                 """,
-                (aid, clean_platform, clean_name, group_id, str(profile_dir), now),
+                (aid, clean_platform, clean_name, group_id, str(profile_dir), clean_proxy, notes.strip(), now),
             )
             row = conn.execute("SELECT * FROM accounts WHERE id = ?", (aid,)).fetchone()
         assert row is not None
         return _row_to_account(row)
+
+    def update_account(
+        self,
+        account_id: str,
+        *,
+        display_name: str | None = None,
+        group_id: str | None = None,
+        update_group: bool = False,
+        proxy_url: str | None = None,
+        update_proxy: bool = False,
+        notes: str | None = None,
+    ) -> dict[str, Any]:
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+            if row is None:
+                raise NotFoundError(f"Account not found: {account_id}")
+            next_name = display_name.strip() if display_name is not None else row["display_name"]
+            if not next_name:
+                raise ValueError("display_name must not be empty")
+            next_group = group_id if update_group else row["group_id"]
+            if next_group is not None:
+                g = conn.execute("SELECT id FROM account_groups WHERE id = ?", (next_group,)).fetchone()
+                if g is None:
+                    raise NotFoundError(f"Account group not found: {next_group}")
+            next_proxy = normalize_proxy_url(proxy_url) if update_proxy else row["proxy_url"]
+            next_notes = notes.strip() if notes is not None else row["notes"]
+            conn.execute(
+                """
+                UPDATE accounts
+                SET display_name = ?, group_id = ?, proxy_url = ?, notes = ?
+                WHERE id = ?
+                """,
+                (next_name, next_group, next_proxy, next_notes, account_id),
+            )
+            updated = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+        assert updated is not None
+        return _row_to_account(updated)
+
+    def get_account_proxy_raw(self, account_id: str) -> str | None:
+        """Internal use only: fetch unmasked proxy URL to pass to sau_runner stdin."""
+        row = self.db.fetchone("SELECT proxy_url FROM accounts WHERE id = ?", (account_id,))
+        if row is None:
+            raise NotFoundError(f"Account not found: {account_id}")
+        return row["proxy_url"]
 
     def list_accounts(self) -> list[dict[str, Any]]:
         rows = self.db.fetchall("SELECT * FROM accounts ORDER BY created_at ASC, id ASC")
@@ -1085,3 +1213,169 @@ class ControlPlaneService:
     def list_ai_providers(self) -> list[dict[str, Any]]:
         rows = self.db.fetchall("SELECT * FROM ai_providers ORDER BY id ASC")
         return [_row_to_ai_provider(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Pre-flight validation, notifications & storage diagnostics
+    # ------------------------------------------------------------------
+    def validate_batch_preflight(
+        self,
+        *,
+        title: str = "",
+        description: str = "",
+        tags: list[str] | None = None,
+        cover_map: dict[str, str] | None = None,
+        scheduled_at: str | None = None,
+        account_ids: list[str],
+    ) -> dict[str, Any]:
+        results: list[dict[str, Any]] = []
+        has_errors = False
+        now = datetime.now(timezone.utc)
+        since_24h = (now - timedelta(hours=24)).isoformat()
+
+        for aid in account_ids:
+            acc = self.get_account(aid)
+            platform = acc["platform"]
+            check = validate_publish_payload(
+                platform,
+                title=title,
+                description=description,
+                tags=tags,
+                scheduled_at=scheduled_at,
+                cover_map=cover_map,
+                now=now,
+            )
+            policy = get_platform_policy(platform)
+            recent_row = self.db.fetchone(
+                """
+                SELECT COUNT(*) AS cnt, MAX(updated_at) AS last_at
+                FROM publish_jobs
+                WHERE account_id = ? AND status = 'success' AND updated_at >= ?
+                """,
+                (aid, since_24h),
+            )
+            if recent_row and int(recent_row["cnt"]) >= policy.max_per_24h:
+                check["warnings"].append(
+                    f"该账号 24 小时内已成功发布 {recent_row['cnt']} 条（建议上限 {policy.max_per_24h} 条）"
+                )
+            if recent_row and recent_row["last_at"]:
+                try:
+                    last_dt = datetime.fromisoformat(str(recent_row["last_at"]).replace("Z", "+00:00"))
+                    gap = (now - last_dt).total_seconds()
+                    if 0 <= gap < policy.min_interval_seconds:
+                        mins = max(1, int(policy.min_interval_seconds // 60))
+                        check["warnings"].append(f"距上次发布不足建议间隔 {mins} 分钟，注意平台风控")
+                except ValueError:
+                    pass
+            if check["errors"]:
+                has_errors = True
+            results.append(
+                {
+                    "account_id": aid,
+                    "display_name": acc["display_name"],
+                    "platform": platform,
+                    "errors": check["errors"],
+                    "warnings": check["warnings"],
+                }
+            )
+        return {"ok": not has_errors, "accounts": results}
+
+    def get_notification_settings(self) -> dict[str, Any]:
+        row = self.db.fetchone("SELECT * FROM notification_settings WHERE id = 'default'")
+        if row is None:
+            return {
+                "desktop_enabled": True,
+                "webhook_url": "",
+                "webhook_kind": "generic",
+                "notify_on_complete": True,
+                "notify_on_waiting_human": True,
+                "notify_on_unknown": True,
+                "updated_at": "",
+            }
+        return {
+            "desktop_enabled": bool(row["desktop_enabled"]),
+            "webhook_url": row["webhook_url"],
+            "webhook_kind": row["webhook_kind"],
+            "notify_on_complete": bool(row["notify_on_complete"]),
+            "notify_on_waiting_human": bool(row["notify_on_waiting_human"]),
+            "notify_on_unknown": bool(row["notify_on_unknown"]),
+            "updated_at": row["updated_at"],
+        }
+
+    def update_notification_settings(
+        self,
+        *,
+        desktop_enabled: bool = True,
+        webhook_url: str = "",
+        webhook_kind: str = "generic",
+        notify_on_complete: bool = True,
+        notify_on_waiting_human: bool = True,
+        notify_on_unknown: bool = True,
+    ) -> dict[str, Any]:
+        clean_url = webhook_url.strip()
+        if clean_url and not clean_url.startswith(("https://", "http://")):
+            raise ValueError("Webhook URL must start with http:// or https://")
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO notification_settings (
+                    id, desktop_enabled, webhook_url, webhook_kind,
+                    notify_on_complete, notify_on_waiting_human, notify_on_unknown, updated_at
+                )
+                VALUES ('default', ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    desktop_enabled = excluded.desktop_enabled,
+                    webhook_url = excluded.webhook_url,
+                    webhook_kind = excluded.webhook_kind,
+                    notify_on_complete = excluded.notify_on_complete,
+                    notify_on_waiting_human = excluded.notify_on_waiting_human,
+                    notify_on_unknown = excluded.notify_on_unknown,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    int(bool(desktop_enabled)),
+                    clean_url,
+                    webhook_kind.strip().lower() or "generic",
+                    int(bool(notify_on_complete)),
+                    int(bool(notify_on_waiting_human)),
+                    int(bool(notify_on_unknown)),
+                    now,
+                ),
+            )
+        return self.get_notification_settings()
+
+    def storage_summary(self, settings: Settings, *, retention_days: int | None = None) -> dict[str, Any]:
+        db_bytes = 0
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(str(settings.db_path) + suffix)
+            if p.is_file():
+                db_bytes += p.stat().st_size
+
+        log_files = []
+        log_bytes = 0
+        if settings.logs_dir.is_dir():
+            for p in sorted(settings.logs_dir.iterdir()):
+                if p.is_file() and p.suffix == ".log":
+                    sz = p.stat().st_size
+                    log_bytes += sz
+                    log_files.append({"name": p.name, "size_bytes": sz})
+
+        job_log_row = self.db.fetchone("SELECT COUNT(*) AS cnt FROM job_logs")
+        job_log_count = int(job_log_row["cnt"]) if job_log_row else 0
+
+        return {
+            "home_dir": str(settings.home_dir),
+            "db_path": str(settings.db_path),
+            "db_size_bytes": db_bytes,
+            "profiles_dir": str(settings.profiles_dir),
+            "logs_dir": str(settings.logs_dir),
+            "log_file_count": len(log_files),
+            "log_files": log_files,
+            "logs_size_bytes": log_bytes,
+            "job_log_count": job_log_count,
+            "log_retention_days": retention_days if retention_days is not None else default_retention_days(),
+            "token_path": str(settings.token_path),
+            "daemon_info_path": str(settings.daemon_info_path),
+            "patchright_installed": importlib.util.find_spec("patchright") is not None,
+            "upstream_sau_installed": importlib.util.find_spec("social_auto_upload") is not None,
+        }

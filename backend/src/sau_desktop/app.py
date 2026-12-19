@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from sau_desktop import __version__
 from sau_desktop.adapters.sau_adapter import SauAdapter
@@ -21,6 +21,14 @@ from sau_desktop.browser import BROWSER_INSTALL_LINKS, detect_browsers, detect_p
 from sau_desktop.config import Settings, ensure_secure_dir
 from sau_desktop.db import Database
 from sau_desktop.events import EventBus
+from sau_desktop.logging_store import (
+    default_retention_days,
+    export_logs_zip,
+    prune_old_logs,
+    setup_file_logging,
+)
+from sau_desktop.notifier import Notifier
+from sau_desktop.policies import PLATFORM_POLICIES
 from sau_desktop.protocol import RunnerEvent, RunnerRequest
 from sau_desktop.scheduler import JobScheduler
 from sau_desktop.schemas import (
@@ -28,11 +36,14 @@ from sau_desktop.schemas import (
     AccountCreateRequest,
     AccountGroupCreateRequest,
     AccountGroupResponse,
+    AccountGroupUpdateRequest,
     AccountResponse,
+    AccountUpdateRequest,
     AIProviderResponse,
     AIProviderUpsertRequest,
     BatchCreateRequest,
     BatchResponse,
+    BatchValidateRequest,
     BrowserInfoResponse,
     BrowserListResponse,
     CancelJobRequest,
@@ -40,6 +51,9 @@ from sau_desktop.schemas import (
     HealthResponse,
     JobLogResponse,
     JobResponse,
+    LogPruneRequest,
+    NotificationSettingsRequest,
+    NotificationSettingsResponse,
     ResolveUnknownRequest,
     RetryFailedBatchResponse,
 )
@@ -92,21 +106,31 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ensure_secure_dir(settings.home_dir, mode=0o700)
         ensure_secure_dir(settings.profiles_dir, mode=0o700)
+        ensure_secure_dir(settings.logs_dir, mode=0o700)
+        setup_file_logging(settings.logs_dir)
         db = Database(settings.db_path)
         db.init_schema()
         service = ControlPlaneService(db, settings.profiles_dir)
         recovery_summary = service.recover_stale_jobs()
+        log_prune_summary = prune_old_logs(
+            settings.logs_dir, db, retention_days=default_retention_days()
+        )
+        notifier = Notifier(service)
         event_bus = EventBus()
         adapter = SauAdapter()
         scheduler = JobScheduler(
             service=service,
             adapter=adapter,
             event_bus=event_bus,
+            notifier=notifier,
+            logs_dir=settings.logs_dir,
         )
         app.state.settings = settings
         app.state.db = db
         app.state.service = service
+        app.state.notifier = notifier
         app.state.recovery_summary = recovery_summary
+        app.state.log_prune_summary = log_prune_summary
         app.state.event_bus = event_bus
         app.state.adapter = adapter
         app.state.scheduler = scheduler
@@ -211,6 +235,37 @@ def create_app(
     def get_manifest() -> dict[str, Any]:
         return _find_engine_manifest()
 
+    @app.get("/api/v1/system/policies")
+    def get_policies() -> dict[str, Any]:
+        return {k: v.to_dict() for k, v in PLATFORM_POLICIES.items()}
+
+    @app.get("/api/v1/system/storage")
+    def get_storage(request: Request) -> dict[str, Any]:
+        svc = _get_service(request)
+        return svc.storage_summary(request.app.state.settings)
+
+    @app.post("/api/v1/logs/prune")
+    def prune_logs(request: Request, body: LogPruneRequest | None = None) -> dict[str, int]:
+        days = body.retention_days if body is not None else default_retention_days()
+        return prune_old_logs(
+            request.app.state.settings.logs_dir,
+            request.app.state.db,
+            retention_days=days,
+        )
+
+    @app.get("/api/v1/logs/export")
+    def download_logs_zip(request: Request) -> Response:
+        data = export_logs_zip(
+            request.app.state.settings.logs_dir,
+            request.app.state.db,
+            retention_days=default_retention_days(),
+        )
+        return Response(
+            content=data,
+            media_type="application/zip",
+            headers={"Content-Disposition": 'attachment; filename="sau-desktop-logs.zip"'},
+        )
+
     @app.post("/api/v1/account-groups", response_model=AccountGroupResponse, status_code=201)
     def create_account_group(
         request: Request, body: AccountGroupCreateRequest
@@ -220,9 +275,32 @@ def create_app(
             body.name,
             default_tags=body.default_tags,
             default_ai_declaration=body.default_ai_declaration,
+            excluded_platforms=body.excluded_platforms,
         )
         request.app.state.event_bus.publish("group_updated", group)
         return AccountGroupResponse(**group)
+
+    @app.patch("/api/v1/account-groups/{group_id}", response_model=AccountGroupResponse)
+    def update_account_group(
+        request: Request, group_id: str, body: AccountGroupUpdateRequest
+    ) -> AccountGroupResponse:
+        svc = _get_service(request)
+        group = svc.update_account_group(
+            group_id,
+            name=body.name,
+            default_tags=body.default_tags,
+            default_ai_declaration=body.default_ai_declaration,
+            excluded_platforms=body.excluded_platforms,
+        )
+        request.app.state.event_bus.publish("group_updated", group)
+        return AccountGroupResponse(**group)
+
+    @app.delete("/api/v1/account-groups/{group_id}")
+    def delete_account_group(request: Request, group_id: str) -> dict[str, Any]:
+        svc = _get_service(request)
+        result = svc.delete_account_group(group_id)
+        request.app.state.event_bus.publish("group_deleted", result)
+        return result
 
     @app.get("/api/v1/account-groups", response_model=list[AccountGroupResponse])
     def list_account_groups(request: Request) -> list[AccountGroupResponse]:
@@ -237,6 +315,26 @@ def create_app(
             body.display_name,
             group_id=body.group_id,
             account_id=body.account_id,
+            proxy_url=body.proxy_url,
+            notes=body.notes,
+        )
+        request.app.state.event_bus.publish("account_updated", account)
+        return AccountResponse(**account)
+
+    @app.patch("/api/v1/accounts/{account_id}", response_model=AccountResponse)
+    def update_account(
+        request: Request, account_id: str, body: AccountUpdateRequest
+    ) -> AccountResponse:
+        svc = _get_service(request)
+        fields = body.model_fields_set
+        account = svc.update_account(
+            account_id,
+            display_name=body.display_name if "display_name" in fields else None,
+            group_id=body.group_id,
+            update_group="group_id" in fields,
+            proxy_url=body.proxy_url,
+            update_proxy="proxy_url" in fields,
+            notes=body.notes if "notes" in fields else None,
         )
         request.app.state.event_bus.publish("account_updated", account)
         return AccountResponse(**account)
@@ -306,6 +404,7 @@ def create_app(
             platform=account["platform"],
             profile_dir=account["profile_dir"],
             chrome_executable=preferred.executable_path if preferred else None,
+            proxy_url=svc.get_account_proxy_raw(account_id),
             timeout_seconds=180,
         )
         events: list[dict[str, Any]] = []
@@ -335,6 +434,48 @@ def create_app(
             health_status=health_status,
             message=message or ("登录成功" if ok else "登录未完成"),
             events=events,
+        )
+
+    @app.post("/api/v1/batches/validate")
+    def validate_batch(request: Request, body: BatchValidateRequest) -> dict[str, Any]:
+        svc = _get_service(request)
+        return svc.validate_batch_preflight(
+            title=body.title,
+            description=body.description,
+            tags=body.tags,
+            cover_map=body.cover_map,
+            scheduled_at=body.scheduled_at,
+            account_ids=body.account_ids,
+        )
+
+    @app.get("/api/v1/notifications/settings", response_model=NotificationSettingsResponse)
+    def get_notification_settings(request: Request) -> NotificationSettingsResponse:
+        svc = _get_service(request)
+        return NotificationSettingsResponse(**svc.get_notification_settings())
+
+    @app.put("/api/v1/notifications/settings", response_model=NotificationSettingsResponse)
+    def put_notification_settings(
+        request: Request, body: NotificationSettingsRequest
+    ) -> NotificationSettingsResponse:
+        svc = _get_service(request)
+        updated = svc.update_notification_settings(
+            desktop_enabled=body.desktop_enabled,
+            webhook_url=body.webhook_url,
+            webhook_kind=body.webhook_kind,
+            notify_on_complete=body.notify_on_complete,
+            notify_on_waiting_human=body.notify_on_waiting_human,
+            notify_on_unknown=body.notify_on_unknown,
+        )
+        return NotificationSettingsResponse(**updated)
+
+    @app.post("/api/v1/notifications/test")
+    def test_notification(request: Request) -> dict[str, Any]:
+        notifier: Notifier = request.app.state.notifier
+        return notifier.notify(
+            "complete",
+            title="SAU Desktop 通知测试",
+            subtitle="系统提醒已就绪",
+            message="投稿完成、扫码接力与 unknown 核对将通过此通道提醒你。",
         )
 
     @app.post("/api/v1/batches", response_model=BatchResponse, status_code=201)

@@ -149,15 +149,21 @@ def _run_live_login(req: RunnerRequest) -> int:
     _emit(make_waiting_human_event("qr_login", "请在弹出的独立浏览器窗口中完成扫码登录"))
 
     with sync_playwright() as p:
-        context = p.chromium.launch_persistent_context(
-            user_data_dir=str(profile),
-            executable_path=req.chrome_executable,
-            headless=False,
-        )
+        from sau_desktop.policies import playwright_proxy_config
+
+        launch_kwargs = {
+            "user_data_dir": str(profile),
+            "executable_path": req.chrome_executable,
+            "headless": False,
+        }
+        proxy_cfg = playwright_proxy_config(req.proxy_url)
+        if proxy_cfg is not None:
+            launch_kwargs["proxy"] = proxy_cfg
+        context = p.chromium.launch_persistent_context(**launch_kwargs)
         try:
             page = context.pages[0] if context.pages else context.new_page()
             page.goto(login_url, wait_until="domcontentloaded", timeout=60_000)
-            # Wait briefly or until the user closes the login browser window.
+            # Poll until the user closes the browser window (never page.pause() per PR #335).
             deadline = time.monotonic() + req.timeout_seconds
             while time.monotonic() < deadline:
                 if not context.pages:
@@ -165,6 +171,11 @@ def _run_live_login(req: RunnerRequest) -> int:
                 time.sleep(1.0)
             state_path = profile / "storage_state.json"
             context.storage_state(path=str(state_path))
+            if state_path.exists():
+                import os
+
+                if os.name != "nt":
+                    os.chmod(state_path, 0o600)
             _emit(make_receipt_event(status="success", message="登录态已保存至本机 0700 目录"))
             return 0
         finally:

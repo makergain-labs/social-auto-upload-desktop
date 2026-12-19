@@ -99,6 +99,17 @@ CREATE TABLE IF NOT EXISTS ai_providers (
     enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
 );
 
+CREATE TABLE IF NOT EXISTS notification_settings (
+    id TEXT PRIMARY KEY,
+    desktop_enabled INTEGER NOT NULL DEFAULT 1 CHECK (desktop_enabled IN (0, 1)),
+    webhook_url TEXT NOT NULL DEFAULT '',
+    webhook_kind TEXT NOT NULL DEFAULT 'generic',
+    notify_on_complete INTEGER NOT NULL DEFAULT 1 CHECK (notify_on_complete IN (0, 1)),
+    notify_on_waiting_human INTEGER NOT NULL DEFAULT 1 CHECK (notify_on_waiting_human IN (0, 1)),
+    notify_on_unknown INTEGER NOT NULL DEFAULT 1 CHECK (notify_on_unknown IN (0, 1)),
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_publish_jobs_batch_id
     ON publish_jobs(batch_id);
 
@@ -142,8 +153,18 @@ class Database:
     def init_schema(self) -> None:
         with self._lock:
             self._conn.executescript(SCHEMA_SQL)
-            # executescript resets nothing about WAL, but ensure foreign_keys stays enabled.
+            # Lightweight idempotent column migrations for upgraded Stage 1 databases.
+            self._ensure_column("account_groups", "excluded_platforms_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column("accounts", "proxy_url", "TEXT")
+            self._ensure_column("accounts", "notes", "TEXT NOT NULL DEFAULT ''")
             self._conn.execute("PRAGMA foreign_keys = ON;")
+
+    def _ensure_column(self, table: str, column: str, definition: str) -> None:
+        existing = {
+            row["name"] for row in self._conn.execute(f"PRAGMA table_info({table});").fetchall()
+        }
+        if column not in existing:
+            self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition};")
 
     def journal_mode(self) -> str:
         with self._lock:

@@ -19,6 +19,8 @@ class RunnerRequest(BaseModel):
     platform: str
     profile_dir: str
     chrome_executable: str | None = None
+    proxy_url: str | None = None
+    enable_stealth_js: bool = False  # Opt-in only per upstream PR #323/#326
     video_path: str | None = None
     cover_path: str | None = None
     title: str = ""

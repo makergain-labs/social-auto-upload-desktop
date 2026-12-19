@@ -184,6 +184,26 @@ class DaemonClient:
     def list_browsers(self) -> dict[str, Any]:
         return self.request("GET", "/api/v1/system/browsers")
 
+    def storage_info(self) -> dict[str, Any]:
+        return self.request("GET", "/api/v1/system/storage")
+
+    def prune_logs(self, retention_days: int = 7) -> dict[str, Any]:
+        return self.request("POST", "/api/v1/logs/prune", body={"retention_days": retention_days})
+
+    def export_logs_zip(self, output_path: Path) -> dict[str, Any]:
+        self.ensure_running()
+        base_url, token = self.read_connection()
+        req = urllib.request.Request(
+            base_url + "/api/v1/logs/export",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            payload = resp.read()
+        target = Path(output_path).expanduser().resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
+        return {"exported": str(target), "size_bytes": len(payload)}
+
     def list_groups(self) -> list[dict[str, Any]]:
         return self.request("GET", "/api/v1/account-groups")
 

@@ -44,6 +44,27 @@
 
 ---
 
+## 本地数据、日志位置与保留策略
+
+所有运行态数据均保存在本机 `~/.sau-desktop/`（可通过环境变量 `SAU_DESKTOP_HOME` 覆盖）：
+
+| 路径 | 权限 | 内容与保留策略 |
+| --- | --- | --- |
+| `~/.sau-desktop/state.db`（及 `-wal` / `-shm`） | `0600`/`0700` 目录 | SQLite WAL 唯一台账（账号、分组、批次、任务状态、回执、通知配置） |
+| `~/.sau-desktop/profiles/<account_id>/` | `0700` | 各账号隔离浏览器 Profile 与 `storage_state.json`（Cookie 零上云） |
+| `~/.sau-desktop/logs/daemon-YYYY-MM-DD.log` | `0700` 目录 / `0600` 文件 | 每日滚动运行日志，**启动时与每 6 小时自动清理 7 天前日志**（含 `job_logs` 表中 7 天前记录；投稿任务台账本身永久保留） |
+| `~/.sau-desktop/daemon.token` & `daemon.json` | `0600` | 本地随机 32 字节 Bearer Token 与动态端口 |
+
+支持在桌面端「Agent 与设置 → 本地数据与日志中心」或通过 CLI 一键导出脱敏日志包（自动剔除 Token、Cookie、代理密码与本机用户路径）：
+
+```bash
+uv run --directory backend sau-desk --json storage
+uv run --directory backend sau-desk --json logs export --output ./sau-logs.zip
+uv run --directory backend sau-desk --json logs prune --days 7
+```
+
+---
+
 ## 快速开发与验证
 
 ```bash

@@ -44,6 +44,8 @@ class JobScheduler:
         service: ControlPlaneService,
         adapter: EngineAdapter,
         event_bus: EventBus,
+        notifier: Any | None = None,
+        logs_dir: Any | None = None,
         max_concurrency: int = 2,
         poll_interval: float = 0.25,
         lease_seconds: int = 300,
@@ -51,6 +53,8 @@ class JobScheduler:
         self.service = service
         self.adapter = adapter
         self.event_bus = event_bus
+        self.notifier = notifier
+        self.logs_dir = logs_dir
         self.max_concurrency = max(1, max_concurrency)
         self.poll_interval = poll_interval
         self.lease_seconds = lease_seconds
@@ -61,6 +65,7 @@ class JobScheduler:
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, asyncio.Event] = {}
         self._active_platforms: set[str] = set()
+        self._last_prune_at: datetime = datetime.now(timezone.utc)
 
     def start(self) -> None:
         if self._loop_task is not None and not self._loop_task.done():
@@ -99,6 +104,7 @@ class JobScheduler:
     async def _run_loop(self) -> None:
         while not self._stop.is_set():
             try:
+                self._maybe_prune_logs()
                 self._dispatch_due_jobs()
             except Exception as exc:
                 self.event_bus.publish("scheduler_error", {"message": str(exc)})
@@ -107,6 +113,43 @@ class JobScheduler:
                 await asyncio.wait_for(self._wake.wait(), timeout=self.poll_interval)
             except asyncio.TimeoutError:
                 pass
+
+    def _maybe_prune_logs(self) -> None:
+        if self.logs_dir is None:
+            return
+        now = datetime.now(timezone.utc)
+        if (now - self._last_prune_at).total_seconds() < 6 * 3600:
+            return
+        self._last_prune_at = now
+        try:
+            from sau_desktop.logging_store import prune_old_logs
+
+            prune_old_logs(self.logs_dir, self.service.db)
+        except Exception:
+            pass
+
+    def _maybe_notify_batch_complete(self, batch_id: str) -> None:
+        if self.notifier is None:
+            return
+        try:
+            batch = self.service.get_batch(batch_id)
+        except NotFoundError:
+            return
+        statuses = [j["status"] for j in batch["jobs"]]
+        terminal = {"success", "failed", "unknown", "cancelled"}
+        if not statuses or not all(s in terminal for s in statuses):
+            return
+        ok_cnt = statuses.count("success")
+        fail_cnt = statuses.count("failed")
+        unk_cnt = statuses.count("unknown")
+        title = batch.get("title_hint") or batch_id
+        self.notifier.notify(
+            "complete",
+            title="SAU Desktop 投稿完成",
+            subtitle=title,
+            message=f"成功 {ok_cnt} · 失败 {fail_cnt} · 待核对 {unk_cnt}",
+            extra={"batch_id": batch_id, "success": ok_cnt, "failed": fail_cnt, "unknown": unk_cnt},
+        )
 
     def _dispatch_due_jobs(self) -> None:
         if len(self._active_tasks) >= self.max_concurrency:
@@ -204,6 +247,8 @@ class JobScheduler:
             platform=platform,
             profile_dir=account["profile_dir"],
             chrome_executable=preferred_browser.executable_path if preferred_browser else None,
+            proxy_url=self.service.get_account_proxy_raw(account_id),
+            enable_stealth_js=bool(payload.get("enable_stealth_js", False)),
             video_path=batch.get("video_path"),
             cover_path=cover_path,
             title=str(payload.get("title") or batch.get("title_hint") or ""),
@@ -256,6 +301,14 @@ class JobScheduler:
                         event.message or "请在浏览器窗口完成人工操作",
                     )
                     self.event_bus.publish("job_updated", updated)
+                    if self.notifier is not None:
+                        self.notifier.notify(
+                            "waiting_human",
+                            title="需要人工接力验证",
+                            subtitle=platform,
+                            message=event.message or "请在打开的浏览器完成扫码或验证",
+                            extra={"job_id": job_id, "platform": platform},
+                        )
                 except (InvalidTransitionError, NotFoundError):
                     pass
             elif event.event == "commit_point":
@@ -280,6 +333,7 @@ class JobScheduler:
                         )
                         self.service.update_account_health(account_id, "ok", mark_ok=True)
                         self.event_bus.publish("job_updated", updated)
+                        self._maybe_notify_batch_complete(batch["id"])
                     except (InvalidTransitionError, NotFoundError):
                         pass
                 else:
@@ -348,6 +402,15 @@ class JobScheduler:
                     log_level="error",
                 )
                 self.event_bus.publish("job_updated", updated)
+                if self.notifier is not None:
+                    self.notifier.notify(
+                        "unknown",
+                        title="任务需人工核对（unknown）",
+                        subtitle=platform,
+                        message="点击发布后连接中断，不会自动重投，请到后台确认。",
+                        extra={"job_id": job_id, "platform": platform},
+                    )
+                self._maybe_notify_batch_complete(batch["id"])
             except (InvalidTransitionError, NotFoundError):
                 pass
             return

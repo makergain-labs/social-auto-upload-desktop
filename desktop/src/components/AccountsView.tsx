@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { FolderLock, Plus, QrCode, ShieldCheck, Trash2 } from "lucide-react";
+import { AlertTriangle, FolderLock, Globe, Plus, QrCode, ShieldCheck, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,24 +19,40 @@ export function AccountsView({
 }) {
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [showAddGroup, setShowAddGroup] = useState(false);
+  const [activeGroup, setActiveGroup] = useState<string>("all");
   const [platform, setPlatform] = useState("douyin");
   const [displayName, setDisplayName] = useState("");
   const [groupId, setGroupId] = useState("");
+  const [proxyUrl, setProxyUrl] = useState("");
+  const [notes, setNotes] = useState("");
   const [groupName, setGroupName] = useState("");
   const [groupTags, setGroupTags] = useState("");
+  const [excludedPlatforms, setExcludedPlatforms] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  const visibleAccounts = accounts.filter((a) =>
+    activeGroup === "all" ? true : a.group_id === activeGroup,
+  );
 
   const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!displayName.trim()) return;
-    await sauApi.createAccount({
-      platform,
-      display_name: displayName.trim(),
-      group_id: groupId || null,
-    });
-    setDisplayName("");
-    setShowAddAccount(false);
-    onRefresh();
+    try {
+      await sauApi.createAccount({
+        platform,
+        display_name: displayName.trim(),
+        group_id: groupId || null,
+        proxy_url: proxyUrl.trim() || null,
+        notes: notes.trim(),
+      });
+      setDisplayName("");
+      setProxyUrl("");
+      setNotes("");
+      setShowAddAccount(false);
+      onRefresh();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleCreateGroup = async (e: React.FormEvent) => {
@@ -49,11 +65,19 @@ export function AccountsView({
         .map((s) => s.trim())
         .filter(Boolean),
       default_ai_declaration: false,
+      excluded_platforms: excludedPlatforms,
     });
     setGroupName("");
     setGroupTags("");
+    setExcludedPlatforms([]);
     setShowAddGroup(false);
     onRefresh();
+  };
+
+  const toggleExcluded = (plat: string) => {
+    setExcludedPlatforms((prev) =>
+      prev.includes(plat) ? prev.filter((x) => x !== plat) : [...prev, plat],
+    );
   };
 
   return (
@@ -88,35 +112,66 @@ export function AccountsView({
       )}
 
       {groups.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {groups.map((g) => (
-            <Badge key={g.id} variant="outline" className="px-3 py-1 text-xs">
-              {g.name}
-              {g.default_tags.length > 0 && (
-                <span className="ml-1 text-muted-foreground">· {g.default_tags.join(" / ")}</span>
-              )}
-            </Badge>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveGroup("all")}
+            className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+              activeGroup === "all"
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border bg-card text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            全部 ({accounts.length})
+          </button>
+          {groups.map((g) => {
+            const count = accounts.filter((a) => a.group_id === g.id).length;
+            return (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => setActiveGroup(g.id)}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                  activeGroup === g.id
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-card text-foreground hover:border-foreground/30"
+                }`}
+              >
+                {g.name} ({count})
+                {g.excluded_platforms?.length > 0 && (
+                  <span className="ml-1 opacity-70">
+                    · 排除 {g.excluded_platforms.map((p) => PLATFORM_LABELS[p] ?? p).join("/")}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
 
-      {accounts.length === 0 ? (
+      {visibleAccounts.length === 0 ? (
         <Card className="border-dashed py-14 text-center">
-          <p className="text-sm font-medium">尚未添加任何创作者账号</p>
+          <p className="text-sm font-medium">当前分组暂无创作者账号</p>
           <p className="mt-1 text-xs text-muted-foreground">
             添加后将自动在 ~/.sau-desktop/profiles/ 下创建独立 0700 隔离目录。
           </p>
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {accounts.map((acc) => (
+          {visibleAccounts.map((acc) => (
             <motion.div key={acc.id} layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
               <Card className="hover:border-foreground/20">
                 <CardHeader className="flex-row items-start justify-between space-y-0 pb-3">
                   <div>
-                    <CardTitle className="flex items-center gap-2 text-base">
+                    <CardTitle className="flex flex-wrap items-center gap-2 text-base">
                       {acc.display_name}
                       <Badge variant="outline">{PLATFORM_LABELS[acc.platform] ?? acc.platform}</Badge>
+                      {acc.platform === "xiaohongshu" && (
+                        <Badge variant="warning">
+                          <AlertTriangle className="h-3 w-3" />
+                          高风控
+                        </Badge>
+                      )}
                     </CardTitle>
                     <CardDescription className="mt-1 font-mono text-[11px]">{acc.id}</CardDescription>
                   </div>
@@ -141,6 +196,12 @@ export function AccountsView({
                     <FolderLock className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">{acc.profile_dir}</span>
                   </div>
+                  {acc.proxy_url_masked && (
+                    <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                      <Globe className="h-3.5 w-3.5 shrink-0" />
+                      <span className="font-mono">{acc.proxy_url_masked}</span>
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Button
@@ -232,6 +293,18 @@ export function AccountsView({
               </select>
             </div>
           )}
+          <div>
+            <label className="mb-1 block text-xs font-medium">独立代理（可选，密码脱敏存储）</label>
+            <Input
+              value={proxyUrl}
+              onChange={(e) => setProxyUrl(e.target.value)}
+              placeholder="http://127.0.0.1:7890 或 socks5://..."
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium">备注（可选）</label>
+            <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="账号定位或用途" />
+          </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setShowAddAccount(false)}>
               取消
@@ -258,6 +331,28 @@ export function AccountsView({
               onChange={(e) => setGroupTags(e.target.value)}
               placeholder="AI, 开源, 独立开发"
             />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-medium">默认排除平台（借鉴蚁小二防串组）</label>
+            <div className="flex flex-wrap gap-1.5">
+              {Object.entries(PLATFORM_LABELS).map(([key, label]) => {
+                const active = excludedPlatforms.includes(key);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => toggleExcluded(key)}
+                    className={`rounded-md border px-2 py-1 text-[11px] transition-colors ${
+                      active
+                        ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                        : "border-border text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setShowAddGroup(false)}>

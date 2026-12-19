@@ -8,6 +8,7 @@ import {
   Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { BrandLogo } from "@/components/BrandLogo";
 import type { HealthInfo } from "@/lib/api";
 
 export type NavKey = "dashboard" | "publish" | "accounts" | "settings";
@@ -39,12 +40,10 @@ export function Sidebar({
       {/* Brand mark */}
       <div className="mb-6 flex items-center justify-between px-2">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-xs font-bold text-primary-foreground shadow-sm">
-            S
-          </div>
+          <BrandLogo size={34} animated />
           <div className="leading-tight">
             <div className="text-sm font-semibold tracking-tight">SAU Desktop</div>
-            <div className="text-[11px] text-muted-foreground">MakerGain Labs</div>
+            <div className="text-[11px] text-muted-foreground">Local Relay Studio</div>
           </div>
         </div>
         <button

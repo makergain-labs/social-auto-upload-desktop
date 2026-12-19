@@ -1,18 +1,26 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Check, Send } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Send, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { PLATFORM_LABELS, sauApi, type Account } from "@/lib/api";
+import {
+  PLATFORM_LABELS,
+  sauApi,
+  type Account,
+  type AccountGroup,
+  type PreflightResult,
+} from "@/lib/api";
 
 export function PublishComposer({
+  groups,
   accounts,
   onSubmitted,
 }: {
+  groups: AccountGroup[];
   accounts: Account[];
   onSubmitted: () => void;
 }) {
@@ -27,8 +35,42 @@ export function PublishComposer({
   const [aiDeclaration, setAiDeclaration] = useState(false);
   const [dryRun, setDryRun] = useState(true);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [preflight, setPreflight] = useState<PreflightResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const selectByGroup = (group: AccountGroup) => {
+    const excluded = new Set(group.excluded_platforms ?? []);
+    const ids = accounts
+      .filter((a) => a.group_id === group.id && !excluded.has(a.platform))
+      .map((a) => a.id);
+    setSelectedIds(ids);
+    if (!tags.trim() && group.default_tags.length > 0) {
+      setTags(group.default_tags.join(", "));
+    }
+    setPreflight(null);
+  };
+
+  const handlePreflight = async () => {
+    setError(null);
+    if (selectedIds.length === 0) return setError("请先选择至少一个目标账号再执行预检");
+    const tagList = tags
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const coverMap: Record<string, string> = {};
+    if (cover169.trim()) coverMap["16:9"] = cover169.trim();
+    if (cover34.trim()) coverMap["3:4"] = cover34.trim();
+    const res = await sauApi.validateBatch({
+      title: title.trim(),
+      description: description.trim(),
+      tags: tagList,
+      cover_map: coverMap,
+      scheduled_at: scheduledAt.trim() || null,
+      account_ids: selectedIds,
+    });
+    setPreflight(res);
+  };
 
   const toggleAccount = (id: string) => {
     setSelectedIds((prev) =>
@@ -181,6 +223,20 @@ export function PublishComposer({
             <CardHeader>
               <CardTitle>目标账号</CardTitle>
               <CardDescription>同平台多个账号将自动串行发布以降低风控。</CardDescription>
+              {groups.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-2">
+                  {groups.map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => selectByGroup(g)}
+                      className="rounded-md border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium hover:border-foreground/30"
+                    >
+                      按组选择：{g.name}
+                    </button>
+                  ))}
+                </div>
+              )}
             </CardHeader>
             <CardContent className="space-y-2">
               {accounts.length === 0 ? (
@@ -235,11 +291,49 @@ export function PublishComposer({
                 </div>
                 <Switch checked={aiDeclaration} onCheckedChange={setAiDeclaration} />
               </div>
+              {preflight && (
+                <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-[11px]">
+                  <div className="flex items-center gap-1.5 font-medium">
+                    {preflight.ok ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
+                    )}
+                    <span>{preflight.ok ? "预检通过（请留意软提醒）" : "存在平台限长/时间错误"}</span>
+                  </div>
+                  {preflight.accounts.map((item) => (
+                    <div key={item.account_id} className="space-y-0.5 border-t border-border/60 pt-1.5">
+                      <div className="font-medium">
+                        {item.display_name} ({PLATFORM_LABELS[item.platform] ?? item.platform})
+                      </div>
+                      {item.errors.map((err, i) => (
+                        <div key={i} className="text-rose-600 dark:text-rose-400">
+                          • {err}
+                        </div>
+                      ))}
+                      {item.warnings.map((w, i) => (
+                        <div key={i} className="text-amber-700 dark:text-amber-300">
+                          • {w}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
               {error && (
                 <p className="rounded-md bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
                   {error}
                 </p>
               )}
+              <Button
+                className="w-full"
+                type="button"
+                variant="outline"
+                onClick={handlePreflight}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                执行平台规则预检
+              </Button>
               <Button className="w-full" type="submit" disabled={submitting}>
                 <Send className="h-3.5 w-3.5" />
                 {submitting ? "正在提交..." : dryRun ? "提交演练批次" : "提交正式投稿"}
