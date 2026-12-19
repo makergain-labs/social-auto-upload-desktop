@@ -1,4 +1,4 @@
-# SAU Desktop 架构设计与开发方案
+# SAU Desktop 架构设计与开发方案（方案 B：Tauri 极薄壳 + 全 Python 后端）
 
 > 仓库：`makergain-labs/social-auto-upload-desktop` · 应用名：**SAU Desktop** · CLI：`sau-desk` · 协议：**MIT**
 
@@ -10,12 +10,13 @@
 
 1. **下载即用（Zero-setup）**：安装包内置裁剪后的独立 Python 运行时 + 锁定版 `dreammis/social-auto-upload` + `patchright` 驱动包，用户双击打开即可使用，零 `git` / `uv` / Python 环境配置成本。
 2. **绝不打包浏览器**：自动探测并复用本机 Chrome（兼容 Edge / Brave），为每个账号分配独立 `user-data-dir` 隔离，不碰用户日常 Chrome 默认配置目录。
-3. **Rust 常驻控制面 + 短命 Python 执行器**：
-   - 不使用纯 Rust 重写 15,000+ 行浏览器上传器（Rust 生态缺少 `patchright` 级反检测补丁，且会丢失上游社区维护红利；真实内存大户是 Chrome 300–600 MB 而非 Python）；
-   - 常驻桌面壳、托盘、SQLite、调度器、本地鉴权 API 与 CLI/MCP 全部用 **Rust (Tauri v2)**，挂机内存约 **20–35 MB**；
-   - 仅在执行任务时拉起短命 `sau_runner.py` 子进程（直接调用上游 uploader Python 接口，逐行输出 JSON Lines 事件），跑完立即退出释放内存；
-   - 上层通过 `EngineAdapter` 抽象隔离，未来可为 B 站（如 `biliup-rs`）、YouTube Data API v3 等纯 HTTP/官方 API 平台平滑引入零浏览器 `NativeRustAdapter`。
-4. **UI 与 Agent 同源**：SQLite **仅允许唯一的 Rust Daemon 进程写入**；`sau-desk` CLI 与 `stdio` MCP Server 均为薄代理，通过本地鉴权通道转发给 Daemon，界面未打开时自动以无界面/托盘模式拉起。
+3. **Tauri 极薄壳（<200 行 Rust）+ 全 Python 业务底座（方案 B）**：
+   - 不使用 Rust 重写 15,000+ 行浏览器上传器，也不把控制面拆进 Rust（避免长期维护 Rust + TypeScript + Python 三套语言导致社区贡献门槛过高）；
+   - **Tauri v2 壳（<200 行 Rust）**：只负责开窗、系统托盘、托管 Python Daemon 启停生命周期与系统 Keychain 轻量桥接；
+   - **Python 唯一控制面（FastAPI + SQLite + APScheduler/asyncio）**：统一承接任务调度、台账写入、本地鉴权 API、WS/SSE 实时事件流、`sau-desk` CLI 与 `stdio` MCP Server，和上游 `social-auto-upload` 同语言零隔阂，挂机内存约 **65 MB**；
+   - **短命执行器进程（`sau_runner.py`）**：每次实际上传仍由 Python Daemon 拉起独立短命子进程执行（直接调用上游 uploader Python 接口，逐行输出 JSON Lines 事件），确保单个浏览器任务崩溃或卡死绝不拖垮主服务，发完立即退出释放 Chrome 与运行内存；
+   - 上层保留 `EngineAdapter` 抽象隔离，未来可为 B 站、YouTube Data API v3 等纯 HTTP/官方 API 平台平滑引入零浏览器原生适配器（`NativeApiAdapter`）。
+4. **UI 与 Agent 同源**：SQLite **仅允许唯一的 Python Daemon 进程写入**；`sau-desk` CLI 与 `stdio` MCP Server 均为薄代理，通过本地鉴权 HTTP 转发给 Daemon，界面未打开时自动以无界面模式拉起同一个 Daemon。
 5. **诚实的打包与公证口径**：预计最终 macOS 公证 `.dmg` 约 **55–85 MB**（含 Tauri + 精简嵌入式 Python + 依赖，不含 Chrome）。
 
 ---
@@ -24,25 +25,26 @@
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│                    Tauri v2 桌面层 (React 19 + TS + Tailwind)            │
-│  欢迎/Chrome检测 · 账号分组与扫码 · 投稿表单/多封面 · 实时看板/单平台补投   │
+│        Tauri v2 极薄壳 (<200 行 Rust) + React 19 / TS / Tailwind         │
+│  Rust：开窗 · 系统托盘 · 托管 Daemon 生命周期 · Keychain 桥接              │
+│  UI  ：欢迎/Chrome检测 · 账号分组与扫码 · 投稿表单/多封面 · 实时看板/补投   │
 └────────────────────────────────────┬────────────────────────────────────┘
-                                     │ Tauri IPC / Events
+                                     │ HTTP / SSE(WS) on 127.0.0.1 (Bearer Token)
 ┌────────────────────────────────────▼────────────────────────────────────┐
-│               Rust 唯一控制面 (Single Local Daemon)                       │
-│  - 状态库 (SQLite: ~/.sau-desktop/state.db, 单写者)                      │
+│               Python 唯一控制面 (FastAPI Local Daemon)                   │
+│  - 状态库 (SQLite: ~/.sau-desktop/state.db, WAL 单写者)                  │
 │  - 调度器 (并发控制 / 同平台串行 / 租约心跳 / 防重投幂等)                    │
 │  - 本地鉴权 (启动随机 Token 0600 文件 + Host/Origin 校验)                  │
-│  - 托盘常驻 & 无头自动拉起                                                │
+│  - 无界面独立运行 & 托盘托管模式                                           │
 └──────────▲───────────────────────────────────────────────┬──────────────┘
-           │ 本地受保护 IPC/HTTP                             │ EngineAdapter
+           │ 本地受保护 HTTP (Token)                         │ EngineAdapter
 ┌──────────┴──────────────────┐             ┌──────────────▼──────────────┐
 │  CLI (`sau-desk --json`)    │             │  SauAdapter (v0.1 内置)      │
 │  MCP Server (`stdio`)       │             │  - 探测本机 Chrome           │
 │  Agent `SKILL.md`           │             │  - 独立 Profile (0700)       │
-└─────────────────────────────┘             │  - 短命 sau_runner.py (JSONL)│
-                                            ├─────────────────────────────┤
-                                            │  NativeRustAdapter (预留)    │
+│  (薄代理，Daemon未开则自启)  │             │  - 短命 sau_runner.py (JSONL)│
+└─────────────────────────────┘             ├─────────────────────────────┤
+                                            │  NativeApiAdapter (预留)     │
                                             │  - 纯 API 平台 (B站/YT 等)   │
                                             └─────────────────────────────┘
 ```
@@ -54,9 +56,9 @@
 ### 3.1 `.app` / `.dmg` 内置组成（macOS 优先）
 | 组件 | 预估体积 | 说明 |
 | --- | --- | --- |
-| Tauri v2 + React 前端 | ~12 MB | Rust 二进制 + 静态前端资源 |
+| Tauri v2 极薄壳 + React 前端 | ~12 MB | 极薄 Rust 壳（<200 行）+ 静态前端资源 |
 | 精简嵌入式 Python (`python-build-standalone`) | ~25–35 MB | 裁剪 `test/`、`tkinter`、`idlelib`、`ensurepip` 等无用模块 |
-| 锁定版 `social-auto-upload` + `patchright` driver（**无 Chromium**） | ~15–25 MB | 通过验证兼容清单锁定上游 commit；评估用 `opencv-python-headless` 替代 `opencv-python` 进一步瘦身 |
+| FastAPI / `sau_desktop` + 锁定版 `social-auto-upload` + `patchright` driver（**无 Chromium**） | ~18–28 MB | 通过验证兼容清单锁定上游 commit；评估用 `opencv-python-headless` 替代 `opencv-python` 进一步瘦身 |
 | **合计 `.dmg`** | **~55–85 MB** | 离线即用，无需联网下载任何运行时 |
 
 ### 3.2 本机浏览器探测与 Profile 隔离
@@ -81,13 +83,13 @@
 ## 4. 安全与本地鉴权
 
 1. **防跨站 / DNS Rebinding**：
-   - Rust Daemon 启动时生成随机 32 字节 Bearer Token，写入 `~/.sau-desktop/daemon.token`（权限 `0600`）；
-   - 本地 HTTP 服务仅绑定 `127.0.0.1`，严格校验 `Authorization: Bearer <token>`、`Host`（仅允许 `127.0.0.1:<port>`）及 `Origin`（拒绝任意外部网页来源）。
+   - Python Daemon 启动时生成随机 32 字节 Bearer Token，写入 `~/.sau-desktop/daemon.token`（权限 `0600`）；
+   - 本地 FastAPI 服务仅绑定 `127.0.0.1`（端口记录在 `~/.sau-desktop/daemon.json`，权限 `0600`），中间件严格校验 `Authorization: Bearer <token>`、`Host`（仅允许 `127.0.0.1:<port>`）及 `Origin`（仅允许 Tauri 本地源或空 Origin 的 CLI 调用，拒绝任意外部网页来源）。
 2. **MCP 安全收口**：
-   - v0.1 仅提供 **`stdio` 模式 MCP Server**（无公网/HTTP 暴露面），内部仅做请求转发给 Daemon，绝不直接打开写入 SQLite。
+   - v0.1 仅提供 **`stdio` 模式 MCP Server**（无公网/HTTP 暴露面），内部仅通过 Bearer Token 转发给 Python Daemon，绝不直接打开写入 SQLite。
 3. **凭据与隐私**：
    - `~/.sau-desktop/profiles/` 与 Cookie 文件目录权限 `0700`，**永不上传任何服务器**；
-   - BYOK AI API Key 存入 **macOS Keychain**，SQLite 仅存引用名；
+   - BYOK AI API Key 存入 **macOS Keychain**（经 Tauri 或 `keyring` 读取），SQLite 仅存引用名；
    - 默认零遥测，崩溃诊断包需用户手动点击导出并自动脱敏（去掉 Cookie、Token、密钥、用户路径）。
 4. **AI 内容声明开关**：
    - 界面提供清晰开关、CLI/MCP 支持显式参数传入；默认不自动勾选可选 AI 标识，避免误标，也不做反人类的强制三态弹窗阻断普通实拍投稿。
@@ -110,7 +112,7 @@ unknown → 人工核对或后台检查 → success / failed
 
 ### 核心约束
 1. **`unknown` 永不自动重试**：必须由用户前往创作者后台确认或通过后续列表核对后，手工标记为 `success` 或 `failed`。
-2. **任务租约与崩溃恢复**：Daemon 启动时将所有遗留 `running` 任务置为 `unknown`（绝不盲目重置为 `queued` 或 `failed`）。
+2. **任务租约与崩溃恢复**：Python Daemon 启动时将所有遗留 `running` 任务置为 `unknown`（绝不盲目重置为 `queued` 或 `failed`）。
 3. **幂等键**：`idempotency_key = sha256(video_sha256 + account_id + platform + canonical_payload_hash)`。单平台补投仅重跑 `failed` 状态任务，跳过 `success` 与 `unknown`。
 4. **滑块与验证码**：仅在有界面浏览器中交由用户完成（进入 `waiting_human` 状态并弹桌面通知），无头/定时模式遇验证码直接暂停，绝不硬闯。
 5. **被动式 Cookie 状态灯**：依据「上次登录/发布成功时间」及用户手动点击「检测」刷新，**不在后台高频静默拉起浏览器巡检**，降低平台风控概率。
@@ -120,7 +122,7 @@ unknown → 人工核对或后台检查 → success / failed
 
 ## 6. 核心 SQLite 数据模型
 
-位置：`~/.sau-desktop/state.db`（WAL 模式，仅 Rust Daemon 单写者）
+位置：`~/.sau-desktop/state.db`（WAL 模式，仅唯一的 Python Daemon 单写者）
 
 - `account_groups (id, name, default_tags_json, default_ai_declaration, created_at)`
 - `accounts (id, platform, display_name, group_id, profile_dir, health_status, last_ok_at, last_checked_at, created_at)`
@@ -133,7 +135,7 @@ unknown → 人工核对或后台检查 → success / failed
 
 ## 7. `sau_runner.py` JSON Lines 执行协议
 
-Rust Daemon 通过 `stdin` 传入单行 JSON 请求，Python 执行器通过 `stdout` 逐行输出 JSON 事件（`stderr` 仅作异常兜底诊断），**不依赖解析人类可读日志**：
+Python Daemon 拉起独立短命子进程 `sau_runner.py`，通过 `stdin` 传入单行 JSON 请求，子进程通过 `stdout` 逐行输出 JSON 事件（`stderr` 仅作异常兜底诊断），**不依赖解析人类可读日志**：
 
 **输入（stdin）**：
 ```json
@@ -184,8 +186,8 @@ Rust Daemon 通过 `stdin` 传入单行 JSON 请求，Python 执行器通过 `st
 
 | 阶段 | 目标与交付 | 关键验收 |
 | --- | --- | --- |
-| **Stage 1：骨架与 Rust 控制面** | 安装 Rust (`rustup`)、初始化 Tauri v2 工程、SQLite Schema、防重投状态机、本地 Token 鉴权 IPC/HTTP、Chrome 探测 | `cargo test` 状态机与幂等单测全过；桌面空壳窗口与托盘可启动 |
-| **Stage 2：Python 薄执行器打通** | 实现 `sau_runner.py` 与 JSONL 协议，集成锁定版 `social-auto-upload`，独立 Profile 目录复用本机 Chrome | 用 **1 个稳定平台**（抖音或 B 站）跑通真实扫码登录与投稿（含 `dry_run` 与回执解析） |
-| **Stage 3：React 桌面 UI** | 欢迎/Chrome 检测页、账号分组与状态灯、投稿表单与多封面、实时并发看板与日志抽屉、单平台补投 & `unknown` 人工核对 | 全链路可在 GUI 顺畅完成，关窗可退到托盘 |
-| **Stage 4：Agent 一等公民接口** | `sau-desk` CLI（全命令 `--json`）、`stdio` MCP Server（自动拉起 Daemon）、标准 `SKILL.md` | Agent 发起投稿时桌面 UI 实时跳进度；CLI 与 GUI 共享同一台账无锁冲突 |
+| **Stage 1：纯 Python 控制面底座**（暂无需装 Rust） | 初始化 Python `backend/` 包（`uv` 管理）：FastAPI + SQLite WAL 单写者 Schema + 防重投状态机（含 `waiting_human`/`unknown`/崩溃恢复/幂等键）+ 启动随机 Token（`0600`）与 `Host`/`Origin` 校验 + 本机 Chrome/Edge/Brave 探测与 `0700` 独立 Profile 创建 | `pytest` 状态机、幂等与鉴权单测全过；本地 API 可独立启动并响应健康检查 |
+| **Stage 2：Python 执行器打通** | 实现短命子进程 `sau_runner.py` 与 JSONL 协议，集成锁定版 `social-auto-upload`，独立 Profile 目录复用本机 Chrome | 用 **1 个稳定平台**（抖音或 B 站）跑通真实扫码登录与投稿（含 `dry_run` 与回执解析） |
+| **Stage 3：Tauri v2 极薄壳 + React UI** | 安装 Rust (`rustup`) 初始化 Tauri v2 极薄壳（<200 行 Rust：开窗、托盘、托管 Python Daemon 启停）+ React 19 + TS + Tailwind 前端（欢迎/Chrome 检测、账号分组与状态灯、投稿表单与多封面、实时并发看板与日志抽屉、单平台补投 & `unknown` 人工核对） | 全链路可在桌面 GUI 顺畅完成，关窗退至托盘，退出时干净回收 Daemon |
+| **Stage 4：Agent 一等公民接口** | Python 实现 `sau-desk` CLI（全命令 `--json`）+ `stdio` MCP Server（Daemon 未开则自动无界面拉起，绝不直写 SQLite）+ 标准 `SKILL.md` | Agent 发起投稿时桌面 UI 实时跳进度；CLI/MCP 与 GUI 共享同一台账无锁冲突 |
 | **Stage 5：内嵌打包与 Apple 公证** | 构建精简嵌入式 Python 包、递归 `codesign` 与 `notarytool` 公证 `.dmg`、GitHub Actions CI、多平台冒烟测试 | 干净环境双击 `.dmg` 无“已损坏”警告、零联网装 Python 直接跑通 2–3 个平台 |
