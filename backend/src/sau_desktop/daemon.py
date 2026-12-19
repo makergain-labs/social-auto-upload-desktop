@@ -62,7 +62,12 @@ def run_daemon(
             version=__version__,
         )
 
-        app = create_app(settings, token=token, bound_port=actual_port)
+        app = create_app(
+            settings,
+            token=token,
+            bound_port=actual_port,
+            enable_scheduler=True,
+        )
         config = uvicorn.Config(
             app=app,
             host=host,

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from sau_desktop import __version__
 
 from sau_desktop.browser import ensure_account_profile_dir
 from sau_desktop.db import Database
@@ -320,6 +323,137 @@ class ControlPlaneService:
     def list_accounts(self) -> list[dict[str, Any]]:
         rows = self.db.fetchall("SELECT * FROM accounts ORDER BY created_at ASC, id ASC")
         return [_row_to_account(r) for r in rows]
+
+    def get_account(self, account_id: str) -> dict[str, Any]:
+        row = self.db.fetchone("SELECT * FROM accounts WHERE id = ?", (account_id,))
+        if row is None:
+            raise NotFoundError(f"Account not found: {account_id}")
+        return _row_to_account(row)
+
+    def update_account_health(
+        self,
+        account_id: str,
+        health_status: str,
+        *,
+        mark_ok: bool = False,
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            existing = conn.execute(
+                "SELECT id FROM accounts WHERE id = ?", (account_id,)
+            ).fetchone()
+            if existing is None:
+                raise NotFoundError(f"Account not found: {account_id}")
+            if mark_ok:
+                conn.execute(
+                    """
+                    UPDATE accounts
+                    SET health_status = ?, last_ok_at = ?, last_checked_at = ?
+                    WHERE id = ?
+                    """,
+                    (health_status, now, now, account_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE accounts
+                    SET health_status = ?, last_checked_at = ?
+                    WHERE id = ?
+                    """,
+                    (health_status, now, account_id),
+                )
+            row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+        assert row is not None
+        return _row_to_account(row)
+
+    def delete_account(self, account_id: str) -> dict[str, Any]:
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+            if row is None:
+                raise NotFoundError(f"Account not found: {account_id}")
+            job_count_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM publish_jobs WHERE account_id = ?", (account_id,)
+            ).fetchone()
+            if job_count_row and int(job_count_row["cnt"]) > 0:
+                raise ValueError(
+                    f"Account '{account_id}' has existing publish jobs and cannot be deleted"
+                )
+            conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
+        return {"deleted": True, "id": account_id}
+
+    def list_batches(self) -> list[dict[str, Any]]:
+        with self.db.read() as conn:
+            batch_rows = conn.execute(
+                "SELECT * FROM publish_batches ORDER BY created_at DESC, id DESC"
+            ).fetchall()
+            job_rows = conn.execute(
+                "SELECT * FROM publish_jobs ORDER BY created_at ASC, id ASC"
+            ).fetchall()
+        jobs_by_batch: dict[str, list[dict[str, Any]]] = {}
+        for jrow in job_rows:
+            job = _row_to_job(jrow)
+            jobs_by_batch.setdefault(job["batch_id"], []).append(job)
+        results: list[dict[str, Any]] = []
+        for brow in batch_rows:
+            item = _row_to_batch(brow)
+            item["jobs"] = jobs_by_batch.get(item["id"], [])
+            results.append(item)
+        return results
+
+    def append_job_log(self, job_id: str, level: str, message: str) -> dict[str, Any]:
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            self._fetch_job_row(conn, job_id)
+            cur = conn.execute(
+                "INSERT INTO job_logs (job_id, ts, level, message) VALUES (?, ?, ?, ?)",
+                (job_id, now, level, message),
+            )
+            row = conn.execute("SELECT * FROM job_logs WHERE id = ?", (cur.lastrowid,)).fetchone()
+        assert row is not None
+        return _row_to_log(row)
+
+    def build_diagnostic_bundle(self, job_id: str) -> dict[str, Any]:
+        """Export a sanitized diagnostic bundle stripping tokens, cookies, and home paths."""
+        home_str = str(Path.home())
+
+        def _redact(value: str | None) -> str | None:
+            if value is None:
+                return None
+            out = value.replace(home_str, "<USER_HOME>")
+            out = re.sub(r"Bearer\s+[A-Za-z0-9._-]+", "Bearer <REDACTED>", out, flags=re.IGNORECASE)
+            out = re.sub(
+                r"(token|cookie|api[_-]?key|secret|password|keychain_ref)\s*[:=]\s*['\"]?[^\s,'\";}]+",
+                r"\1=<REDACTED>",
+                out,
+                flags=re.IGNORECASE,
+            )
+            return out
+
+        job = self.get_job(job_id)
+        logs = self.get_job_logs(job_id)
+        return {
+            "adapter_version": __version__,
+            "exported_at": _utc_now(),
+            "job": {
+                "id": job["id"],
+                "batch_id": job["batch_id"],
+                "platform": job["platform"],
+                "status": job["status"],
+                "error_code": job["error_code"],
+                "error_detail": _redact(job["error_detail"]),
+                "clicked_publish": job["clicked_publish"],
+                "created_at": job["created_at"],
+                "updated_at": job["updated_at"],
+            },
+            "logs": [
+                {
+                    "ts": entry["ts"],
+                    "level": entry["level"],
+                    "message": _redact(entry["message"]) or "",
+                }
+                for entry in logs
+            ],
+        }
 
     # ------------------------------------------------------------------
     # Batches & jobs

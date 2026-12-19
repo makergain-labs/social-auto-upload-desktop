@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Sync & run pytest
+        working-directory: backend
+        run: |
+          uv sync
+          uv run pytest -v
+      - name: Run end-to-end smoke test
+        working-directory: backend
+        run: uv run python ../packaging/smoke_test_bundle.py
+
+  frontend-and-shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build React 19 + shadcn/ui frontend
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - name: Verify Tauri Rust shell stays < 200 lines
+        run: |
+          lines=$(wc -l desktop/src-tauri/src/*.rs | tail -n 1 | awk '{print $1}')
+          echo "Total Rust lines: $lines"
+          test "$lines" -lt 200
+      - name: Syntax-check macOS packaging scripts
+        run: |
+          bash -n packaging/macos/*.sh
+          sh -n packaging/macos/pkg-scripts/*
+
+  rust-check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build frontend dist for tauri context
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - name: Cargo check thin Tauri shell
+        run: cargo check --manifest-path desktop/src-tauri/Cargo.toml

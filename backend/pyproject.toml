@@ -17,6 +17,9 @@ dev = [
 
 [project.scripts]
 sau-daemon = "sau_desktop.daemon:main"
+sau-runner = "sau_desktop.sau_runner:main"
+sau-desk = "sau_desktop.cli:main"
+sau-mcp = "sau_desktop.mcp_server:main"
 
 [build-system]
 requires = ["hatchling"]

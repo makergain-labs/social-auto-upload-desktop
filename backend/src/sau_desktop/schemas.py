@@ -76,6 +76,7 @@ class BatchCreateRequest(BaseModel):
     cover_map: dict[str, str] = Field(default_factory=dict)
     scheduled_at: str | None = None
     ai_declaration: bool = False
+    dry_run: bool = False
     initial_status: Literal["draft", "validating", "queued"] = "queued"
     jobs: list[JobSpecRequest] = Field(min_length=1)
 
@@ -141,3 +142,39 @@ class RetryFailedBatchResponse(BaseModel):
     batch_id: str
     retried_job_ids: list[str]
     skipped: list[SkippedJobResponse]
+
+
+class AIProviderUpsertRequest(BaseModel):
+    id: str | None = None
+    name: str = Field(min_length=1, max_length=120)
+    kind: str = Field(min_length=1, max_length=64)
+    base_url: str = ""
+    model: str = ""
+    keychain_ref: str = ""
+    enabled: bool = True
+
+
+class AIProviderResponse(BaseModel):
+    id: str
+    name: str
+    kind: str
+    base_url: str
+    model: str
+    keychain_ref: str
+    enabled: bool
+
+
+class AccountActionResponse(BaseModel):
+    account_id: str
+    platform: str
+    ok: bool
+    health_status: str
+    message: str
+    events: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class DiagnosticBundleResponse(BaseModel):
+    adapter_version: str
+    exported_at: str
+    job: dict[str, Any]
+    logs: list[dict[str, Any]]

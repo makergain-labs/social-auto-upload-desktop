@@ -2,27 +2,41 @@
 
 from __future__ import annotations
 
+import json
+import os
+import signal
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from sau_desktop import __version__
+from sau_desktop.adapters.sau_adapter import SauAdapter
 from sau_desktop.browser import BROWSER_INSTALL_LINKS, detect_browsers, detect_preferred_browser
 from sau_desktop.config import Settings, ensure_secure_dir
 from sau_desktop.db import Database
+from sau_desktop.events import EventBus
+from sau_desktop.protocol import RunnerEvent, RunnerRequest
+from sau_desktop.scheduler import JobScheduler
 from sau_desktop.schemas import (
+    AccountActionResponse,
     AccountCreateRequest,
     AccountGroupCreateRequest,
     AccountGroupResponse,
     AccountResponse,
+    AIProviderResponse,
+    AIProviderUpsertRequest,
     BatchCreateRequest,
     BatchResponse,
     BrowserInfoResponse,
     BrowserListResponse,
     CancelJobRequest,
+    DiagnosticBundleResponse,
     HealthResponse,
     JobLogResponse,
     JobResponse,
@@ -43,11 +57,32 @@ def _get_service(request: Request) -> ControlPlaneService:
     return request.app.state.service
 
 
+def _find_engine_manifest() -> dict[str, Any]:
+    candidates = [
+        Path.cwd() / "engine-manifest.json",
+        Path(__file__).resolve().parents[3] / "engine-manifest.json",
+        Path(__file__).resolve().parents[2] / "engine-manifest.json",
+    ]
+    for path in candidates:
+        if path.is_file():
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                break
+    return {
+        "schema_version": 1,
+        "adapter_version": __version__,
+        "upstream_repo": "https://github.com/dreammis/social-auto-upload",
+        "platforms": {},
+    }
+
+
 def create_app(
     settings: Settings,
     *,
     token: str,
     bound_port: int | None = None,
+    enable_scheduler: bool = False,
 ) -> FastAPI:
     """Create the authenticated FastAPI control plane application."""
     port = bound_port if bound_port is not None else settings.port
@@ -61,13 +96,27 @@ def create_app(
         db.init_schema()
         service = ControlPlaneService(db, settings.profiles_dir)
         recovery_summary = service.recover_stale_jobs()
+        event_bus = EventBus()
+        adapter = SauAdapter()
+        scheduler = JobScheduler(
+            service=service,
+            adapter=adapter,
+            event_bus=event_bus,
+        )
         app.state.settings = settings
         app.state.db = db
         app.state.service = service
         app.state.recovery_summary = recovery_summary
+        app.state.event_bus = event_bus
+        app.state.adapter = adapter
+        app.state.scheduler = scheduler
+        if enable_scheduler:
+            scheduler.start()
         try:
             yield
         finally:
+            if enable_scheduler:
+                await scheduler.stop()
             db.close()
 
     app = FastAPI(
@@ -121,6 +170,33 @@ def create_app(
             browser_detected=preferred is not None,
         )
 
+    @app.post("/api/v1/daemon/shutdown")
+    def shutdown_daemon() -> dict[str, Any]:
+        """Graceful shutdown hook for installers and desktop shell teardown."""
+        def _stop() -> None:
+            try:
+                os.kill(os.getpid(), signal.SIGTERM)
+            except OSError:
+                os._exit(0)
+
+        timer = threading.Timer(0.15, _stop)
+        timer.daemon = True
+        timer.start()
+        return {"status": "shutting_down"}
+
+    @app.get("/api/v1/events")
+    async def stream_events(request: Request) -> StreamingResponse:
+        bus: EventBus = request.app.state.event_bus
+        return StreamingResponse(
+            bus.subscribe(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
     @app.get("/api/v1/system/browsers", response_model=BrowserListResponse)
     def list_browsers() -> BrowserListResponse:
         detected = detect_browsers(probe_version=False)
@@ -130,6 +206,10 @@ def create_app(
             preferred=items[0] if items else None,
             install_links=BROWSER_INSTALL_LINKS,
         )
+
+    @app.get("/api/v1/system/manifest")
+    def get_manifest() -> dict[str, Any]:
+        return _find_engine_manifest()
 
     @app.post("/api/v1/account-groups", response_model=AccountGroupResponse, status_code=201)
     def create_account_group(
@@ -141,6 +221,7 @@ def create_app(
             default_tags=body.default_tags,
             default_ai_declaration=body.default_ai_declaration,
         )
+        request.app.state.event_bus.publish("group_updated", group)
         return AccountGroupResponse(**group)
 
     @app.get("/api/v1/account-groups", response_model=list[AccountGroupResponse])
@@ -157,6 +238,7 @@ def create_app(
             group_id=body.group_id,
             account_id=body.account_id,
         )
+        request.app.state.event_bus.publish("account_updated", account)
         return AccountResponse(**account)
 
     @app.get("/api/v1/accounts", response_model=list[AccountResponse])
@@ -164,9 +246,106 @@ def create_app(
         svc = _get_service(request)
         return [AccountResponse(**a) for a in svc.list_accounts()]
 
+    @app.delete("/api/v1/accounts/{account_id}")
+    def delete_account(request: Request, account_id: str) -> dict[str, Any]:
+        svc = _get_service(request)
+        result = svc.delete_account(account_id)
+        request.app.state.event_bus.publish("account_deleted", result)
+        return result
+
+    @app.post("/api/v1/accounts/{account_id}/check", response_model=AccountActionResponse)
+    async def check_account(request: Request, account_id: str) -> AccountActionResponse:
+        svc = _get_service(request)
+        account = svc.get_account(account_id)
+        adapter: SauAdapter = request.app.state.adapter
+        preferred = detect_preferred_browser()
+        runner_req = RunnerRequest(
+            action="check_account",
+            job_id=f"check_{account_id}",
+            account_id=account_id,
+            platform=account["platform"],
+            profile_dir=account["profile_dir"],
+            chrome_executable=preferred.executable_path if preferred else None,
+        )
+        events: list[dict[str, Any]] = []
+        ok = False
+        message = ""
+
+        async def _collect(evt: RunnerEvent) -> None:
+            nonlocal ok, message
+            events.append(evt.model_dump(exclude_none=True))
+            if evt.event == "receipt" and evt.status == "success":
+                ok = True
+                message = evt.message or "登录态正常"
+            elif evt.event == "error":
+                message = evt.message or "需要重新登录"
+
+        await adapter.run(runner_req, _collect)
+        health_status = "ok" if ok else "auth_required"
+        updated = svc.update_account_health(account_id, health_status, mark_ok=ok)
+        request.app.state.event_bus.publish("account_updated", updated)
+        return AccountActionResponse(
+            account_id=account_id,
+            platform=account["platform"],
+            ok=ok,
+            health_status=health_status,
+            message=message or ("登录态正常" if ok else "未检测到有效登录态"),
+            events=events,
+        )
+
+    @app.post("/api/v1/accounts/{account_id}/login", response_model=AccountActionResponse)
+    async def login_account(request: Request, account_id: str) -> AccountActionResponse:
+        svc = _get_service(request)
+        account = svc.get_account(account_id)
+        adapter: SauAdapter = request.app.state.adapter
+        preferred = detect_preferred_browser()
+        runner_req = RunnerRequest(
+            action="login_account",
+            job_id=f"login_{account_id}",
+            account_id=account_id,
+            platform=account["platform"],
+            profile_dir=account["profile_dir"],
+            chrome_executable=preferred.executable_path if preferred else None,
+            timeout_seconds=180,
+        )
+        events: list[dict[str, Any]] = []
+        ok = False
+        message = ""
+
+        async def _collect(evt: RunnerEvent) -> None:
+            nonlocal ok, message
+            events.append(evt.model_dump(exclude_none=True))
+            if evt.event == "receipt" and evt.status == "success":
+                ok = True
+                message = evt.message or "登录成功"
+            elif evt.event == "error":
+                message = evt.message or "登录失败"
+
+        await adapter.run(runner_req, _collect)
+        if ok:
+            updated = svc.update_account_health(account_id, "ok", mark_ok=True)
+            request.app.state.event_bus.publish("account_updated", updated)
+            health_status = "ok"
+        else:
+            health_status = account["health_status"]
+        return AccountActionResponse(
+            account_id=account_id,
+            platform=account["platform"],
+            ok=ok,
+            health_status=health_status,
+            message=message or ("登录成功" if ok else "登录未完成"),
+            events=events,
+        )
+
     @app.post("/api/v1/batches", response_model=BatchResponse, status_code=201)
     def create_batch(request: Request, body: BatchCreateRequest) -> BatchResponse:
         svc = _get_service(request)
+        jobs_spec: list[dict[str, Any]] = []
+        for j in body.jobs:
+            spec = j.model_dump()
+            if body.dry_run:
+                spec["payload"] = {**(spec.get("payload") or {}), "dry_run": True}
+            jobs_spec.append(spec)
         batch = svc.create_batch_with_jobs(
             title_hint=body.title_hint,
             video_path=body.video_path,
@@ -175,9 +354,16 @@ def create_app(
             scheduled_at=body.scheduled_at,
             ai_declaration=body.ai_declaration,
             initial_status=JobStatus(body.initial_status),
-            jobs_spec=[j.model_dump() for j in body.jobs],
+            jobs_spec=jobs_spec,
         )
+        request.app.state.event_bus.publish("batch_created", batch)
+        request.app.state.scheduler.notify()
         return BatchResponse(**batch)
+
+    @app.get("/api/v1/batches", response_model=list[BatchResponse])
+    def list_batches(request: Request) -> list[BatchResponse]:
+        svc = _get_service(request)
+        return [BatchResponse(**b) for b in svc.list_batches()]
 
     @app.get("/api/v1/batches/{batch_id}", response_model=BatchResponse)
     def get_batch(request: Request, batch_id: str) -> BatchResponse:
@@ -203,15 +389,26 @@ def create_app(
         svc = _get_service(request)
         return [JobLogResponse(**entry) for entry in svc.get_job_logs(job_id)]
 
+    @app.post("/api/v1/jobs/{job_id}/diagnostic-bundle", response_model=DiagnosticBundleResponse)
+    def export_diagnostic_bundle(request: Request, job_id: str) -> DiagnosticBundleResponse:
+        svc = _get_service(request)
+        return DiagnosticBundleResponse(**svc.build_diagnostic_bundle(job_id))
+
     @app.post("/api/v1/jobs/{job_id}/retry", response_model=JobResponse)
     def retry_job(request: Request, job_id: str) -> JobResponse:
         svc = _get_service(request)
-        return JobResponse(**svc.retry_job(job_id))
+        updated = svc.retry_job(job_id)
+        request.app.state.event_bus.publish("job_updated", updated)
+        request.app.state.scheduler.notify()
+        return JobResponse(**updated)
 
     @app.post("/api/v1/batches/{batch_id}/retry-failed", response_model=RetryFailedBatchResponse)
     def retry_failed_in_batch(request: Request, batch_id: str) -> RetryFailedBatchResponse:
         svc = _get_service(request)
-        return RetryFailedBatchResponse(**svc.retry_failed_in_batch(batch_id))
+        result = svc.retry_failed_in_batch(batch_id)
+        request.app.state.event_bus.publish("batch_retried", result)
+        request.app.state.scheduler.notify()
+        return RetryFailedBatchResponse(**result)
 
     @app.post("/api/v1/jobs/{job_id}/resolve-unknown", response_model=JobResponse)
     def resolve_unknown_job(
@@ -227,6 +424,7 @@ def create_app(
             error_detail=body.error_detail,
             note=body.note,
         )
+        request.app.state.event_bus.publish("job_updated", resolved)
         return JobResponse(**resolved)
 
     @app.post("/api/v1/jobs/{job_id}/cancel", response_model=JobResponse)
@@ -237,6 +435,30 @@ def create_app(
     ) -> JobResponse:
         svc = _get_service(request)
         reason = body.reason if body is not None else "Cancelled by user"
-        return JobResponse(**svc.cancel_job(job_id, reason=reason))
+        request.app.state.scheduler.cancel_active(job_id)
+        cancelled = svc.cancel_job(job_id, reason=reason)
+        request.app.state.event_bus.publish("job_updated", cancelled)
+        return JobResponse(**cancelled)
+
+    @app.get("/api/v1/ai-providers", response_model=list[AIProviderResponse])
+    def list_ai_providers(request: Request) -> list[AIProviderResponse]:
+        svc = _get_service(request)
+        return [AIProviderResponse(**p) for p in svc.list_ai_providers()]
+
+    @app.post("/api/v1/ai-providers", response_model=AIProviderResponse)
+    def upsert_ai_provider(
+        request: Request, body: AIProviderUpsertRequest
+    ) -> AIProviderResponse:
+        svc = _get_service(request)
+        provider = svc.upsert_ai_provider(
+            provider_id=body.id,
+            name=body.name,
+            kind=body.kind,
+            base_url=body.base_url,
+            model=body.model,
+            keychain_ref=body.keychain_ref,
+            enabled=body.enabled,
+        )
+        return AIProviderResponse(**provider)
 
     return app

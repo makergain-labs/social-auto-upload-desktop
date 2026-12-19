@@ -1,0 +1,189 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Child, Command},
+    sync::Mutex,
+};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
+    Manager, RunEvent, WindowEvent,
+};
+
+#[derive(Default)]
+struct DaemonState(Mutex<Option<Child>>);
+
+#[derive(Serialize, Deserialize)]
+struct DaemonConnection {
+    host: String,
+    port: u16,
+    token: String,
+}
+
+fn sau_home() -> PathBuf {
+    if let Ok(custom) = std::env::var("SAU_DESKTOP_HOME") {
+        return PathBuf::from(custom);
+    }
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    home.join(".sau-desktop")
+}
+
+#[tauri::command]
+fn get_daemon_connection() -> Result<DaemonConnection, String> {
+    let dir = sau_home();
+    let info_raw = fs::read_to_string(dir.join("daemon.json"))
+        .map_err(|e| format!("无法读取 daemon.json: {e}"))?;
+    let info: serde_json::Value =
+        serde_json::from_str(&info_raw).map_err(|e| format!("daemon.json 解析失败: {e}"))?;
+    let token = fs::read_to_string(dir.join("daemon.token"))
+        .map_err(|e| format!("无法读取 daemon.token: {e}"))?
+        .trim()
+        .to_string();
+    Ok(DaemonConnection {
+        host: info["host"].as_str().unwrap_or("127.0.0.1").to_string(),
+        port: info["port"].as_u64().unwrap_or(17865) as u16,
+        token,
+    })
+}
+
+#[tauri::command]
+fn keychain_set(account: String, secret: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let status = Command::new("/usr/bin/security")
+            .args(["add-generic-password", "-U", "-s", "com.makergain.saudesktop", "-a", &account, "-w", &secret])
+            .status()
+            .map_err(|e| e.to_string())?;
+        return if status.success() { Ok(()) } else { Err("Keychain 写入失败".into()) };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (account, secret);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn keychain_get(account: String) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = Command::new("/usr/bin/security")
+            .args(["find-generic-password", "-s", "com.makergain.saudesktop", "-a", &account, "-w"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        return if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        } else {
+            Err("Keychain 未找到该条目".into())
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = account;
+        Err("当前平台暂未启用系统 Keychain 桥接".into())
+    }
+}
+
+#[tauri::command]
+fn keychain_delete(account: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("/usr/bin/security")
+            .args(["delete-generic-password", "-s", "com.makergain.saudesktop", "-a", &account])
+            .status();
+    }
+    let _ = account;
+    Ok(())
+}
+
+fn spawn_python_daemon(app: &tauri::AppHandle) -> Option<Child> {
+    let mut cmd = if let Ok(res_dir) = app.path().resource_dir() {
+        let embedded = if cfg!(target_os = "windows") {
+            res_dir.join("embedded-python").join("python.exe")
+        } else {
+            res_dir.join("embedded-python").join("bin").join("python3")
+        };
+        if embedded.is_file() {
+            let mut c = Command::new(embedded);
+            c.args(["-m", "sau_desktop.daemon", "--port", "0"]);
+            c
+        } else {
+            let mut c = Command::new("uv");
+            c.args(["run", "--directory", "../backend", "sau-daemon", "--port", "0"]);
+            c
+        }
+    } else {
+        let mut c = Command::new("uv");
+        c.args(["run", "--directory", "../backend", "sau-daemon", "--port", "0"]);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd.spawn().ok()
+}
+
+pub fn run() {
+    let app = tauri::Builder::default()
+        .manage(DaemonState::default())
+        .invoke_handler(tauri::generate_handler![
+            get_daemon_connection,
+            keychain_set,
+            keychain_get,
+            keychain_delete
+        ])
+        .setup(|app| {
+            let handle = app.handle().clone();
+            if let Some(child) = spawn_python_daemon(&handle) {
+                *app.state::<DaemonState>().0.lock().unwrap() = Some(child);
+            }
+            let show = MenuItem::with_id(app, "show", "打开工作台", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "退出 SAU Desktop", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let _tray = TrayIconBuilder::new()
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, .. } = event {
+                        if let Some(w) = tray.app_handle().get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error building SAU Desktop");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            if let Some(mut child) = app_handle.state::<DaemonState>().0.lock().unwrap().take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    });
+}

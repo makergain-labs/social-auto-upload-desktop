@@ -1,0 +1,35 @@
+#!/bin/sh
+# Preinstall hook: gracefully shut down running SAU Desktop & local Python daemon.
+# Adapted from Awesome-short-video-maker's universal-preinstall.
+set +e
+
+APP_BUNDLE="/Applications/SAU Desktop.app"
+EXEC_PATH="${APP_BUNDLE}/Contents/MacOS/sau-desktop"
+
+# Gracefully ask each logged-in user's local daemon to exit using its own 0600 token.
+for user_home in /Users/*; do
+    info_file="${user_home}/.sau-desktop/daemon.json"
+    token_file="${user_home}/.sau-desktop/daemon.token"
+    if [ -f "$info_file" ] && [ -f "$token_file" ]; then
+        port="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$info_file" 2>/dev/null || true)"
+        token="$(tr -d '[:space:]' < "$token_file" 2>/dev/null || true)"
+        if [ -n "$port" ] && [ -n "$token" ]; then
+            /usr/bin/curl -fsS -m 2 -X POST \
+                -H "Authorization: Bearer ${token}" \
+                "http://127.0.0.1:${port}/api/v1/daemon/shutdown" >/dev/null 2>&1 || true
+        fi
+    fi
+done
+
+attempt=0
+while [ "$attempt" -lt 16 ]; do
+    pids="$(/usr/bin/pgrep -f "$EXEC_PATH" 2>/dev/null || true)"
+    [ -z "$pids" ] && exit 0
+    /bin/sleep 0.5
+    attempt=$((attempt + 1))
+done
+
+/usr/bin/pkill -TERM -f "$EXEC_PATH" 2>/dev/null || true
+/bin/sleep 2
+/usr/bin/pkill -KILL -f "$EXEC_PATH" 2>/dev/null || true
+exit 0

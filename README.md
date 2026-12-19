@@ -12,14 +12,15 @@
 
 **SAU Desktop** 的目标是把这套能力变成**创作者双击即用、AI Agent 原生直连**的开源桌面工作台：
 
-- **下载即用（Zero-setup `.dmg`）**
-  - 安装包内嵌裁剪后的独立 Python 运行时与锁定版 `social-auto-upload` / `patchright` 依赖，**无需用户安装 Python / `uv` / `git` 或配代理镜像**；
-  - 仅复用本机已安装的 Chrome（不打包 300 MB 浏览器），为每个账号分配独立本地 Profile 目录隔离，不触碰日常浏览器；
-  - macOS 发布版提供免费 **Apple 公证签名 `.dmg`**，双击拖入 Applications 即可运行。
-- **Tauri 极薄壳（<200 行 Rust）+ 全 Python 业务底座**
-  - 桌面壳（**Tauri v2**）仅负责窗口、系统托盘与 Python Daemon 启停托管，极大降低开源维护与社区贡献门槛；
-  - 全部业务控制面（FastAPI + SQLite 台账 + 防重投状态机 + `sau-desk` CLI + `stdio` MCP Server + 上游 `social-auto-upload` 集成）均使用 **Python** 实现，常驻内存约 **65 MB**、安装包约 **55–85 MB**；
-  - 每次实际上传仍在独立短命 `sau_runner.py` 子进程中执行（输出结构化 JSON Lines 事件），单个任务卡死/崩溃互不拖垮，发完即退释放内存。
+- **下载即用（Zero-setup）**
+  - 安装包内嵌裁剪后的独立 Python 运行时与锁定版依赖，**无需用户安装 Python / `uv` / `git` 或配代理镜像**；
+  - 仅复用本机已安装的 Chrome（兼容 Edge / Brave，不打包 300 MB 浏览器），为每个账号分配独立本地 `0700` Profile 目录隔离；
+  - 提供 **Universal macOS（Intel `x86_64` + Apple Silicon `arm64`，macOS 11.0+）** 单一通用 `.pkg` / `.dmg` 与 **Windows x64（Inno Setup 6）** `.exe` 打包流水线。
+- **Tauri v2 极薄壳（<200 行 Rust）+ 全 Python 业务底座 + MakerGain shadcn/ui**
+  - 桌面壳（**Tauri v2**）仅负责窗口、系统托盘、Python Daemon 托管与 Keychain 轻量桥接（Rust 源码严格 **<200 行**）；
+  - 前端采用与 **MakerGain.com 同风格的 Neutral OKLCH shadcn/ui + Geist 字体 + Framer Motion 动效**，支持浅色/深色主题与 SSE 实时看板；
+  - 全部业务控制面（FastAPI + SQLite WAL + 防重投状态机 + 调度器 + `sau-desk` CLI + `stdio` MCP Server）均使用 **Python** 实现；
+  - 每次上传在独立短命 `sau_runner.py` 子进程中执行（输出结构化 JSON Lines 事件），单个任务崩溃/卡死互不拖垮主服务。
 - **UI + CLI + MCP + Skill 100% 状态同源**
   - 支持 Claude Code / Codex / Antigravity / Cursor 通过 `stdio` MCP 或 `sau-desk --json` CLI 发起投稿；
   - Agent 干活时，桌面看板实时跳动进度、流式日志、回执链接与人工接力提示。
@@ -33,18 +34,52 @@
 
 | 阶段 | 状态 | 核心范围 |
 | --- | --- | --- |
-| **v0.1 MVP（macOS）** | 🚧 规划初始化 | 全 Python 控制面 + 内嵌精简 Python + 复用本机 Chrome 独立 Profile；Tauri v2 极薄壳（<200 行 Rust）；账号分组与扫码登录；实时投稿看板与单平台补投；`sau-desk` CLI + `stdio` MCP + `SKILL.md`；Apple 公证签名 `.dmg` |
-| **v0.2 效率与智能** | 计划中 | 托盘后台定时排期日历与防风控抖动延时；BYOK AI 智能化（按平台限长改写标题/标签、敏感词预检、320px 封面体检、高点击大字封面生成）；Windows 安装包 |
-| **v0.3+ 生态扩展** | 计划中 | 可插拔 `EngineAdapter`（逐步为 B 站 / YouTube 等支持官方/纯 HTTP API 的平台引入零浏览器原生适配器）；官方开放数据复盘；飞书 / 企微 / Telegram 通知 |
+| **v0.1 Stage 1：纯 Python 控制面底座** | ✅ 已完成 | FastAPI + SQLite WAL 单写者 + 防重投状态机 + `0600` Token / `Host` / `Origin` 鉴权 + Chrome/Edge/Brave 探测与 `0700` Profile |
+| **v0.1 Stage 2：Python 执行器与调度器** | ✅ 已完成 | `sau_runner.py` JSONL 协议、`EngineAdapter`、`JobScheduler`（同平台串行 / `commit_point` 防重投）、SSE 实时事件流、脱敏诊断包、`engine-manifest.json` |
+| **v0.1 Stage 3：Tauri v2 极薄壳 + shadcn/ui** | ✅ 已完成 | <200 行 Rust 壳（托盘/Daemon 托管/Keychain IPC）+ MakerGain 风格 shadcn/ui React 19 前端（Framer Motion 动效、浅深色、看板/投稿/账号/日志抽屉） |
+| **v0.1 Stage 4：Agent 一等公民接口** | ✅ 已完成 | `sau-desk --json` CLI + `sau-mcp` (`stdio`) MCP Server（Daemon 未开则自启、绝不直写 SQLite）+ [`SKILL.md`](SKILL.md) |
+| **v0.1 Stage 5：全架构 macOS & Windows 打包** | ✅ 已完成 | 裁剪嵌入式 Python 脚本 + Universal macOS（`arm64` + `x86_64`，macOS 11.0+，防 PackageKit Relocation 双 ZIP 通用 PKG + 递归 `codesign` + `notarytool`）+ Windows x64（Inno Setup 6）+ GitHub Actions CI/CD |
+| **v0.2 效率与智能** | 计划中 | 托盘后台定时排期日历、BYOK AI 改写标题/标签/封面体检 |
+| **v0.3+ 生态扩展** | 计划中 | `NativeApiAdapter`（B 站 / YouTube 官方 API）、数据复盘与通知 |
 
-详细技术方案、状态机、JSONL 执行器协议与五阶段开发指南见 **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**。
+---
+
+## 快速开发与验证
+
+```bash
+# 1. 后端测试与端到端冒烟
+uv sync --directory backend
+uv run --directory backend pytest -v
+uv run --directory backend python ../packaging/smoke_test_bundle.py
+
+# 2. 启动桌面前端 (MakerGain shadcn/ui)
+npm install --prefix desktop
+npm run --prefix desktop build
+
+# 3. CLI / MCP 接入（详情见 SKILL.md）
+uv run --directory backend sau-desk --json health
+uv run --directory backend sau-mcp
+
+# 4. 打包脚本
+# macOS Universal (arm64 + x86_64, macOS 11.0+)
+bash packaging/macos/build_native_app.sh --arch arm64 --version 0.1.0 --create-dmg
+bash packaging/macos/build_native_app.sh --arch x86_64 --version 0.1.0 --create-dmg
+bash packaging/macos/package-universal-release.sh --version 0.1.0 \
+  --arm64-zip packaging/macos/dist/arm64/mac-app-arm64.zip \
+  --intel-zip packaging/macos/dist/x86_64/mac-app-x86_64.zip
+
+# Windows x64 (Inno Setup 6)
+pwsh -ExecutionPolicy Bypass -File packaging/windows/build.ps1 -Version 0.1.0
+```
+
+详细架构设计与安全边界见 **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**。
 
 ---
 
 ## 开源与致谢
 
-- 本项目代码采用 **[MIT License](LICENSE)** 开源，本地核心功能（多平台发布、账号分组、扫码、看板、定时队列、CLI/MCP/Agent、BYOK AI、Apple 公证 `.dmg`）永久免费，不设账号数或条数限制。
-- 感谢 [`dreammis/social-auto-upload`](https://github.com/dreammis/social-auto-upload)（MIT）及上游贡献者提供的多平台浏览器自动化适配器与社区经验。
-- 免责声明：本工具仅用于创作者管理自有账号的效率辅助，使用前请自行遵守各平台服务条款与当地法规。
+- 本项目代码采用 **[MIT License](LICENSE)** 开源。
+- 感谢 [`dreammis/social-auto-upload`](https://github.com/dreammis/social-auto-upload)（MIT）及上游贡献者。
+- 打包脚本结构参考自 `Awesome-short-video-maker` 的双架构通用 macOS PKG 与 Inno Setup Windows 发布流程。
 
 *Built by [MakerGain Labs](https://github.com/makergain-labs).*

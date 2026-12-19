@@ -1,0 +1,143 @@
+name: Build Universal macOS Installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      value: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            version="${GITHUB_REF#refs/tags/v}"
+          else
+            git fetch --no-tags --prune origin "+refs/heads/main:refs/remotes/origin/main"
+            year="$(TZ='Asia/Shanghai' date +%Y)"
+            month="$((10#$(TZ='Asia/Shanghai' date +%m)))"
+            day="$((10#$(TZ='Asia/Shanghai' date +%d)))"
+            count="$(git rev-list --count origin/main)"
+            version="${year}.${month}.${day}.${count}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build-native:
+    needs: version
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Import Apple Developer ID Certificate (optional)
+        if: env.MAC_CERTIFICATE_P12_BASE64 != ''
+        env:
+          MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          kpw="$(uuidgen)"
+          kc="$RUNNER_TEMP/build-signing.keychain-db"
+          p12="$RUNNER_TEMP/dev-id.p12"
+          security create-keychain -p "$kpw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kpw" "$kc"
+          security list-keychains -d user -s "$kc"
+          security default-keychain -d user -s "$kc"
+          printf '%s' "$MAC_CERTIFICATE_P12_BASE64" | /usr/bin/base64 -D > "$p12"
+          security import "$p12" -k "$kc" -P "$MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/pkgbuild -T /usr/bin/productsign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kpw" "$kc"
+
+      - name: Build native macOS app & DMG
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          bash packaging/macos/build_native_app.sh \
+            --arch "${{ matrix.arch }}" \
+            --version "${{ needs.version.outputs.value }}" \
+            --create-dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-native-${{ matrix.arch }}
+          path: packaging/macos/dist/${{ matrix.arch }}/*
+          retention-days: 7
+
+  package-universal:
+    needs: [version, build-native]
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-native-arm64
+          path: downloads/arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-native-x86_64
+          path: downloads/x86_64
+
+      - name: Import Apple Signing Keychain (optional)
+        if: env.MAC_CERTIFICATE_P12_BASE64 != ''
+        env:
+          MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          kpw="$(uuidgen)"
+          kc="$RUNNER_TEMP/pkg-signing.keychain-db"
+          p12="$RUNNER_TEMP/dev-id.p12"
+          security create-keychain -p "$kpw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kpw" "$kc"
+          security list-keychains -d user -s "$kc"
+          security default-keychain -d user -s "$kc"
+          printf '%s' "$MAC_CERTIFICATE_P12_BASE64" | /usr/bin/base64 -D > "$p12"
+          security import "$p12" -k "$kc" -P "$MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/pkgbuild -T /usr/bin/productsign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kpw" "$kc"
+
+      - name: Build & notarize universal PKG (arm64 + x86_64)
+        env:
+          MAC_INSTALLER_SIGN_IDENTITY: ${{ secrets.MAC_INSTALLER_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          bash packaging/macos/package-universal-release.sh \
+            --version "${{ needs.version.outputs.value }}" \
+            --arm64-zip downloads/arm64/mac-app-arm64.zip \
+            --intel-zip downloads/x86_64/mac-app-x86_64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-universal-release
+          path: packaging/macos/dist/universal/*
+          retention-days: 14

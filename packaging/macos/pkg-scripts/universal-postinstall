@@ -1,0 +1,85 @@
+#!/bin/sh
+# Postinstall hook: unpack ONLY the matching native architecture ZIP (arm64 or x86_64)
+# to avoid PackageKit Bundle Relocation issues, verify signature, and atomically swap.
+# Adapted from Awesome-short-video-maker's universal-postinstall.
+set -eu
+
+PAYLOAD_BASE="/Library/Application Support/SAUDesktop/universal-installer"
+APP_NAME="SAU Desktop"
+TARGET_APP="/Applications/${APP_NAME}.app"
+NEW_APP="/Applications/.${APP_NAME}.app.new"
+BACKUP_APP="/Applications/.${APP_NAME}.app.previous"
+EXTRACT_ROOT="/Applications/.${APP_NAME}.payload.$$"
+TARGET_REPLACED=0
+
+cleanup() {
+    status=$?
+    /bin/rm -rf "$EXTRACT_ROOT" "$NEW_APP"
+    if [ "$status" -ne 0 ]; then
+        if [ -e "$BACKUP_APP" ]; then
+            /bin/rm -rf "$TARGET_APP"
+            /bin/mv "$BACKUP_APP" "$TARGET_APP" 2>/dev/null || true
+        elif [ "$TARGET_REPLACED" -eq 1 ]; then
+            /bin/rm -rf "$TARGET_APP"
+        fi
+    fi
+}
+trap cleanup 0
+trap 'exit 1' 1 2 15
+
+if [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then
+    SELECTED_ARCH="arm64"
+else
+    SELECTED_ARCH="x86_64"
+fi
+
+SOURCE_ARCHIVE="${PAYLOAD_BASE}/${SELECTED_ARCH}.zip"
+SOURCE_APP="${EXTRACT_ROOT}/${APP_NAME}.app"
+[ -f "$SOURCE_ARCHIVE" ] || {
+    echo "Missing ${SELECTED_ARCH} payload archive: ${SOURCE_ARCHIVE}" >&2
+    exit 1
+}
+
+/bin/rm -rf "$EXTRACT_ROOT" "$NEW_APP"
+if [ -e "$BACKUP_APP" ] && [ ! -e "$TARGET_APP" ]; then
+    /bin/mv "$BACKUP_APP" "$TARGET_APP"
+fi
+/bin/rm -rf "$BACKUP_APP"
+/bin/mkdir -p "$EXTRACT_ROOT"
+/usr/bin/ditto -x -k "$SOURCE_ARCHIVE" "$EXTRACT_ROOT"
+[ -d "$SOURCE_APP" ] || {
+    echo "Archive ${SOURCE_ARCHIVE} does not contain ${APP_NAME}.app" >&2
+    exit 1
+}
+
+MAIN_EXEC="$(find "${SOURCE_APP}/Contents/MacOS" -maxdepth 1 -type f | head -n 1)"
+SOURCE_FORMAT="$(LC_ALL=C /usr/bin/file -b "$MAIN_EXEC" 2>/dev/null || true)"
+case "$SOURCE_FORMAT" in
+    *Mach-O*"$SELECTED_ARCH"*) ;;
+    *)
+        echo "Payload executable does not match host arch ${SELECTED_ARCH}: ${SOURCE_FORMAT:-unknown}" >&2
+        exit 1
+        ;;
+esac
+
+if [ "${SAU_SKIP_CODESIGN_VERIFY:-0}" != "1" ]; then
+    /usr/bin/codesign --verify --deep --strict "$SOURCE_APP"
+fi
+
+/bin/mv "$SOURCE_APP" "$NEW_APP"
+if [ -e "$TARGET_APP" ]; then
+    /bin/mv "$TARGET_APP" "$BACKUP_APP"
+fi
+if /bin/mv "$NEW_APP" "$TARGET_APP"; then
+    TARGET_REPLACED=1
+else
+    [ ! -e "$BACKUP_APP" ] || /bin/mv "$BACKUP_APP" "$TARGET_APP"
+    exit 1
+fi
+
+/bin/mkdir -p "/Library/Application Support/SAUDesktop/install-state"
+/usr/bin/printf '%s\n' "$SELECTED_ARCH" \
+    > "/Library/Application Support/SAUDesktop/install-state/architecture"
+/bin/rm -rf "$PAYLOAD_BASE" "$BACKUP_APP" "$EXTRACT_ROOT"
+# User state in ~/.sau-desktop (SQLite ledger, profiles, cookies) is NEVER touched.
+exit 0

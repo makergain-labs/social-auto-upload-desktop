@@ -1,0 +1,109 @@
+<#
+.SYNOPSIS
+  Build SAU Desktop Windows x64 installer (SAU-Desktop-Setup-<version>.exe)
+  Adapted from Awesome-short-video-maker/installer/windows/build.ps1
+#>
+param(
+    [string]$Version = "0.1.0",
+    [string]$PythonArchive = "",
+    [switch]$SkipFrontend
+)
+
+$ErrorActionPreference = "Stop"
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RepoRoot = Resolve-Path (Join-Path $ScriptDir "..\..")
+$DesktopDir = Join-Path $RepoRoot "desktop"
+$EmbeddedDir = Join-Path $DesktopDir "src-tauri\resources\embedded-python"
+$StageDir = Join-Path $ScriptDir "build\staging"
+$DistDir = Join-Path $ScriptDir "dist"
+
+Write-Host "==> [1/5] Preparing trimmed Windows embedded Python (x86_64-pc-windows-msvc)" -ForegroundColor Cyan
+$pyArgs = @(
+    (Join-Path $RepoRoot "packaging\build_embedded_python.py"),
+    "--target", "windows-x64",
+    "--output", $EmbeddedDir,
+    "--backend", (Join-Path $RepoRoot "backend")
+)
+if ($PythonArchive) {
+    $pyArgs += @("--archive", $PythonArchive)
+}
+python @pyArgs
+if ($LASTEXITCODE -ne 0) { throw "build_embedded_python.py failed" }
+
+if (-not $SkipFrontend) {
+    Write-Host "==> [2/5] Building React 19 frontend" -ForegroundColor Cyan
+    Push-Location $DesktopDir
+    try {
+        npm ci --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+        npm run build
+        if ($LASTEXITCODE -ne 0) { throw "npm run build failed" }
+    } finally {
+        Pop-Location
+    }
+} else {
+    Write-Host "==> [2/5] Skipping frontend build" -ForegroundColor DarkGray
+}
+
+Write-Host "==> [3/5] Building Tauri v2 Windows binary" -ForegroundColor Cyan
+Push-Location $DesktopDir
+try {
+    npx --yes @tauri-apps/cli@2 build --no-bundle
+    if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
+} finally {
+    Pop-Location
+}
+
+$ExePath = Join-Path $DesktopDir "src-tauri\target\release\sau-desktop.exe"
+if (-not (Test-Path $ExePath)) { throw "Expected binary not found: $ExePath" }
+
+Write-Host "==> [4/5] Staging installer payload" -ForegroundColor Cyan
+if (Test-Path $StageDir) { Remove-Item $StageDir -Recurse -Force }
+New-Item -ItemType Directory -Path (Join-Path $StageDir "resources") -Force | Out-Null
+Copy-Item $ExePath (Join-Path $StageDir "sau-desktop.exe") -Force
+Copy-Item $EmbeddedDir (Join-Path $StageDir "resources\embedded-python") -Recurse -Force
+Set-Content -Path (Join-Path $StageDir "VERSION") -Value $Version -Encoding ASCII
+
+# Ensure ChineseSimplified.isl is present in Unofficial for Inno Setup 6.x compatibility.
+$Iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue)?.Source
+if (-not $Iscc) {
+    $candidates = @(
+        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+        "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+    )
+    $Iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+if (-not $Iscc) { throw "ISCC.exe (Inno Setup 6) not found. Install via: choco install innosetup -y" }
+
+$InnoRoot = Split-Path -Parent $Iscc
+$UnofficialIsl = Join-Path $InnoRoot "Languages\Unofficial\ChineseSimplified.isl"
+$OfficialIsl = Join-Path $InnoRoot "Languages\ChineseSimplified.isl"
+if (-not (Test-Path $UnofficialIsl)) {
+    New-Item -ItemType Directory -Path (Split-Path -Parent $UnofficialIsl) -Force | Out-Null
+    if (Test-Path $OfficialIsl) {
+        Copy-Item $OfficialIsl $UnofficialIsl -Force
+    } else {
+        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/ChineseSimplified.isl" -OutFile $UnofficialIsl
+    }
+}
+
+Write-Host "==> [5/5] Compiling Inno Setup installer" -ForegroundColor Cyan
+if (-not (Test-Path $DistDir)) { New-Item -ItemType Directory -Path $DistDir -Force | Out-Null }
+& $Iscc "/DAppVersion=$Version" "/DSourceDir=$StageDir" "/DOutputDir=$DistDir" (Join-Path $ScriptDir "installer.iss")
+if ($LASTEXITCODE -ne 0) { throw "ISCC compilation failed" }
+
+$SetupExe = Join-Path $DistDir "SAU-Desktop-Setup-$Version.exe"
+if (-not (Test-Path $SetupExe)) { throw "Expected installer not created: $SetupExe" }
+
+$Hash = (Get-FileHash -Path $SetupExe -Algorithm SHA256).Hash.ToLower()
+"$Hash  $(Split-Path -Leaf $SetupExe)" | Set-Content -Path (Join-Path $DistDir "SHA256SUMS.txt") -Encoding ASCII
+@{
+    version  = $Version
+    platform = "windows"
+    arch     = "x64"
+    filename = (Split-Path -Leaf $SetupExe)
+    sha256   = $Hash
+} | ConvertTo-Json | Set-Content -Path (Join-Path $DistDir "latest-win.json") -Encoding UTF8
+
+Write-Host "[OK] Windows installer ready: $SetupExe" -ForegroundColor Green

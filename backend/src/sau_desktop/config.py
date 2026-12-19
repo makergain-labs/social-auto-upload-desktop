@@ -51,14 +51,15 @@ class Settings:
 
 
 def ensure_secure_dir(path: Path, mode: int = 0o700) -> Path:
-    """Create directory if needed and explicitly enforce its POSIX permissions."""
+    """Create directory if needed and explicitly enforce POSIX permissions where supported."""
     path.mkdir(parents=True, exist_ok=True)
-    os.chmod(path, mode)
+    if os.name != "nt":
+        os.chmod(path, mode)
     return path
 
 
 def write_secure_file(path: Path, content: str, mode: int = 0o600) -> Path:
-    """Atomically write UTF-8 text to a file with explicit strict permissions."""
+    """Atomically write UTF-8 text to a file with strict POSIX permissions where supported."""
     ensure_secure_dir(path.parent, mode=0o700)
     tmp_path = path.parent / f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -68,7 +69,8 @@ def write_secure_file(path: Path, content: str, mode: int = 0o600) -> Path:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(tmp_path, mode)
+        if os.name != "nt":
+            os.chmod(tmp_path, mode)
         os.replace(tmp_path, path)
     except Exception:
         if tmp_path.exists():
