@@ -30,7 +30,7 @@ def _emit(data: Any, *, as_json: bool) -> None:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sau-desk",
-        description="SAU Desktop CLI (all operations proxy to local Python daemon)",
+        description="撒豆自动投稿 (Sadou) CLI (all operations proxy to local Python daemon)",
     )
     parser.add_argument("--home", type=Path, default=None, help="Override ~/.sau-desktop state dir")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")

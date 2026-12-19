@@ -185,7 +185,7 @@ def export_logs_zip(
             "summary.json",
             json.dumps(
                 {
-                    "app": "SAU Desktop",
+                    "app": "撒豆自动投稿",
                     "version": __version__,
                     "exported_at": current.isoformat(),
                     "retention_days": days,

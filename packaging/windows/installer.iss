@@ -1,10 +1,10 @@
 ; =====================================================================
-; SAU Desktop — Inno Setup 6 Installer Script
+; 撒豆自动投稿 (Sadou) — Inno Setup 6 Installer Script
 ; Adapted from Awesome-short-video-maker/installer/windows/installer.iss
 ;
 ; Invoked by packaging/windows/build.ps1:
 ;   ISCC.exe /DAppVersion=0.1.0 /DSourceDir="<staging>" /DOutputDir="<dist>" installer.iss
-; Output: SAU-Desktop-Setup-<AppVersion>.exe
+; Output: Sadou-Setup-<AppVersion>.exe
 ; =====================================================================
 
 #ifndef AppVersion
@@ -17,7 +17,7 @@
   #define OutputDir "dist"
 #endif
 
-#define MyAppName      "SAU Desktop"
+#define MyAppName      "撒豆自动投稿"
 #define MyAppShortName "SAUDesktop"
 #define MyAppPublisher "MakerGain Labs"
 #define MyAppURL       "https://github.com/makergain-labs/social-auto-upload-desktop"
@@ -36,7 +36,7 @@ DisableProgramGroupPage=yes
 DisableDirPage=no
 UninstallDisplayIcon={app}\{#MyAppExeName}
 OutputDir={#OutputDir}
-OutputBaseFilename=SAU-Desktop-Setup-{#AppVersion}
+OutputBaseFilename=Sadou-Setup-{#AppVersion}
 Compression=lzma2/ultra
 SolidCompression=yes
 WizardStyle=modern

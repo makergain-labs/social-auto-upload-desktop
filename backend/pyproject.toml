@@ -1,7 +1,7 @@
 [project]
 name = "sau-desktop"
 version = "0.1.0"
-description = "Local Python control plane daemon for SAU Desktop (Scheme B)"
+description = "Local Python control plane daemon for 撒豆自动投稿 (Sadou)"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115.0",

@@ -5,7 +5,7 @@
 set -eu
 
 PAYLOAD_BASE="/Library/Application Support/SAUDesktop/universal-installer"
-APP_NAME="SAU Desktop"
+APP_NAME="撒豆自动投稿"
 TARGET_APP="/Applications/${APP_NAME}.app"
 NEW_APP="/Applications/.${APP_NAME}.app.new"
 BACKUP_APP="/Applications/.${APP_NAME}.app.previous"

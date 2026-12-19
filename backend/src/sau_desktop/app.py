@@ -155,7 +155,7 @@ def create_app(
             db.close()
 
     app = FastAPI(
-        title="SAU Desktop Control Plane",
+        title="撒豆自动投稿 Control Plane",
         version=__version__,
         lifespan=lifespan,
     )
@@ -652,7 +652,7 @@ def create_app(
         notifier: Notifier = request.app.state.notifier
         return notifier.notify(
             "complete",
-            title="SAU Desktop 通知测试",
+            title="撒豆自动投稿 通知测试",
             subtitle="系统提醒已就绪",
             message="投稿完成、扫码接力与待确认提醒将通过已启用的通道发送。",
             target_webhook_id=body.webhook_id if body is not None else None,

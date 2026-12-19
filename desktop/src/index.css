@@ -4,7 +4,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* SAU Desktop Original "Studio Prism" Design System (built on shadcn/ui + OKLCH) */
+/* 撒豆自动投稿 (Sadou) Original "Studio Prism" Design System (built on shadcn/ui + OKLCH) */
 :root {
   --radius: 0.7rem;
   --background: oklch(0.986 0.003 260);

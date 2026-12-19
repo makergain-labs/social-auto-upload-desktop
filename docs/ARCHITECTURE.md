@@ -1,6 +1,6 @@
-# SAU Desktop 架构设计与开发方案（方案 B：Tauri 极薄壳 + 全 Python 后端）
+# 撒豆自动投稿（Sadou）架构设计与开发方案（方案 B：Tauri 极薄壳 + 全 Python 后端）
 
-> 仓库：`makergain-labs/social-auto-upload-desktop` · 应用名：**SAU Desktop** · CLI：`sau-desk` · 协议：**MIT**
+> 仓库：`makergain-labs/social-auto-upload-desktop` · 应用名：**撒豆自动投稿（Sadou）** · CLI：`sau-desk` · 协议：**MIT**
 
 本文档记录经评审收敛后的最终技术架构、安全边界、打包公证方案、协议设计与分阶段开发路线，供后续各阶段干净会话直接照图执行。
 

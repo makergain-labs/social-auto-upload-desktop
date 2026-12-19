@@ -60,9 +60,16 @@ def trim_python_tree(root: Path) -> dict[str, int]:
 
     for current_root, dirs, files in os.walk(root, topdown=True):
         cur = Path(current_root)
+        # Preserve patchright/driver assets intact (never prune nested node_modules/test etc.).
+        if "patchright" in cur.parts and "driver" in cur.parts:
+            dirs[:] = []
+            continue
         # Prune bloat directories in-place so os.walk skips descending into them.
         kept_dirs: list[str] = []
         for dirname in dirs:
+            if dirname == "driver" and "patchright" in cur.parts:
+                kept_dirs.append(dirname)
+                continue
             if dirname in PRUNE_DIR_NAMES:
                 target_dir = cur / dirname
                 for sub in target_dir.rglob("*"):
@@ -140,6 +147,8 @@ def build_embedded_python(
     backend_dir: Path,
     archive_path: Path | None = None,
     install_backend: bool = True,
+    include_engine: bool = True,
+    manifest_path: Path | None = None,
 ) -> dict[str, int]:
     if target not in TARGET_TRIPLES:
         raise ValueError(f"Unsupported target '{target}'. Expected one of {sorted(TARGET_TRIPLES)}")
@@ -172,11 +181,23 @@ def build_embedded_python(
         py_exe = _embedded_python_exe(output_dir, target)
         if not py_exe.is_file():
             raise RuntimeError(f"Embedded Python executable not found: {py_exe}")
-        print(f"[embedded-python] installing {backend_dir} into {py_exe}")
+        install_spec = f"{backend_dir}[engine]" if include_engine else str(backend_dir)
+        print(f"[embedded-python] installing {install_spec} into {py_exe}")
+        env = {**os.environ, "PYTHONNOUSERSITE": "1"}
+        # Installs patchright Python/Node driver only; never downloads Chromium.
         subprocess.run(
-            [str(py_exe), "-m", "pip", "install", "--no-compile", str(backend_dir)],
+            [str(py_exe), "-m", "pip", "install", "--no-compile", install_spec],
             check=True,
+            env=env,
         )
+
+    resolved_manifest = (
+        manifest_path
+        if manifest_path is not None
+        else backend_dir.resolve().parent / "engine-manifest.json"
+    )
+    if resolved_manifest.is_file():
+        shutil.copy2(resolved_manifest, output_dir / "engine-manifest.json")
 
     stats = trim_python_tree(output_dir)
     shutil.rmtree(work_dir, ignore_errors=True)
@@ -199,6 +220,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backend", type=Path, default=Path("backend"))
     parser.add_argument("--archive", type=Path, default=None, help="Pre-downloaded tarball path")
     parser.add_argument("--skip-backend", action="store_true")
+    parser.add_argument(
+        "--no-engine",
+        action="store_true",
+        help="Skip installing the optional [engine] (patchright driver) extra",
+    )
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=None,
+        help="Path to engine-manifest.json to copy into embedded-python root",
+    )
     args = parser.parse_args(argv)
 
     build_embedded_python(
@@ -207,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
         backend_dir=args.backend,
         archive_path=args.archive,
         install_backend=not args.skip_backend,
+        include_engine=not args.no_engine,
+        manifest_path=args.manifest,
     )
     return 0
 

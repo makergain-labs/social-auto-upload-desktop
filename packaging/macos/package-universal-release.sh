@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =====================================================================
-# SAU Desktop — Universal macOS PKG Packager (Intel x86_64 + arm64)
+# 撒豆自动投稿 (Sadou) — Universal macOS PKG Packager (Intel x86_64 + arm64)
 # Adapted from Awesome-short-video-maker's package-universal-release.sh.
 #
 # Stores both native signed .app bundles as ordinary ZIP archives so
@@ -42,9 +42,9 @@ PAYLOAD_BASE="$PAYLOAD_ROOT/Library/Application Support/SAUDesktop/universal-ins
 PKG_SCRIPTS="$BUILD_ROOT/pkg-scripts"
 PKG_AUDIT_ROOT="$BUILD_ROOT/pkg-audit"
 DIST_DIR="${SAU_MAC_DIST_DIR:-$SCRIPT_DIR/dist/universal}"
-APP_NAME="SAU Desktop"
+APP_NAME="撒豆自动投稿"
 PACKAGE_ID="com.makergain.saudesktop.universal"
-PKG_OUT="$DIST_DIR/SAU-Desktop-mac-$VERSION.pkg"
+PKG_OUT="$DIST_DIR/Sadou-mac-$VERSION.pkg"
 SIGN_ID="${MAC_INSTALLER_SIGN_IDENTITY:-}"
 
 TMP_INPUT="$(mktemp -d "${TMPDIR:-/tmp}/sau-mac-universal.XXXXXX")"

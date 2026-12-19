@@ -1,11 +1,11 @@
 ---
 name: sau-desktop
-description: Manage multi-platform creator accounts and submit anti-double-post video publishing batches through the local SAU Desktop daemon using sau-desk --json CLI or sau-mcp stdio MCP server.
+description: Manage multi-platform creator accounts and submit anti-double-post video publishing batches through the local 撒豆自动投稿 (Sadou) daemon using sau-desk --json CLI or sau-mcp stdio MCP server.
 ---
 
-# SAU Desktop Agent Skill
+# 撒豆自动投稿 (Sadou) Agent Skill
 
-SAU Desktop provides a single-writer local Python daemon (`127.0.0.1`, Bearer Token in `~/.sau-desktop/daemon.token`, port in `~/.sau-desktop/daemon.json`). Both the Desktop GUI, `sau-desk` CLI, and `sau-mcp` (`stdio`) server share the exact same SQLite WAL ledger — **never touch `state.db` directly**.
+撒豆自动投稿 (Sadou) provides a single-writer local Python daemon (`127.0.0.1`, Bearer Token in `~/.sau-desktop/daemon.token`, port in `~/.sau-desktop/daemon.json`). Both the Desktop GUI, `sau-desk` CLI, and `sau-mcp` (`stdio`) server share the exact same SQLite WAL ledger — **never touch `state.db` directly**.
 
 ## Safety Rules (Anti-Double-Post)
 

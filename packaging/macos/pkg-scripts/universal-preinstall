@@ -1,9 +1,9 @@
 #!/bin/sh
-# Preinstall hook: gracefully shut down running SAU Desktop & local Python daemon.
+# Preinstall hook: gracefully shut down running 撒豆自动投稿 & local Python daemon.
 # Adapted from Awesome-short-video-maker's universal-preinstall.
 set +e
 
-APP_BUNDLE="/Applications/SAU Desktop.app"
+APP_BUNDLE="/Applications/撒豆自动投稿.app"
 EXEC_PATH="${APP_BUNDLE}/Contents/MacOS/sau-desktop"
 
 # Gracefully ask each logged-in user's local daemon to exit using its own 0600 token.

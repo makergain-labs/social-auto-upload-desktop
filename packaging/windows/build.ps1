@@ -1,6 +1,6 @@
-<#
+﻿<#
 .SYNOPSIS
-  Build SAU Desktop Windows x64 installer (SAU-Desktop-Setup-<version>.exe)
+  Build 撒豆自动投稿 (Sadou) Windows x64 installer (Sadou-Setup-<version>.exe)
   Adapted from Awesome-short-video-maker/installer/windows/build.ps1
 #>
 param(
@@ -93,7 +93,7 @@ if (-not (Test-Path $DistDir)) { New-Item -ItemType Directory -Path $DistDir -Fo
 & $Iscc "/DAppVersion=$Version" "/DSourceDir=$StageDir" "/DOutputDir=$DistDir" (Join-Path $ScriptDir "installer.iss")
 if ($LASTEXITCODE -ne 0) { throw "ISCC compilation failed" }
 
-$SetupExe = Join-Path $DistDir "SAU-Desktop-Setup-$Version.exe"
+$SetupExe = Join-Path $DistDir "Sadou-Setup-$Version.exe"
 if (-not (Test-Path $SetupExe)) { throw "Expected installer not created: $SetupExe" }
 
 $Hash = (Get-FileHash -Path $SetupExe -Algorithm SHA256).Hash.ToLower()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end smoke test for SAU Desktop control plane, runner, CLI, and MCP."""
+"""End-to-end smoke test for 撒豆自动投稿 (Sadou) control plane, runner, CLI, and MCP."""
 
 from __future__ import annotations
 

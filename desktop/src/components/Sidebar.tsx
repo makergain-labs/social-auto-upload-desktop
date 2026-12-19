@@ -47,8 +47,8 @@ export function Sidebar({
         <div className="flex items-center gap-2.5">
           <BrandLogo size={34} animated />
           <div className="leading-tight">
-            <div className="text-sm font-semibold tracking-tight">SAU Desktop</div>
-            <div className="text-[11px] text-muted-foreground">多平台创作者工作台</div>
+            <div className="text-sm font-semibold tracking-tight">撒豆自动投稿</div>
+            <div className="text-[11px] text-muted-foreground">本地多端发片台</div>
           </div>
         </div>
         <button

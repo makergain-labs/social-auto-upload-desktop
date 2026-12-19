@@ -2,7 +2,7 @@
 name = "sau-desktop"
 version = "0.1.0"
 edition = "2021"
-description = "Thin Tauri v2 shell for SAU Desktop (Scheme B)"
+description = "Thin Tauri v2 shell for 撒豆自动投稿 (Sadou)"
 
 [lib]
 name = "sau_desktop_lib"

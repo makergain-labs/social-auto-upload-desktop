@@ -21,7 +21,7 @@ MCP_PROTOCOL_VERSION = "2024-11-05"
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "sau_health",
-        "description": "Check SAU Desktop daemon health (auto-starts daemon if stopped).",
+        "description": "Check 撒豆自动投稿 (Sadou) daemon health (auto-starts daemon if stopped).",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -325,7 +325,7 @@ def run_stdio_server(home_dir: Path | None = None) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="sau-mcp", description="SAU Desktop stdio MCP server")
+    parser = argparse.ArgumentParser(prog="sau-mcp", description="撒豆自动投稿 (Sadou) stdio MCP server")
     parser.add_argument("--home", type=Path, default=None, help="Override ~/.sau-desktop state dir")
     args = parser.parse_args(argv)
     run_stdio_server(home_dir=args.home)

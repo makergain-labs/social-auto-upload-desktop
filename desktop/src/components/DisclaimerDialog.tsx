@@ -7,7 +7,7 @@ export const DISCLAIMER_STORAGE_KEY = "sau_desktop_disclaimer_ack_v1";
 export const DISCLAIMER_ITEMS: Array<{ title: string; body: string }> = [
   {
     title: "1. 工具定位",
-    body: "SAU Desktop 为社区开源的多平台内容发布辅助工具（MIT 协议），仅用于帮助创作者管理自己合法拥有的账号与原创内容，不提供任何批量营销、代发或绕过平台验证的能力。",
+    body: "撒豆自动投稿 为社区开源的多平台内容发布辅助工具（MIT 协议），仅用于帮助创作者管理自己合法拥有的账号与原创内容，不提供任何批量营销、代发或绕过平台验证的能力。",
   },
   {
     title: "2. 隐私与本地安全",

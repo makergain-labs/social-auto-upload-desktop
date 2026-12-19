@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "SAU Desktop",
+  "productName": "撒豆自动投稿",
   "version": "0.1.0",
   "identifier": "com.makergain.saudesktop",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "SAU Desktop",
+        "title": "撒豆自动投稿",
         "width": 1280,
         "height": 820,
         "minWidth": 960,

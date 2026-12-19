@@ -145,7 +145,7 @@ class JobScheduler:
         title = batch.get("title_hint") or batch_id
         self.notifier.notify(
             "complete",
-            title="SAU Desktop 投稿完成",
+            title="撒豆自动投稿 投稿完成",
             subtitle=title,
             message=f"成功 {ok_cnt} · 失败 {fail_cnt} · 待核对 {unk_cnt}",
             extra={"batch_id": batch_id, "success": ok_cnt, "failed": fail_cnt, "unknown": unk_cnt},

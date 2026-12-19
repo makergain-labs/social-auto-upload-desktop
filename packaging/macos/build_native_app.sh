@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a single-architecture native macOS SAU Desktop.app (arm64 or x86_64)
+# Build a single-architecture native macOS 撒豆自动投稿.app (arm64 or x86_64)
 # targeting macOS 11.0+ (covers all Apple Silicon & modern Intel Macs).
 
 set -euo pipefail
@@ -8,6 +8,7 @@ ARCH=""
 VERSION="0.1.0"
 SKIP_FRONTEND=0
 CREATE_DMG=0
+NO_ENGINE=0
 PYTHON_ARCHIVE=""
 
 while [[ $# -gt 0 ]]; do
@@ -16,9 +17,10 @@ while [[ $# -gt 0 ]]; do
         --version) VERSION="$2"; shift 2 ;;
         --python-archive) PYTHON_ARCHIVE="$2"; shift 2 ;;
         --skip-frontend) SKIP_FRONTEND=1; shift ;;
+        --no-engine) NO_ENGINE=1; shift ;;
         --create-dmg) CREATE_DMG=1; shift ;;
         -h|--help)
-            echo "Usage: bash packaging/macos/build_native_app.sh --arch arm64|x86_64 --version <ver> [--python-archive <tar.gz>] [--skip-frontend] [--create-dmg]"
+            echo "Usage: bash packaging/macos/build_native_app.sh --arch arm64|x86_64 --version <ver> [--python-archive <tar.gz>] [--skip-frontend] [--no-engine] [--create-dmg]"
             exit 0
             ;;
         *) echo "Unknown argument: $1" >&2; exit 1 ;;
@@ -49,6 +51,9 @@ PY_ARGS=(
 if [[ -n "$PYTHON_ARCHIVE" ]]; then
     PY_ARGS+=(--archive "$PYTHON_ARCHIVE")
 fi
+if [[ "$NO_ENGINE" -eq 1 ]]; then
+    PY_ARGS+=(--no-engine)
+fi
 python3 "$REPO_ROOT/packaging/build_embedded_python.py" "${PY_ARGS[@]}"
 
 if [[ "$SKIP_FRONTEND" -eq 0 ]]; then
@@ -60,13 +65,19 @@ else
 fi
 
 echo "==> [3/5] Building Tauri v2 native app ($RUST_TARGET)"
-rustup target add "$RUST_TARGET"
+if ! command -v cargo >/dev/null 2>&1; then
+    echo "[ERROR] Rust toolchain (cargo) not found. Install it from https://rustup.rs and retry." >&2
+    exit 1
+fi
+if command -v rustup >/dev/null 2>&1; then
+    rustup target add "$RUST_TARGET"
+fi
 (
     cd "$REPO_ROOT/desktop"
     npx --yes @tauri-apps/cli@2 build --target "$RUST_TARGET" --bundles app
 )
 
-APP_BUNDLE="$REPO_ROOT/desktop/src-tauri/target/$RUST_TARGET/release/bundle/macos/SAU Desktop.app"
+APP_BUNDLE="$REPO_ROOT/desktop/src-tauri/target/$RUST_TARGET/release/bundle/macos/撒豆自动投稿.app"
 [[ -d "$APP_BUNDLE" ]] || { echo "[ERROR] Expected app bundle not found: $APP_BUNDLE" >&2; exit 1; }
 
 printf '%s\n' "$VERSION" > "$APP_BUNDLE/Contents/Resources/VERSION"
@@ -90,8 +101,8 @@ ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "$ZIP_OUT"
 echo "[OK] Native archive ready: $ZIP_OUT"
 
 if [[ "$CREATE_DMG" -eq 1 ]]; then
-    DMG_OUT="$DIST_DIR/SAU-Desktop-mac-$ARCH-$VERSION.dmg"
+    DMG_OUT="$DIST_DIR/Sadou-mac-$ARCH-$VERSION.dmg"
     rm -f "$DMG_OUT"
-    hdiutil create -volname "SAU Desktop" -srcfolder "$APP_BUNDLE" -ov -format UDZO "$DMG_OUT"
+    hdiutil create -volname "撒豆自动投稿" -srcfolder "$APP_BUNDLE" -ov -format UDZO "$DMG_OUT"
     echo "[OK] DMG ready: $DMG_OUT"
 fi

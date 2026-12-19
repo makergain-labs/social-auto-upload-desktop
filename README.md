@@ -1,4 +1,4 @@
-# SAU Desktop (`social-auto-upload-desktop`)
+# 撒豆自动投稿 · Sadou (`social-auto-upload-desktop`)
 
 > **Unofficial Community Edition** — 基于 MIT 开源项目 [`dreammis/social-auto-upload`](https://github.com/dreammis/social-auto-upload) 构建的非官方开源桌面端、CLI 与 MCP Server。
 >
@@ -6,11 +6,11 @@
 
 ---
 
-## 为什么做 SAU Desktop？
+## 为什么做撒豆自动投稿？
 
 上游 `social-auto-upload` 是极优秀的多平台自动上传引擎（覆盖抖音、B 站、小红书、视频号、快手、百家号、TikTok、YouTube 等），现已全面转向 CLI-First，原 WebUI 降级为 Legacy。
 
-**SAU Desktop** 的目标是把这套能力变成**创作者双击即用、AI Agent 原生直连**的开源桌面工作台：
+**撒豆自动投稿（Sadou）** 的目标是把这套能力变成**创作者双击即用、AI Agent 原生直连**的开源桌面工作台：
 
 - **下载即用（Zero-setup）**
   - 安装包内嵌裁剪后的独立 Python 运行时与锁定版依赖，**无需用户安装 Python / `uv` / `git` 或配代理镜像**；
