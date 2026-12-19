@@ -1,0 +1,46 @@
+# Rust / Tauri
+target/
+src-tauri/target/
+src-tauri/gen/
+
+# Node / Vite / Frontend
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Python & Embedded Runtime
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+embedded-python/
+.pytest_cache/
+*.egg-info/
+
+# macOS / OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/
+*.swp
+
+# Secrets, Signing, Local State & Cookies (NEVER commit)
+.env
+.env.*
+!.env.example
+*.p12
+*.cer
+*.mobileprovision
+cookies/
+cookiesFile/
+profiles/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
