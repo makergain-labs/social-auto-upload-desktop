@@ -33,8 +33,14 @@ PLATFORM_LOGIN_URLS: dict[str, str] = {
     "tencent": "https://channels.weixin.qq.com/",
     "kuaishou": "https://cp.kuaishou.com/",
     "baijiahao": "https://baijiahao.baidu.com/",
+    "toutiao": "https://mp.toutiao.com/",
+    "wechat": "https://mp.weixin.qq.com/",
+    "weibo": "https://weibo.com/login.php",
     "tiktok": "https://www.tiktok.com/login",
     "youtube": "https://accounts.google.com/",
+    "instagram": "https://www.instagram.com/accounts/login/",
+    "x": "https://x.com/i/flow/login",
+    "threads": "https://www.threads.net/login",
 }
 
 

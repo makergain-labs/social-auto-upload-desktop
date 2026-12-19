@@ -177,7 +177,9 @@ class JobScheduler:
                     continue
             batch = batches_cache[batch_id]
 
-            due_at = _parse_iso_utc(batch.get("scheduled_at"))
+            job_payload = job.get("payload") or {}
+            due_raw = job_payload.get("scheduled_at") or batch.get("scheduled_at")
+            due_at = _parse_iso_utc(due_raw)
             if due_at is not None and due_at > now:
                 continue
 
@@ -260,7 +262,8 @@ class JobScheduler:
             paid_promotion=bool(payload.get("paid_promotion", False)),
             channel_name=payload.get("channel_name"),
             creation_statement=payload.get("creation_statement"),
-            scheduled_at=batch.get("scheduled_at"),
+            publish_mode=str(payload.get("publish_mode") or ("scheduled" if (payload.get("scheduled_at") or batch.get("scheduled_at")) else "automatic")),
+            scheduled_at=payload.get("scheduled_at") or batch.get("scheduled_at"),
             dry_run=bool(payload.get("dry_run", False)),
         )
 

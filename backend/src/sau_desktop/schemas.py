@@ -208,6 +208,7 @@ class BatchValidateRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
     cover_map: dict[str, str] = Field(default_factory=dict)
     scheduled_at: str | None = None
+    platform_scheduled_at: dict[str, str] = Field(default_factory=dict)
     dry_run: bool = False
     allow_high_risk_auto_publish: bool = False
     account_ids: list[str] = Field(min_length=1)

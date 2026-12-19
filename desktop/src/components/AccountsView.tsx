@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { PLATFORM_LABELS, sauApi, type Account, type AccountGroup } from "@/lib/api";
+import { PLATFORM_CATALOG, PLATFORM_LABELS, sauApi, type Account, type AccountGroup } from "@/lib/api";
 
 export function AccountsView({
   groups,
@@ -84,9 +84,9 @@ export function AccountsView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">账号与分组</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">账号管理</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            每个账号独占 <code className="rounded bg-muted px-1 py-0.5 text-xs">0700</code> 本地浏览器 Profile 目录，Cookie 零上云。
+            每个账号拥有独立登录空间，登录态仅保存在你的电脑本地，绝不上传云端。
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -153,7 +153,7 @@ export function AccountsView({
         <Card className="border-dashed py-14 text-center">
           <p className="text-sm font-medium">当前分组暂无创作者账号</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            添加后将自动在 ~/.sau-desktop/profiles/ 下创建独立 0700 隔离目录。
+            添加后将自动为该账号准备独立本地登录空间，安全隔离不串号。
           </p>
         </Card>
       ) : (
@@ -192,9 +192,12 @@ export function AccountsView({
                   </Badge>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                  <div className="flex items-center gap-2 rounded-md bg-muted/60 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+                  <div
+                    title={acc.profile_dir}
+                    className="flex items-center gap-2 rounded-md bg-muted/60 px-2.5 py-1.5 text-[11px] text-muted-foreground"
+                  >
                     <FolderLock className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{acc.profile_dir}</span>
+                    <span className="truncate">独立本地空间已就绪（悬停查看位置）</span>
                   </div>
                   {acc.proxy_url_masked && (
                     <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
@@ -261,11 +264,21 @@ export function AccountsView({
               onChange={(e) => setPlatform(e.target.value)}
               className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
             >
-              {Object.entries(PLATFORM_LABELS).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v} ({k})
-                </option>
-              ))}
+              <optgroup label="国内平台（9）">
+                {PLATFORM_CATALOG.filter((p) => p.region === "domestic").map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.label}
+                    {p.highRisk ? "（高风控 · 默认仅演练）" : ""}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="海外平台（5）">
+                {PLATFORM_CATALOG.filter((p) => p.region === "overseas").map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.label}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </div>
           <div>

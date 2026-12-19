@@ -529,6 +529,7 @@ def create_app(
             tags=body.tags,
             cover_map=body.cover_map,
             scheduled_at=body.scheduled_at,
+            platform_scheduled_at=body.platform_scheduled_at,
             dry_run=body.dry_run,
             allow_high_risk=body.allow_high_risk_auto_publish,
             account_ids=body.account_ids,

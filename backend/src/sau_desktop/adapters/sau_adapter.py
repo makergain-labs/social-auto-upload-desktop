@@ -21,8 +21,14 @@ class SauAdapter(EngineAdapter):
             "tencent",
             "kuaishou",
             "baijiahao",
+            "toutiao",
+            "wechat",
+            "weibo",
             "tiktok",
             "youtube",
+            "instagram",
+            "x",
+            "threads",
         }
     )
 

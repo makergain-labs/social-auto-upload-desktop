@@ -4,6 +4,7 @@ import { AlertCircle } from "lucide-react";
 import { AccountsView } from "@/components/AccountsView";
 import { BrowserBanner } from "@/components/BrowserBanner";
 import { DashboardView } from "@/components/DashboardView";
+import { DISCLAIMER_STORAGE_KEY, DisclaimerDialog } from "@/components/DisclaimerDialog";
 import { LogDrawer } from "@/components/LogDrawer";
 import { PublishComposer } from "@/components/PublishComposer";
 import { SettingsView } from "@/components/SettingsView";
@@ -17,6 +18,7 @@ import {
   type BrowserListResponse,
   type EngineManifest,
   type HealthInfo,
+  type PlatformPolicyItem,
   type PublishBatch,
   type PublishJob,
 } from "@/lib/api";
@@ -27,6 +29,7 @@ export default function App() {
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [browsers, setBrowsers] = useState<BrowserListResponse | null>(null);
   const [manifest, setManifest] = useState<EngineManifest | null>(null);
+  const [policies, setPolicies] = useState<Record<string, PlatformPolicyItem>>({});
   const [groups, setGroups] = useState<AccountGroup[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [batches, setBatches] = useState<PublishBatch[]>([]);
@@ -35,17 +38,41 @@ export default function App() {
   const [progressMap, setProgressMap] = useState<Record<string, { percent: number; phase: string }>>({});
   const [logJob, setLogJob] = useState<PublishJob | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [disclaimerOpen, setDisclaimerOpen] = useState(false);
+  const [disclaimerRequired, setDisclaimerRequired] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
 
+  useEffect(() => {
+    try {
+      if (!localStorage.getItem(DISCLAIMER_STORAGE_KEY)) {
+        setDisclaimerRequired(true);
+        setDisclaimerOpen(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const acceptDisclaimer = () => {
+    try {
+      localStorage.setItem(DISCLAIMER_STORAGE_KEY, "1");
+    } catch {
+      // ignore
+    }
+    setDisclaimerRequired(false);
+    setDisclaimerOpen(false);
+  };
+
   const refreshAll = useCallback(async () => {
     try {
-      const [h, b, m, g, a, bat, p] = await Promise.all([
+      const [h, b, m, pol, g, a, bat, p] = await Promise.all([
         sauApi.health(),
         sauApi.browsers(),
         sauApi.manifest(),
+        sauApi.getPolicies(),
         sauApi.listGroups(),
         sauApi.listAccounts(),
         sauApi.listBatches(),
@@ -54,6 +81,7 @@ export default function App() {
       setHealth(h);
       setBrowsers(b);
       setManifest(m);
+      setPolicies(pol);
       setGroups(g);
       setAccounts(a);
       setBatches(bat);
@@ -96,6 +124,10 @@ export default function App() {
         sseConnected={sseConnected}
         dark={dark}
         onToggleTheme={() => setDark((d) => !d)}
+        onOpenDisclaimer={() => {
+          setDisclaimerRequired(false);
+          setDisclaimerOpen(true);
+        }}
       />
 
       <main className="bg-studio-canvas relative flex-1 overflow-y-auto px-7 py-6">
@@ -103,7 +135,7 @@ export default function App() {
           {bootError && (
             <div className="mb-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
               <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>连接本地 Python 控制面失败：{bootError}</span>
+              <span>连接本机服务失败：{bootError}</span>
             </div>
           )}
 
@@ -130,6 +162,7 @@ export default function App() {
                 <PublishComposer
                   groups={groups}
                   accounts={accounts}
+                  policies={policies}
                   onSubmitted={() => {
                     void refreshAll();
                     setNav("dashboard");
@@ -156,6 +189,12 @@ export default function App() {
       </main>
 
       <LogDrawer job={logJob} onClose={() => setLogJob(null)} />
+      <DisclaimerDialog
+        open={disclaimerOpen}
+        requireAck={disclaimerRequired}
+        onAccept={acceptDisclaimer}
+        onClose={() => setDisclaimerOpen(false)}
+      />
     </div>
   );
 }

@@ -324,6 +324,7 @@ export const sauApi = {
     tags: string[];
     cover_map: Record<string, string>;
     scheduled_at: string | null;
+    platform_scheduled_at?: Record<string, string>;
     dry_run?: boolean;
     allow_high_risk_auto_publish?: boolean;
     account_ids: string[];
@@ -332,6 +333,7 @@ export const sauApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  getPolicies: () => apiRequest<Record<string, PlatformPolicyItem>>("/api/v1/system/policies"),
   inspectLocalMedia: (path: string) =>
     apiRequest<MediaFileInfo>("/api/v1/media/inspect", {
       method: "POST",
@@ -457,13 +459,45 @@ export const sauApi = {
   },
 };
 
-export const PLATFORM_LABELS: Record<string, string> = {
-  douyin: "抖音",
-  bilibili: "B 站",
-  xiaohongshu: "小红书",
-  tencent: "视频号",
-  kuaishou: "快手",
-  baijiahao: "百家号",
-  tiktok: "TikTok",
-  youtube: "YouTube",
-};
+export interface PlatformPolicyItem {
+  key: string;
+  label: string;
+  title_max_chars: number | null;
+  description_max_chars: number | null;
+  tag_max_count: number | null;
+  schedule_min_lead_seconds: number | null;
+  schedule_max_lead_seconds: number | null;
+  schedule_minute_step: number | null;
+  schedule_max_calendar_months: number | null;
+  auto_publish_enabled: boolean;
+  risk_level: string;
+  notes: string;
+}
+
+export interface PlatformCatalogEntry {
+  key: string;
+  label: string;
+  region: "domestic" | "overseas";
+  highRisk?: boolean;
+}
+
+export const PLATFORM_CATALOG: PlatformCatalogEntry[] = [
+  { key: "douyin", label: "抖音", region: "domestic" },
+  { key: "tencent", label: "视频号", region: "domestic" },
+  { key: "bilibili", label: "B 站", region: "domestic" },
+  { key: "kuaishou", label: "快手", region: "domestic" },
+  { key: "baijiahao", label: "百家号", region: "domestic" },
+  { key: "toutiao", label: "今日头条", region: "domestic" },
+  { key: "wechat", label: "微信公众号", region: "domestic" },
+  { key: "weibo", label: "微博", region: "domestic" },
+  { key: "xiaohongshu", label: "小红书", region: "domestic", highRisk: true },
+  { key: "youtube", label: "YouTube", region: "overseas" },
+  { key: "tiktok", label: "TikTok", region: "overseas" },
+  { key: "instagram", label: "Instagram", region: "overseas" },
+  { key: "x", label: "X / Twitter", region: "overseas" },
+  { key: "threads", label: "Threads", region: "overseas" },
+];
+
+export const PLATFORM_LABELS: Record<string, string> = Object.fromEntries(
+  PLATFORM_CATALOG.map((p) => [p.key, p.label]),
+);

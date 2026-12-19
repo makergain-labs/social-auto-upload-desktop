@@ -4,6 +4,7 @@ import {
   Moon,
   PlusSquare,
   Settings,
+  ShieldCheck,
   Sun,
   Users,
 } from "lucide-react";
@@ -14,10 +15,10 @@ import type { HealthInfo } from "@/lib/api";
 export type NavKey = "dashboard" | "publish" | "accounts" | "settings";
 
 const NAV_ITEMS: Array<{ key: NavKey; label: string; icon: typeof LayoutDashboard }> = [
-  { key: "dashboard", label: "工作台看板", icon: LayoutDashboard },
+  { key: "dashboard", label: "发布看板", icon: LayoutDashboard },
   { key: "publish", label: "新建投稿", icon: PlusSquare },
-  { key: "accounts", label: "账号与分组", icon: Users },
-  { key: "settings", label: "Agent 与设置", icon: Settings },
+  { key: "accounts", label: "账号管理", icon: Users },
+  { key: "settings", label: "设置", icon: Settings },
 ];
 
 export function Sidebar({
@@ -27,6 +28,7 @@ export function Sidebar({
   sseConnected,
   dark,
   onToggleTheme,
+  onOpenDisclaimer,
 }: {
   active: NavKey;
   onSelect: (key: NavKey) => void;
@@ -34,6 +36,7 @@ export function Sidebar({
   sseConnected: boolean;
   dark: boolean;
   onToggleTheme: () => void;
+  onOpenDisclaimer: () => void;
 }) {
   return (
     <aside className="flex h-screen w-60 shrink-0 flex-col border-r border-border bg-surface-subtle/70 px-3 py-4 backdrop-blur-sm">
@@ -43,7 +46,7 @@ export function Sidebar({
           <BrandLogo size={34} animated />
           <div className="leading-tight">
             <div className="text-sm font-semibold tracking-tight">SAU Desktop</div>
-            <div className="text-[11px] text-muted-foreground">Local Relay Studio</div>
+            <div className="text-[11px] text-muted-foreground">多平台创作者工作台</div>
           </div>
         </div>
         <button
@@ -91,31 +94,41 @@ export function Sidebar({
         })}
       </nav>
 
-      {/* Live daemon status footer */}
-      <div className="mt-auto rounded-xl border border-border bg-card p-3 text-xs">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 font-medium">
-            <span className="relative flex h-2 w-2">
-              {sseConnected && (
-                <span className="pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
-              )}
-              <span
-                className={cn(
-                  "relative inline-flex h-2 w-2 rounded-full",
-                  sseConnected ? "bg-emerald-500" : "bg-amber-500",
+      {/* Bottom status + disclaimer link */}
+      <div className="mt-auto space-y-2">
+        <div className="rounded-xl border border-border bg-card p-3 text-xs">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-medium">
+              <span className="relative flex h-2 w-2">
+                {sseConnected && (
+                  <span className="pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
                 )}
-              />
+                <span
+                  className={cn(
+                    "relative inline-flex h-2 w-2 rounded-full",
+                    sseConnected ? "bg-emerald-500" : "bg-amber-500",
+                  )}
+                />
+              </span>
+              <span>{sseConnected ? "本机服务在线" : "正在连接服务"}</span>
+            </div>
+            <span className="text-[10px] text-muted-foreground">
+              {health ? `v${health.version}` : "..."}
             </span>
-            <span>{sseConnected ? "本地控制面在线" : "正在连接控制面"}</span>
           </div>
-          <span className="font-mono text-[10px] text-muted-foreground">
-            {health ? `v${health.version}` : "..."}
-          </span>
+          <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
+            <span>本地数据安全</span>
+            <span>{health?.browser_detected ? "浏览器已就绪" : "未找到浏览器"}</span>
+          </div>
         </div>
-        <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
-          <span>SQLite {health?.db_journal_mode?.toUpperCase() ?? "WAL"}</span>
-          <span>{health?.browser_detected ? "Chrome 已就绪" : "未检测到浏览器"}</span>
-        </div>
+        <button
+          type="button"
+          onClick={onOpenDisclaimer}
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          <span>隐私与免责声明</span>
+        </button>
       </div>
     </aside>
   );

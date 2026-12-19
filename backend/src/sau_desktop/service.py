@@ -1239,6 +1239,7 @@ class ControlPlaneService:
         tags: list[str] | None = None,
         cover_map: dict[str, str] | None = None,
         scheduled_at: str | None = None,
+        platform_scheduled_at: dict[str, str] | None = None,
         dry_run: bool = False,
         allow_high_risk: bool = False,
         account_ids: list[str],
@@ -1247,16 +1248,18 @@ class ControlPlaneService:
         has_errors = False
         now = datetime.now(timezone.utc)
         since_24h = (now - timedelta(hours=24)).isoformat()
+        overrides = platform_scheduled_at or {}
 
         for aid in account_ids:
             acc = self.get_account(aid)
             platform = acc["platform"]
+            effective_schedule = overrides.get(aid) or overrides.get(platform) or scheduled_at
             check = validate_publish_payload(
                 platform,
                 title=title,
                 description=description,
                 tags=tags,
-                scheduled_at=scheduled_at,
+                scheduled_at=effective_schedule,
                 cover_map=cover_map,
                 allow_high_risk=allow_high_risk,
                 dry_run=dry_run,

@@ -23,9 +23,27 @@ def test_engine_manifest_schema() -> None:
     assert manifest["schema_version"] == 1
     assert "adapter_version" in manifest
     assert "upstream_repo" in manifest
-    for platform in ("douyin", "bilibili", "xiaohongshu", "tencent", "kuaishou", "baijiahao", "tiktok", "youtube"):
+    expected = (
+        "douyin",
+        "tencent",
+        "bilibili",
+        "kuaishou",
+        "baijiahao",
+        "toutiao",
+        "wechat",
+        "weibo",
+        "xiaohongshu",
+        "youtube",
+        "tiktok",
+        "instagram",
+        "x",
+        "threads",
+    )
+    assert len(manifest["platforms"]) == 14
+    for platform in expected:
         assert platform in manifest["platforms"]
         assert "display_name" in manifest["platforms"][platform]
+        assert manifest["platforms"][platform]["region"] in ("domestic", "overseas")
 
 
 def test_trim_python_tree_removes_bloat_and_keeps_core(tmp_path: Path) -> None:

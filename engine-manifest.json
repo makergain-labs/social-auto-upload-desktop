@@ -10,52 +10,102 @@
   "platforms": {
     "douyin": {
       "display_name": "抖音",
+      "region": "domestic",
       "login_url": "https://creator.douyin.com/",
       "creator_url": "https://creator.douyin.com/creator-micro/content/upload",
       "supported_in_v01": true
     },
-    "bilibili": {
-      "display_name": "B 站",
-      "login_url": "https://passport.bilibili.com/login",
-      "creator_url": "https://member.bilibili.com/platform/upload/video/frame",
-      "supported_in_v01": true
-    },
-    "xiaohongshu": {
-      "display_name": "小红书",
-      "login_url": "https://creator.xiaohongshu.com/login",
-      "creator_url": "https://creator.xiaohongshu.com/publish/publish",
-      "supported_in_v01": true,
-      "auto_publish_enabled": false,
-      "risk_level": "high"
-    },
     "tencent": {
       "display_name": "视频号",
+      "region": "domestic",
       "login_url": "https://channels.weixin.qq.com/",
       "creator_url": "https://channels.weixin.qq.com/platform/post/create",
       "supported_in_v01": true
     },
+    "bilibili": {
+      "display_name": "B 站",
+      "region": "domestic",
+      "login_url": "https://passport.bilibili.com/login",
+      "creator_url": "https://member.bilibili.com/platform/upload/video/frame",
+      "supported_in_v01": true
+    },
     "kuaishou": {
       "display_name": "快手",
+      "region": "domestic",
       "login_url": "https://cp.kuaishou.com/",
       "creator_url": "https://cp.kuaishou.com/article/publish/video",
       "supported_in_v01": true
     },
     "baijiahao": {
       "display_name": "百家号",
+      "region": "domestic",
       "login_url": "https://baijiahao.baidu.com/",
       "creator_url": "https://baijiahao.baidu.com/builder/rc/edit?type=videoV2",
       "supported_in_v01": true
     },
+    "toutiao": {
+      "display_name": "今日头条",
+      "region": "domestic",
+      "login_url": "https://mp.toutiao.com/",
+      "creator_url": "https://mp.toutiao.com/profile_v4/xigua/upload-video",
+      "supported_in_v01": true
+    },
+    "wechat": {
+      "display_name": "微信公众号",
+      "region": "domestic",
+      "login_url": "https://mp.weixin.qq.com/",
+      "creator_url": "https://mp.weixin.qq.com/",
+      "supported_in_v01": true
+    },
+    "weibo": {
+      "display_name": "微博",
+      "region": "domestic",
+      "login_url": "https://weibo.com/login.php",
+      "creator_url": "https://weibo.com/upload/channel",
+      "supported_in_v01": true
+    },
+    "xiaohongshu": {
+      "display_name": "小红书",
+      "region": "domestic",
+      "login_url": "https://creator.xiaohongshu.com/login",
+      "creator_url": "https://creator.xiaohongshu.com/publish/publish",
+      "supported_in_v01": true,
+      "auto_publish_enabled": false,
+      "risk_level": "high"
+    },
+    "youtube": {
+      "display_name": "YouTube",
+      "region": "overseas",
+      "login_url": "https://accounts.google.com/",
+      "creator_url": "https://studio.youtube.com/",
+      "supported_in_v01": true
+    },
     "tiktok": {
       "display_name": "TikTok",
+      "region": "overseas",
       "login_url": "https://www.tiktok.com/login",
       "creator_url": "https://www.tiktok.com/creator-center/upload",
       "supported_in_v01": true
     },
-    "youtube": {
-      "display_name": "YouTube",
-      "login_url": "https://accounts.google.com/",
-      "creator_url": "https://studio.youtube.com/",
+    "instagram": {
+      "display_name": "Instagram",
+      "region": "overseas",
+      "login_url": "https://www.instagram.com/accounts/login/",
+      "creator_url": "https://www.instagram.com/",
+      "supported_in_v01": true
+    },
+    "x": {
+      "display_name": "X / Twitter",
+      "region": "overseas",
+      "login_url": "https://x.com/i/flow/login",
+      "creator_url": "https://x.com/compose/post",
+      "supported_in_v01": true
+    },
+    "threads": {
+      "display_name": "Threads",
+      "region": "overseas",
+      "login_url": "https://www.threads.net/login",
+      "creator_url": "https://www.threads.net/",
       "supported_in_v01": true
     }
   }

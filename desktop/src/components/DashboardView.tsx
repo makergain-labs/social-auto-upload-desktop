@@ -30,9 +30,9 @@ function statusMeta(status: PublishJob["status"]) {
     case "running":
       return { label: "执行中", variant: "info" as const, icon: RefreshCw };
     case "waiting_human":
-      return { label: "待人工接力", variant: "warning" as const, icon: ShieldAlert };
+      return { label: "待验证", variant: "warning" as const, icon: ShieldAlert };
     case "unknown":
-      return { label: "待人工核对", variant: "warning" as const, icon: AlertTriangle };
+      return { label: "结果待确认", variant: "warning" as const, icon: AlertTriangle };
     case "failed":
       return { label: "失败", variant: "danger" as const, icon: XCircle };
     case "cancelled":
@@ -113,9 +113,9 @@ export function DashboardView({
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">工作台看板</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">发布看板</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            UI · CLI · MCP 共享同一本机台账；<span className="font-medium text-foreground">unknown</span> 状态永不自动重投。
+            一站查看多平台发布进度；遇到断网或结果待确认时，绝不盲目重复发布。
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -140,10 +140,10 @@ export function DashboardView({
         className="grid grid-cols-2 gap-4 lg:grid-cols-4"
       >
         {[
-          { label: "累计任务", value: stats.total, hint: "跨平台单账号维度" },
-          { label: "队列 / 执行中", value: stats.running, hint: "同平台自动串行" },
-          { label: "成功发布", value: stats.success, hint: "含明确回执/ID" },
-          { label: "需关注 / 核对", value: stats.attention, hint: "失败·人工接力·unknown" },
+          { label: "累计任务", value: stats.total, hint: "按单账号统计" },
+          { label: "排队 / 发布中", value: stats.running, hint: "同平台自动错峰" },
+          { label: "已成功发布", value: stats.success, hint: "已收到平台回执" },
+          { label: "需要关注", value: stats.attention, hint: "失败 · 待验证 · 待确认" },
         ].map((metric) => (
           <motion.div
             key={metric.label}
@@ -188,7 +188,7 @@ export function DashboardView({
           <div className="mx-auto max-w-sm space-y-2">
             <p className="text-sm font-medium">暂无匹配的投稿批次</p>
             <p className="text-xs text-muted-foreground">
-              点击右上角「新建投稿批次」发起演练（dry_run）或正式投稿，也可以直接通过 sau-desk CLI 或 MCP Server 发起。
+              点击右上角「新建投稿批次」，把视频和封面拖进去即可开始多平台发布。
             </p>
           </div>
         </Card>
@@ -215,8 +215,9 @@ export function DashboardView({
                         </Badge>
                         {batch.ai_declaration && <Badge variant="secondary">含 AI 声明</Badge>}
                       </div>
-                      <CardDescription className="font-mono text-[11px]">
-                        {batch.video_path} · SHA256 {batch.video_sha256.slice(0, 12)}...
+                      <CardDescription className="truncate text-[11px]" title={batch.video_path}>
+                        {batch.video_path.split("/").pop() || batch.video_path}
+                        {batch.scheduled_at ? ` · 定时 ${new Date(batch.scheduled_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}` : ""}
                       </CardDescription>
                     </div>
                     {hasFailed && (
@@ -349,8 +350,8 @@ export function DashboardView({
       <Dialog
         open={Boolean(resolveTarget)}
         onClose={() => setResolveTarget(null)}
-        title="人工核对发布结果"
-        description="该任务在点击发布后中断或失联（unknown）。请先前往创作者后台确认是否已实际发布，再选择标记结果以防止重复投稿。"
+        title="确认发布结果"
+        description="这条任务在点击发布后遇到中断或超时。请先打开创作者后台看一眼是否已发布成功，再选择状态，以免重复发稿。"
       >
         <div className="space-y-3">
           <div>

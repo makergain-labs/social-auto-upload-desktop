@@ -25,8 +25,14 @@ import {
   type Account,
   type AccountGroup,
   type MediaFileInfo,
+  type PlatformPolicyItem,
   type PreflightResult,
 } from "@/lib/api";
+import {
+  AccountScheduleOverride,
+  SchedulePicker,
+  type PublishMode,
+} from "@/components/SchedulePicker";
 
 type CoverRatioKey = "16:9" | "4:3" | "3:4";
 
@@ -60,10 +66,12 @@ function detectImageRatio(file: File): Promise<{ ratioKey: CoverRatioKey; previe
 export function PublishComposer({
   groups,
   accounts,
+  policies,
   onSubmitted,
 }: {
   groups: AccountGroup[];
   accounts: Account[];
+  policies: Record<string, PlatformPolicyItem>;
   onSubmitted: () => void;
 }) {
   const [videoPath, setVideoPath] = useState("");
@@ -75,7 +83,9 @@ export function PublishComposer({
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [tags, setTags] = useState("");
-  const [scheduledAt, setScheduledAt] = useState("");
+  const [publishMode, setPublishMode] = useState<PublishMode>("automatic");
+  const [scheduledAt, setScheduledAt] = useState<string | null>(null);
+  const [accountSchedules, setAccountSchedules] = useState<Record<string, string | undefined>>({});
   const [aiDeclaration, setAiDeclaration] = useState(false);
   const [dryRun, setDryRun] = useState(true);
   const [allowHighRisk, setAllowHighRisk] = useState(false);
@@ -92,6 +102,13 @@ export function PublishComposer({
 
   const hasXiaohongshu = selectedIds.some(
     (id) => accounts.find((a) => a.id === id)?.platform === "xiaohongshu",
+  );
+  const selectedPlatforms = Array.from(
+    new Set(
+      selectedIds
+        .map((id) => accounts.find((a) => a.id === id)?.platform)
+        .filter((p): p is string => Boolean(p)),
+    ),
   );
 
   const buildCoverMap = useCallback((): Record<string, string> => {
@@ -216,12 +233,19 @@ export function PublishComposer({
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
+    const platformScheduledAt: Record<string, string> = {};
+    if (publishMode === "scheduled") {
+      for (const id of selectedIds) {
+        if (accountSchedules[id]) platformScheduledAt[id] = accountSchedules[id]!;
+      }
+    }
     const res = await sauApi.validateBatch({
       title: title.trim(),
       description: description.trim(),
       tags: tagList,
       cover_map: buildCoverMap(),
-      scheduled_at: scheduledAt.trim() || null,
+      scheduled_at: publishMode === "scheduled" ? scheduledAt : null,
+      platform_scheduled_at: platformScheduledAt,
       dry_run: dryRun,
       allow_high_risk_auto_publish: allowHighRisk,
       account_ids: selectedIds,
@@ -234,6 +258,9 @@ export function PublishComposer({
     setError(null);
     if (!videoPath.trim()) return setError("请拖入或选择视频文件");
     if (selectedIds.length === 0) return setError("请至少选择一个目标账号");
+    if (publishMode === "scheduled" && !scheduledAt) {
+      return setError("请选择定时发布时间，或切换到「立即发布」");
+    }
 
     const effectiveSha =
       videoSha.trim() ||
@@ -250,7 +277,7 @@ export function PublishComposer({
         video_path: videoPath.trim(),
         video_sha256: effectiveSha,
         cover_map: buildCoverMap(),
-        scheduled_at: scheduledAt.trim() || null,
+        scheduled_at: publishMode === "scheduled" ? scheduledAt : null,
         ai_declaration: aiDeclaration,
         dry_run: dryRun,
         allow_high_risk_auto_publish: allowHighRisk,
@@ -262,6 +289,11 @@ export function PublishComposer({
             tags: tagList,
             ai_declaration: aiDeclaration,
             dry_run: dryRun,
+            publish_mode: publishMode,
+            scheduled_at:
+              publishMode === "scheduled"
+                ? (accountSchedules[account_id] ?? scheduledAt)
+                : null,
           },
         })),
       });
@@ -294,7 +326,7 @@ export function PublishComposer({
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">新建投稿</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          直接把视频与封面拖进来即可自动计算 SHA-256 防重投并识别封面比例；也支持点击选取文件。
+          直接把视频和封面拖进来，自动识别比例并校验防重复投稿；支持立即发、定时发与仅填表手动发。
         </p>
       </div>
 
@@ -381,8 +413,7 @@ export function PublishComposer({
                         <div className="truncate text-sm font-medium">{videoMeta.filename}</div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                           <span>{formatBytes(videoMeta.size_bytes)}</span>
-                          <span className="font-mono">SHA256 {videoMeta.sha256.slice(0, 12)}...</span>
-                          <Badge variant="success">已就绪</Badge>
+                          <Badge variant="success">文件已校验 · 防重复投稿</Badge>
                         </div>
                       </div>
                     </div>
@@ -417,7 +448,7 @@ export function PublishComposer({
                       {isDragging ? "松开即可导入视频 / 封面" : "拖入视频或封面图片到这里，或点击选择"}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      支持同时拖入 MP4 / MOV 与多比例封面（JPG / PNG / WebP），自动计算防重投指纹
+                      支持同时拖入 MP4 / MOV 与多比例封面（JPG / PNG / WebP）
                     </div>
                   </motion.div>
                 )}
@@ -548,24 +579,23 @@ export function PublishComposer({
               />
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-xs font-medium">标签（逗号分隔）</label>
-                <Input
-                  value={tags}
-                  onChange={(e) => setTags(e.target.value)}
-                  placeholder="AI, 效率工具, 创作者"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-medium">定时发布（ISO-8601 UTC，可选）</label>
-                <Input
-                  value={scheduledAt}
-                  onChange={(e) => setScheduledAt(e.target.value)}
-                  placeholder="2026-12-20T12:00:00Z"
-                />
-              </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium">标签（逗号分隔）</label>
+              <Input
+                value={tags}
+                onChange={(e) => setTags(e.target.value)}
+                placeholder="AI, 效率工具, 创作者"
+              />
             </div>
+
+            <SchedulePicker
+              mode={publishMode}
+              onModeChange={setPublishMode}
+              scheduledAt={scheduledAt}
+              onScheduledAtChange={setScheduledAt}
+              selectedPlatforms={selectedPlatforms}
+              policies={policies}
+            />
           </CardContent>
         </Card>
 
@@ -595,31 +625,50 @@ export function PublishComposer({
               ) : (
                 accounts.map((acc) => {
                   const active = selectedIds.includes(acc.id);
+                  const step5 = policies[acc.platform]?.schedule_minute_step === 5;
                   return (
-                    <motion.button
+                    <div
                       key={acc.id}
-                      type="button"
-                      whileTap={{ scale: 0.985 }}
-                      onClick={() => toggleAccount(acc.id)}
-                      className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                      className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
                         active
                           ? "border-primary bg-primary/5 text-foreground"
                           : "border-border hover:border-foreground/25"
                       }`}
                     >
-                      <div>
-                        <div className="font-medium">{acc.display_name}</div>
-                        <div className="text-[11px] text-muted-foreground">
-                          {PLATFORM_LABELS[acc.platform] ?? acc.platform} · {acc.id}
+                      <button
+                        type="button"
+                        onClick={() => toggleAccount(acc.id)}
+                        className="flex w-full items-center justify-between text-left"
+                      >
+                        <div>
+                          <div className="font-medium">{acc.display_name}</div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {PLATFORM_LABELS[acc.platform] ?? acc.platform}
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Badge variant={acc.health_status === "ok" ? "success" : "secondary"}>
-                          {acc.health_status === "ok" ? "就绪" : "待检查"}
-                        </Badge>
-                        {active && <Check className="h-3.5 w-3.5" />}
-                      </div>
-                    </motion.button>
+                        <div className="flex items-center gap-2">
+                          <Badge variant={acc.health_status === "ok" ? "success" : "secondary"}>
+                            {acc.health_status === "ok" ? "就绪" : "待登录"}
+                          </Badge>
+                          {active && <Check className="h-3.5 w-3.5" />}
+                        </div>
+                      </button>
+                      {active && publishMode === "scheduled" && (
+                        <AccountScheduleOverride
+                          common={scheduledAt}
+                          override={accountSchedules[acc.id]}
+                          step5={step5}
+                          onChange={(nextIso) =>
+                            setAccountSchedules((prev) => {
+                              const copy = { ...prev };
+                              if (nextIso === undefined) delete copy[acc.id];
+                              else copy[acc.id] = nextIso;
+                              return copy;
+                            })
+                          }
+                        />
+                      )}
+                    </div>
                   );
                 })
               )}
@@ -630,8 +679,8 @@ export function PublishComposer({
             <CardContent className="space-y-4 pt-5">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs font-medium">演练模式（dry_run）</div>
-                  <div className="text-[11px] text-muted-foreground">仅模拟提交与回执，不发真实请求</div>
+                  <div className="text-xs font-medium">试跑模式</div>
+                  <div className="text-[11px] text-muted-foreground">仅模拟流程与检查，不会真正发稿</div>
                 </div>
                 <Switch checked={dryRun} onCheckedChange={setDryRun} />
               </div>
@@ -693,11 +742,19 @@ export function PublishComposer({
               )}
               <Button className="w-full" type="button" variant="outline" onClick={handlePreflight}>
                 <ShieldCheck className="h-3.5 w-3.5" />
-                执行平台规则预检
+                发布前检查
               </Button>
               <Button className="w-full" type="submit" disabled={submitting || ingesting}>
                 <Send className="h-3.5 w-3.5" />
-                {submitting ? "正在提交..." : dryRun ? "提交演练批次" : "提交正式投稿"}
+                {submitting
+                  ? "正在提交..."
+                  : dryRun
+                    ? "开始试跑"
+                    : publishMode === "scheduled"
+                      ? "提交定时发布"
+                      : publishMode === "manual"
+                        ? "上传并填表"
+                        : "立即发布"}
               </Button>
             </CardContent>
           </Card>

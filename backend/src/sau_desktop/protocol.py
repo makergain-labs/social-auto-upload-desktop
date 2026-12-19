@@ -31,7 +31,8 @@ class RunnerRequest(BaseModel):
     repost_source: str | None = None  # Opt-in repost source only (PR #318)
     paid_promotion: bool = False  # YouTube paid promotion flag (PR #309)
     channel_name: str | None = None  # YouTube Brand Channel selector (PR #309)
-    creation_statement: str | None = None  # Explicit self-declaration (PR #320)
+    creation_statement: str | None = None  # Explicit self-declaration
+    publish_mode: Literal["automatic", "scheduled", "manual"] = "automatic"
     scheduled_at: str | None = None
     dry_run: bool = False
     timeout_seconds: int = Field(default=600, ge=5, le=3600)
