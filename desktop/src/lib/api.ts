@@ -94,13 +94,22 @@ export interface NotificationSettings {
   updated_at: string;
 }
 
+export type ContentType = "video" | "image_note" | "article";
+
+export const CONTENT_TYPE_LABELS: Record<ContentType, string> = {
+  video: "视频",
+  image_note: "图文",
+  article: "文章",
+};
+
 export interface MediaFileInfo {
   path: string;
   filename: string;
   sha256: string;
   size_bytes: number;
-  kind: "video" | "image" | "other";
+  kind: "video" | "image" | "article" | "other";
   suggested_title: string;
+  text_content?: string;
 }
 
 export interface PreflightResult {
@@ -146,13 +155,86 @@ export interface PublishJob {
 export interface PublishBatch {
   id: string;
   title_hint: string;
+  content_type: ContentType;
   video_path: string;
   video_sha256: string;
+  media_paths: string[];
+  content_body: string;
+  article_theme: string;
+  group_ids: string[];
   cover_map: Record<string, string>;
   scheduled_at: string | null;
   ai_declaration: boolean;
   created_at: string;
   jobs: PublishJob[];
+}
+
+export interface AnalyticsTrendPoint {
+  date: string;
+  label: string;
+  total_works: number;
+  total_jobs: number;
+  success_works: number;
+  success_jobs: number;
+  by_group: Record<string, { works: number; jobs: number }>;
+}
+
+export interface AnalyticsCalendarItemJob {
+  id: string;
+  account_id: string;
+  platform: string;
+  status: JobStatus;
+  error_detail: string | null;
+  work_url: string | null;
+}
+
+export interface AnalyticsCalendarItem {
+  batch_id: string;
+  title_hint: string;
+  content_type: ContentType;
+  created_at: string | null;
+  group_ids: string[];
+  group_names: string[];
+  total_jobs: number;
+  success_jobs: number;
+  failed_jobs: number;
+  attention_jobs: number;
+  jobs: AnalyticsCalendarItemJob[];
+}
+
+export interface AnalyticsCalendarDay {
+  date: string;
+  day: number;
+  total_works: number;
+  total_jobs: number;
+  by_group: Array<{ group_id: string; group_name: string; works: number; jobs: number }>;
+  by_content_type: Record<string, number>;
+  items: AnalyticsCalendarItem[];
+}
+
+export interface AnalyticsOverview {
+  groups: Array<{ id: string; name: string }>;
+  today: string;
+  kpi: {
+    month_works: number;
+    month_jobs: number;
+    last_7d_works: number;
+    last_7d_jobs: number;
+    prev_7d_works: number;
+    prev_7d_jobs: number;
+    success_rate: number;
+    attention_jobs: number;
+    active_jobs: number;
+    total_works: number;
+    total_jobs: number;
+  };
+  trend: AnalyticsTrendPoint[];
+  calendar: {
+    month: string;
+    year: number;
+    month_num: number;
+    days: AnalyticsCalendarDay[];
+  };
 }
 
 export interface JobLogEntry {
@@ -357,6 +439,9 @@ export const sauApi = {
       body: JSON.stringify({ group_ids }),
     }),
   validateBatch: (body: {
+    content_type?: ContentType;
+    media_paths?: string[];
+    content_body?: string;
     title: string;
     description: string;
     tags: string[];
@@ -371,6 +456,22 @@ export const sauApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  getAnalyticsOverview: (params?: {
+    days?: number;
+    month?: string;
+    group_id?: string;
+    content_type?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.days) qs.set("days", String(params.days));
+    if (params?.month) qs.set("month", params.month);
+    if (params?.group_id && params.group_id !== "all") qs.set("group_id", params.group_id);
+    if (params?.content_type && params.content_type !== "all") {
+      qs.set("content_type", params.content_type);
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiRequest<AnalyticsOverview>(`/api/v1/analytics/overview${suffix}`);
+  },
   getPolicies: () => apiRequest<Record<string, PlatformPolicyItem>>("/api/v1/system/policies"),
   inspectLocalMedia: (path: string) =>
     apiRequest<MediaFileInfo>("/api/v1/media/inspect", {
@@ -508,6 +609,7 @@ export interface PlatformPolicyItem {
   schedule_minute_step: number | null;
   schedule_max_calendar_months: number | null;
   auto_publish_enabled: boolean;
+  supported_content_types?: ContentType[];
   risk_level: string;
   notes: string;
 }
@@ -516,24 +618,25 @@ export interface PlatformCatalogEntry {
   key: string;
   label: string;
   region: "domestic" | "overseas";
+  supportedContentTypes: ContentType[];
   highRisk?: boolean;
 }
 
 export const PLATFORM_CATALOG: PlatformCatalogEntry[] = [
-  { key: "douyin", label: "抖音", region: "domestic" },
-  { key: "tencent", label: "视频号", region: "domestic" },
-  { key: "bilibili", label: "B 站", region: "domestic" },
-  { key: "kuaishou", label: "快手", region: "domestic" },
-  { key: "baijiahao", label: "百家号", region: "domestic" },
-  { key: "toutiao", label: "今日头条", region: "domestic" },
-  { key: "wechat", label: "微信公众号", region: "domestic" },
-  { key: "weibo", label: "微博", region: "domestic" },
-  { key: "xiaohongshu", label: "小红书", region: "domestic", highRisk: true },
-  { key: "youtube", label: "YouTube", region: "overseas" },
-  { key: "tiktok", label: "TikTok", region: "overseas" },
-  { key: "instagram", label: "Instagram", region: "overseas" },
-  { key: "x", label: "X / Twitter", region: "overseas" },
-  { key: "threads", label: "Threads", region: "overseas" },
+  { key: "douyin", label: "抖音", region: "domestic", supportedContentTypes: ["video", "image_note"] },
+  { key: "tencent", label: "视频号", region: "domestic", supportedContentTypes: ["video", "image_note"] },
+  { key: "bilibili", label: "B 站", region: "domestic", supportedContentTypes: ["video", "article"] },
+  { key: "kuaishou", label: "快手", region: "domestic", supportedContentTypes: ["video", "image_note"] },
+  { key: "baijiahao", label: "百家号", region: "domestic", supportedContentTypes: ["video", "article", "image_note"] },
+  { key: "toutiao", label: "今日头条", region: "domestic", supportedContentTypes: ["video", "article", "image_note"] },
+  { key: "wechat", label: "微信公众号", region: "domestic", supportedContentTypes: ["article", "image_note", "video"] },
+  { key: "weibo", label: "微博", region: "domestic", supportedContentTypes: ["video", "image_note", "article"] },
+  { key: "xiaohongshu", label: "小红书", region: "domestic", supportedContentTypes: ["video", "image_note"], highRisk: true },
+  { key: "youtube", label: "YouTube", region: "overseas", supportedContentTypes: ["video"] },
+  { key: "tiktok", label: "TikTok", region: "overseas", supportedContentTypes: ["video", "image_note"] },
+  { key: "instagram", label: "Instagram", region: "overseas", supportedContentTypes: ["video", "image_note"] },
+  { key: "x", label: "X / Twitter", region: "overseas", supportedContentTypes: ["video", "image_note"] },
+  { key: "threads", label: "Threads", region: "overseas", supportedContentTypes: ["video", "image_note"] },
 ];
 
 export const PLATFORM_LABELS: Record<string, string> = Object.fromEntries(

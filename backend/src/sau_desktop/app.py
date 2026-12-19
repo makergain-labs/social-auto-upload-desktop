@@ -489,6 +489,7 @@ def create_app(
 
     VIDEO_EXTS = frozenset({".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"})
     IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
+    ARTICLE_EXTS = frozenset({".md", ".markdown", ".html", ".htm", ".txt"})
 
     def _classify_media(filename: str) -> str:
         ext = Path(filename).suffix.lower()
@@ -496,7 +497,16 @@ def create_app(
             return "video"
         if ext in IMAGE_EXTS:
             return "image"
+        if ext in ARTICLE_EXTS:
+            return "article"
         return "other"
+
+    def _read_article_text(path: Path) -> str | None:
+        try:
+            data = path.read_bytes()[:200_000]
+            return data.decode("utf-8", errors="replace")
+        except OSError:
+            return None
 
     def _sanitize_media_name(raw_name: str) -> str:
         decoded = unquote(raw_name or "").replace("\\", "/")
@@ -520,14 +530,18 @@ def create_app(
             for chunk in iter(lambda: handle.read(65536), b""):
                 hasher.update(chunk)
                 total += len(chunk)
-        return {
+        kind = _classify_media(target.name)
+        resp: dict[str, Any] = {
             "path": str(target),
             "filename": target.name,
             "sha256": hasher.hexdigest(),
             "size_bytes": total,
-            "kind": _classify_media(target.name),
+            "kind": kind,
             "suggested_title": target.stem[:80],
         }
+        if kind == "article":
+            resp["text_content"] = _read_article_text(target) or ""
+        return resp
 
     @app.post("/api/v1/media/intake")
     async def intake_media(request: Request) -> dict[str, Any]:
@@ -557,19 +571,42 @@ def create_app(
             tmp_path.unlink(missing_ok=True)
             raise
         stem = Path(safe_name).stem[:80]
-        return {
+        kind = _classify_media(safe_name)
+        resp: dict[str, Any] = {
             "path": str(final_path.resolve()),
             "filename": safe_name,
             "sha256": digest,
             "size_bytes": total,
-            "kind": _classify_media(safe_name),
+            "kind": kind,
             "suggested_title": stem,
         }
+        if kind == "article":
+            resp["text_content"] = _read_article_text(final_path) or ""
+        return resp
+
+    @app.get("/api/v1/analytics/overview")
+    def get_analytics_overview(
+        request: Request,
+        days: int = Query(default=14, ge=7, le=90),
+        month: str | None = Query(default=None),
+        group_id: str | None = Query(default=None),
+        content_type: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        svc = _get_service(request)
+        return svc.analytics_overview(
+            days=days,
+            month=month,
+            group_id=group_id,
+            content_type=content_type,
+        )
 
     @app.post("/api/v1/batches/validate")
     def validate_batch(request: Request, body: BatchValidateRequest) -> dict[str, Any]:
         svc = _get_service(request)
         return svc.validate_batch_preflight(
+            content_type=body.content_type,
+            media_paths=body.media_paths,
+            content_body=body.content_body,
             title=body.title,
             description=body.description,
             tags=body.tags,
@@ -622,8 +659,13 @@ def create_app(
             jobs_spec.append(spec)
         batch = svc.create_batch_with_jobs(
             title_hint=body.title_hint,
+            content_type=body.content_type,
             video_path=body.video_path,
             video_sha256=body.video_sha256,
+            media_paths=body.media_paths,
+            content_body=body.content_body,
+            article_theme=body.article_theme,
+            group_ids=body.group_ids,
             cover_map=body.cover_map,
             scheduled_at=body.scheduled_at,
             ai_declaration=body.ai_declaration,

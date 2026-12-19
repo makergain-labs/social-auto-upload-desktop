@@ -44,13 +44,14 @@ PLATFORM_LOGIN_URLS: dict[str, str] = {
 }
 
 
-def _emit(event: RunnerEvent, stream: TextIO = sys.stdout) -> None:
-    stream.write(event.to_jsonl() + "\n")
-    stream.flush()
+def _emit(event: RunnerEvent, stream: TextIO | None = None) -> None:
+    target = sys.stdout if stream is None else stream
+    target.write(event.to_jsonl() + "\n")
+    target.flush()
 
 
 def _dry_run_work_id(req: RunnerRequest) -> str:
-    seed = f"{req.job_id}:{req.platform}:{req.title}:{req.video_path or ''}"
+    seed = f"{req.job_id}:{req.platform}:{req.content_type}:{req.title}:{req.video_path or ''}:{len(req.media_paths)}:{len(req.content_body)}"
     digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:10]
     return f"dryrun_{req.platform}_{digest}"
 
@@ -61,13 +62,32 @@ def _run_dry_publish(req: RunnerRequest) -> int:
         _emit(make_error_event("user_input", f"Profile directory does not exist: {profile}"))
         return 1
 
-    if req.video_path:
+    ct_label = {"video": "视频", "image_note": "图文", "article": "文章"}.get(
+        req.content_type, req.content_type
+    )
+    if req.content_type == "video" and req.video_path:
         video = Path(req.video_path)
         if not video.exists():
             _emit(make_error_event("user_input", f"Video file not found: {video}"))
             return 1
+    elif req.content_type == "image_note":
+        for img_path in req.media_paths:
+            if not Path(img_path).exists():
+                _emit(make_error_event("user_input", f"Image file not found: {img_path}"))
+                return 1
+    elif req.content_type == "article" and not req.content_body.strip():
+        _emit(make_error_event("user_input", "Article content body is empty"))
+        return 1
 
-    _emit(make_log_event(f"[dry_run] 初始化 {req.platform} 上传任务：{req.title or '(无标题)'}"))
+    _emit(make_log_event(f"[dry_run] 初始化 {req.platform} {ct_label}任务：{req.title or '(无标题)'}"))
+    if req.content_type == "image_note":
+        _emit(make_log_event(f"[dry_run] 图文素材共 {len(req.media_paths)} 张图片"))
+    elif req.content_type == "article":
+        _emit(
+            make_log_event(
+                f"[dry_run] 文章主题 {req.article_theme} · 正文 {len(req.content_body)} 字符"
+            )
+        )
     _emit(make_progress_event(10, "preparing"))
     time.sleep(0.02)
 
@@ -88,7 +108,7 @@ def _run_dry_publish(req: RunnerRequest) -> int:
             status="success",
             work_id=work_id,
             work_url=f"https://dry-run.sau-desktop.local/{req.platform}/{work_id}",
-            message="[dry_run] 模拟投稿成功，未向平台发送真实请求",
+            message=f"[dry_run] {ct_label}模拟投稿成功，未向平台发送真实请求",
         )
     )
     return 0
@@ -200,9 +220,18 @@ def _run_live_login(req: RunnerRequest) -> int:
 
 
 def _run_live_publish(req: RunnerRequest) -> int:
-    if not req.video_path or not Path(req.video_path).is_file():
-        _emit(make_error_event("user_input", f"视频文件不存在：{req.video_path}"))
-        return 1
+    if req.content_type == "video":
+        if not req.video_path or not Path(req.video_path).is_file():
+            _emit(make_error_event("user_input", f"视频文件不存在：{req.video_path}"))
+            return 1
+    elif req.content_type == "image_note":
+        if not req.media_paths or any(not Path(p).is_file() for p in req.media_paths):
+            _emit(make_error_event("user_input", "图文投稿缺少有效图片文件"))
+            return 1
+    elif req.content_type == "article":
+        if not req.content_body.strip():
+            _emit(make_error_event("user_input", "文章正文不能为空"))
+            return 1
     if not req.chrome_executable:
         _emit(make_error_event("user_input", "未检测到本机 Chrome/Edge/Brave，请先安装浏览器"))
         return 1

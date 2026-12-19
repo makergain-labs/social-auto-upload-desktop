@@ -121,10 +121,18 @@ class JobSpecRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+ContentType = Literal["video", "image_note", "article"]
+
+
 class BatchCreateRequest(BaseModel):
     title_hint: str = ""
-    video_path: str = Field(min_length=1)
-    video_sha256: str = Field(min_length=1)
+    content_type: ContentType = "video"
+    video_path: str = ""
+    video_sha256: str = ""
+    media_paths: list[str] = Field(default_factory=list)
+    content_body: str = ""
+    article_theme: str = "modern"
+    group_ids: list[str] = Field(default_factory=list)
     cover_map: dict[str, str] = Field(default_factory=dict)
     scheduled_at: str | None = None
     ai_declaration: bool = False
@@ -155,8 +163,13 @@ class JobResponse(BaseModel):
 class BatchResponse(BaseModel):
     id: str
     title_hint: str
+    content_type: str = "video"
     video_path: str
     video_sha256: str
+    media_paths: list[str] = Field(default_factory=list)
+    content_body: str = ""
+    article_theme: str = "modern"
+    group_ids: list[str] = Field(default_factory=list)
     cover_map: dict[str, str]
     scheduled_at: str | None = None
     ai_declaration: bool
@@ -234,6 +247,9 @@ class DiagnosticBundleResponse(BaseModel):
 
 
 class BatchValidateRequest(BaseModel):
+    content_type: ContentType = "video"
+    media_paths: list[str] = Field(default_factory=list)
+    content_body: str = ""
     title: str = ""
     description: str = ""
     tags: list[str] = Field(default_factory=list)

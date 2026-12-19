@@ -167,6 +167,12 @@ class Database:
             self._ensure_column("account_groups", "excluded_platforms_json", "TEXT NOT NULL DEFAULT '[]'")
             self._ensure_column("accounts", "proxy_url", "TEXT")
             self._ensure_column("accounts", "notes", "TEXT NOT NULL DEFAULT ''")
+            # Multi-content-type and group analytics columns on publish_batches.
+            self._ensure_column("publish_batches", "content_type", "TEXT NOT NULL DEFAULT 'video'")
+            self._ensure_column("publish_batches", "media_paths_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column("publish_batches", "content_body", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column("publish_batches", "article_theme", "TEXT NOT NULL DEFAULT 'modern'")
+            self._ensure_column("publish_batches", "group_ids_json", "TEXT NOT NULL DEFAULT '[]'")
             # Idempotent backfill from legacy accounts.group_id into many-to-many table.
             self._conn.execute(
                 """

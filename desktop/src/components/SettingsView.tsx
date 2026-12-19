@@ -46,10 +46,12 @@ export function SettingsView({
   manifest,
   providers,
   onRefresh,
+  onOpenLogsCenter,
 }: {
   manifest: EngineManifest | null;
   providers: AIProvider[];
   onRefresh: () => void;
+  onOpenLogsCenter?: () => void;
 }) {
   const [tab, setTab] = useState("general");
   const [copied, setCopied] = useState(false);
@@ -172,7 +174,12 @@ export function SettingsView({
                   <strong className="text-foreground">{storage?.log_retention_days ?? 7} 天</strong>（发布记录本身不会删除）。
                 </CardDescription>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {onOpenLogsCenter && (
+                  <Button variant="outline" size="sm" onClick={onOpenLogsCenter}>
+                    前往日志中心
+                  </Button>
+                )}
                 <Button variant="outline" size="sm" onClick={handlePrune}>
                   <Trash2 className="h-3.5 w-3.5" />
                   清理旧日志

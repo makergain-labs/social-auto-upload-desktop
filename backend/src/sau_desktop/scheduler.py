@@ -242,8 +242,15 @@ class JobScheduler:
         cover_path = payload.get("cover_path") or cover_map.get(platform) or next(
             iter(cover_map.values()), None
         )
+        content_type = str(batch.get("content_type") or "video").lower()
+        action_map = {
+            "video": "publish_video",
+            "image_note": "publish_note",
+            "article": "publish_article",
+        }
+        action = action_map.get(content_type, "publish_video")
         request = RunnerRequest(
-            action="publish_video",
+            action=action,  # type: ignore[arg-type]
             job_id=job_id,
             account_id=account_id,
             platform=platform,
@@ -251,7 +258,11 @@ class JobScheduler:
             chrome_executable=preferred_browser.executable_path if preferred_browser else None,
             proxy_url=self.service.get_account_proxy_raw(account_id),
             enable_stealth_js=bool(payload.get("enable_stealth_js", False)),
+            content_type=content_type if content_type in action_map else "video",  # type: ignore[arg-type]
             video_path=batch.get("video_path"),
+            media_paths=list(batch.get("media_paths") or []),
+            content_body=str(batch.get("content_body") or ""),
+            article_theme=str(batch.get("article_theme") or "modern"),
             cover_path=cover_path,
             title=str(payload.get("title") or batch.get("title_hint") or ""),
             short_title=payload.get("short_title"),

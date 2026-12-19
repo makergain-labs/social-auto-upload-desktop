@@ -5,7 +5,7 @@ import { AccountsView } from "@/components/AccountsView";
 import { BrowserBanner } from "@/components/BrowserBanner";
 import { DashboardView } from "@/components/DashboardView";
 import { DISCLAIMER_STORAGE_KEY, DisclaimerDialog } from "@/components/DisclaimerDialog";
-import { LogDrawer } from "@/components/LogDrawer";
+import { LogsView } from "@/components/LogsView";
 import { PublishComposer } from "@/components/PublishComposer";
 import { SettingsView } from "@/components/SettingsView";
 import { Sidebar, type NavKey } from "@/components/Sidebar";
@@ -20,7 +20,6 @@ import {
   type HealthInfo,
   type PlatformPolicyItem,
   type PublishBatch,
-  type PublishJob,
 } from "@/lib/api";
 
 export default function App() {
@@ -36,7 +35,8 @@ export default function App() {
   const [providers, setProviders] = useState<AIProvider[]>([]);
   const [sseConnected, setSseConnected] = useState(false);
   const [progressMap, setProgressMap] = useState<Record<string, { percent: number; phase: string }>>({});
-  const [logJob, setLogJob] = useState<PublishJob | null>(null);
+  const [focusedLogBatchId, setFocusedLogBatchId] = useState<string | null>(null);
+  const [focusedLogJobId, setFocusedLogJobId] = useState<string | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [disclaimerOpen, setDisclaimerOpen] = useState(false);
   const [disclaimerRequired, setDisclaimerRequired] = useState(false);
@@ -152,9 +152,15 @@ export default function App() {
               {nav === "dashboard" && (
                 <DashboardView
                   batches={batches}
+                  groups={groups}
+                  accounts={accounts}
                   progressMap={progressMap}
                   onRefresh={() => void refreshAll()}
-                  onOpenLogs={setLogJob}
+                  onOpenLogsCenter={(batchId, jobId) => {
+                    setFocusedLogBatchId(batchId ?? null);
+                    setFocusedLogJobId(jobId ?? null);
+                    setNav("logs");
+                  }}
                   onNavigatePublish={() => setNav("publish")}
                 />
               )}
@@ -176,11 +182,24 @@ export default function App() {
                   onRefresh={() => void refreshAll()}
                 />
               )}
+              {nav === "logs" && (
+                <LogsView
+                  batches={batches}
+                  accounts={accounts}
+                  initialBatchId={focusedLogBatchId}
+                  initialJobId={focusedLogJobId}
+                  onClearFocus={() => {
+                    setFocusedLogBatchId(null);
+                    setFocusedLogJobId(null);
+                  }}
+                />
+              )}
               {nav === "settings" && (
                 <SettingsView
                   manifest={manifest}
                   providers={providers}
                   onRefresh={() => void refreshAll()}
+                  onOpenLogsCenter={() => setNav("logs")}
                 />
               )}
             </motion.div>
@@ -188,7 +207,6 @@ export default function App() {
         </div>
       </main>
 
-      <LogDrawer job={logJob} onClose={() => setLogJob(null)} />
       <DisclaimerDialog
         open={disclaimerOpen}
         requireAck={disclaimerRequired}

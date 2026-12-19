@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   Moon,
   PlusSquare,
+  ScrollText,
   Settings,
   ShieldCheck,
   Sun,
@@ -12,12 +13,13 @@ import { cn } from "@/lib/utils";
 import { BrandLogo } from "@/components/BrandLogo";
 import type { HealthInfo } from "@/lib/api";
 
-export type NavKey = "dashboard" | "publish" | "accounts" | "settings";
+export type NavKey = "dashboard" | "publish" | "accounts" | "logs" | "settings";
 
 const NAV_ITEMS: Array<{ key: NavKey; label: string; icon: typeof LayoutDashboard }> = [
   { key: "dashboard", label: "发布看板", icon: LayoutDashboard },
   { key: "publish", label: "新建投稿", icon: PlusSquare },
-  { key: "accounts", label: "账号管理", icon: Users },
+  { key: "accounts", label: "账号与分组", icon: Users },
+  { key: "logs", label: "日志中心", icon: ScrollText },
   { key: "settings", label: "设置", icon: Settings },
 ];
 

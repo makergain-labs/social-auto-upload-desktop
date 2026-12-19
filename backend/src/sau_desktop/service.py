@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import calendar
+import hashlib
 import importlib.util
 import json
 import re
@@ -17,6 +19,8 @@ from sau_desktop.config import Settings
 from sau_desktop.db import Database
 from sau_desktop.logging_store import default_retention_days
 from sau_desktop.policies import (
+    BEIJING,
+    CONTENT_TYPE_LABELS,
     get_platform_policy,
     mask_proxy_url,
     normalize_proxy_url,
@@ -121,11 +125,19 @@ def _row_to_job(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def _row_to_batch(row: sqlite3.Row) -> dict[str, Any]:
+    keys = set(row.keys())
+    media_raw = row["media_paths_json"] if "media_paths_json" in keys else "[]"
+    groups_raw = row["group_ids_json"] if "group_ids_json" in keys else "[]"
     return {
         "id": row["id"],
         "title_hint": row["title_hint"],
+        "content_type": row["content_type"] if "content_type" in keys else "video",
         "video_path": row["video_path"],
         "video_sha256": row["video_sha256"],
+        "media_paths": json.loads(media_raw or "[]"),
+        "content_body": row["content_body"] if "content_body" in keys else "",
+        "article_theme": row["article_theme"] if "article_theme" in keys else "modern",
+        "group_ids": json.loads(groups_raw or "[]"),
         "cover_map": json.loads(row["cover_map_json"]),
         "scheduled_at": row["scheduled_at"],
         "ai_declaration": bool(row["ai_declaration"]),
@@ -854,8 +866,13 @@ class ControlPlaneService:
         self,
         *,
         title_hint: str = "",
-        video_path: str,
-        video_sha256: str,
+        content_type: str = "video",
+        video_path: str = "",
+        video_sha256: str = "",
+        media_paths: list[str] | None = None,
+        content_body: str = "",
+        article_theme: str = "modern",
+        group_ids: list[str] | None = None,
         jobs_spec: list[dict[str, Any]],
         cover_map: dict[str, str] | None = None,
         scheduled_at: str | None = None,
@@ -867,10 +884,54 @@ class ControlPlaneService:
             raise ValueError(
                 f"initial_status must be draft, validating, or queued, got '{initial_status.value}'"
             )
-        if not video_path.strip():
-            raise ValueError("video_path must not be empty")
-        if not video_sha256.strip():
-            raise ValueError("video_sha256 must not be empty")
+        clean_ct = (content_type or "video").strip().lower()
+        if clean_ct not in CONTENT_TYPE_LABELS:
+            raise ValueError(f"Unsupported content_type: {clean_ct}")
+        clean_media = [str(m).strip() for m in (media_paths or []) if str(m).strip()]
+        clean_body = str(content_body or "")
+        clean_theme = (article_theme or "modern").strip() or "modern"
+        clean_group_ids = _dedupe_ids(group_ids)
+
+        effective_path = video_path.strip()
+        effective_sha = video_sha256.strip()
+        if clean_ct == "video":
+            if not effective_path:
+                raise ValueError("video_path must not be empty")
+            if not effective_sha:
+                raise ValueError("video_sha256 must not be empty")
+        elif clean_ct == "image_note":
+            if not clean_media:
+                raise ValueError("图文投稿至少需要添加 1 张图片")
+            if not effective_path:
+                effective_path = clean_media[0]
+            if not effective_sha:
+                canonical = json.dumps(
+                    {
+                        "content_type": "image_note",
+                        "media_paths": clean_media,
+                        "title": title_hint.strip(),
+                        "body": clean_body.strip(),
+                    },
+                    sort_keys=True,
+                    ensure_ascii=False,
+                )
+                effective_sha = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        else:  # article
+            if not clean_body.strip() and not effective_path:
+                raise ValueError("文章正文不能为空")
+            if not effective_sha:
+                canonical = json.dumps(
+                    {
+                        "content_type": "article",
+                        "title": title_hint.strip(),
+                        "body": clean_body.strip(),
+                        "theme": clean_theme,
+                    },
+                    sort_keys=True,
+                    ensure_ascii=False,
+                )
+                effective_sha = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
         if not jobs_spec:
             raise ValueError("jobs_spec must contain at least one job")
 
@@ -897,6 +958,10 @@ class ControlPlaneService:
                     platform = str(acc_row["platform"]).lower()
 
                 policy = get_platform_policy(platform)
+                if clean_ct not in policy.supported_content_types:
+                    ct_label = CONTENT_TYPE_LABELS[clean_ct]
+                    raise ValueError(f"{policy.label}暂不支持「{ct_label}」投稿")
+
                 is_dry_run = bool(payload.get("dry_run", False))
                 is_unlocked = bool(allow_high_risk_auto_publish or payload.get("allow_high_risk_auto_publish", False))
                 if not policy.auto_publish_enabled and not is_dry_run and not is_unlocked:
@@ -905,7 +970,7 @@ class ControlPlaneService:
                         "请使用 dry_run 演练模式或显式设置 allow_high_risk_auto_publish=true"
                     )
 
-                idem_key = compute_idempotency_key(video_sha256, account_id, platform, payload)
+                idem_key = compute_idempotency_key(effective_sha, account_id, platform, payload)
                 if idem_key in seen_keys_in_batch:
                     raise DuplicateJobError(
                         existing_job_id="(within same batch)",
@@ -934,16 +999,22 @@ class ControlPlaneService:
             conn.execute(
                 """
                 INSERT INTO publish_batches (
-                    id, title_hint, video_path, video_sha256, cover_map_json,
-                    scheduled_at, ai_declaration, created_at
+                    id, title_hint, content_type, video_path, video_sha256,
+                    media_paths_json, content_body, article_theme, group_ids_json,
+                    cover_map_json, scheduled_at, ai_declaration, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     batch_id,
                     title_hint,
-                    video_path,
-                    video_sha256,
+                    clean_ct,
+                    effective_path,
+                    effective_sha,
+                    json.dumps(clean_media, ensure_ascii=False),
+                    clean_body,
+                    clean_theme,
+                    json.dumps(clean_group_ids, ensure_ascii=False),
                     json.dumps(cover_map or {}, ensure_ascii=False),
                     scheduled_at,
                     int(bool(ai_declaration)),
@@ -1495,6 +1566,9 @@ class ControlPlaneService:
     def validate_batch_preflight(
         self,
         *,
+        content_type: str = "video",
+        media_paths: list[str] | None = None,
+        content_body: str = "",
         title: str = "",
         description: str = "",
         tags: list[str] | None = None,
@@ -1517,6 +1591,9 @@ class ControlPlaneService:
             effective_schedule = overrides.get(aid) or overrides.get(platform) or scheduled_at
             check = validate_publish_payload(
                 platform,
+                content_type=content_type,
+                media_paths=media_paths,
+                content_body=content_body,
                 title=title,
                 description=description,
                 tags=tags,
@@ -1560,6 +1637,284 @@ class ControlPlaneService:
                 }
             )
         return {"ok": not has_errors, "accounts": results}
+
+    def analytics_overview(
+        self,
+        *,
+        days: int = 14,
+        month: str | None = None,
+        group_id: str | None = None,
+        content_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Compute Beijing-time KPIs, trend series, and monthly calendar by group."""
+        now_bj = datetime.now(BEIJING)
+        today_date = now_bj.date()
+
+        target_year = now_bj.year
+        target_month = now_bj.month
+        if month:
+            m = re.fullmatch(r"(\d{4})-(\d{2})", month.strip())
+            if m:
+                y_val, mo_val = int(m.group(1)), int(m.group(2))
+                if 2000 <= y_val <= 2100 and 1 <= mo_val <= 12:
+                    target_year, target_month = y_val, mo_val
+        month_str = f"{target_year:04d}-{target_month:02d}"
+        month_days_count = calendar.monthrange(target_year, target_month)[1]
+
+        filter_gid = group_id.strip() if group_id and group_id.strip() not in ("", "all") else None
+        filter_ct = (
+            content_type.strip().lower()
+            if content_type and content_type.strip().lower() not in ("", "all")
+            else None
+        )
+
+        with self.db.read() as conn:
+            group_rows = conn.execute(
+                "SELECT id, name FROM account_groups ORDER BY created_at ASC, id ASC"
+            ).fetchall()
+            member_rows = conn.execute(
+                "SELECT group_id, account_id FROM account_group_members"
+            ).fetchall()
+            batch_rows = conn.execute(
+                "SELECT * FROM publish_batches ORDER BY created_at DESC, id DESC"
+            ).fetchall()
+            job_rows = conn.execute(
+                "SELECT * FROM publish_jobs ORDER BY created_at ASC, id ASC"
+            ).fetchall()
+
+        group_name_map: dict[str, str] = {r["id"]: r["name"] for r in group_rows}
+        groups_list = [{"id": r["id"], "name": r["name"]} for r in group_rows]
+
+        acc_to_groups: dict[str, list[str]] = {}
+        for mr in member_rows:
+            if mr["group_id"] in group_name_map:
+                acc_to_groups.setdefault(mr["account_id"], []).append(mr["group_id"])
+
+        jobs_by_batch: dict[str, list[dict[str, Any]]] = {}
+        for jr in job_rows:
+            j = _row_to_job(jr)
+            jobs_by_batch.setdefault(j["batch_id"], []).append(j)
+
+        def _bj_date_str(iso_raw: str | None) -> str:
+            if not iso_raw:
+                return today_date.isoformat()
+            try:
+                dt = datetime.fromisoformat(str(iso_raw).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return dt.astimezone(BEIJING).date().isoformat()
+            except ValueError:
+                return today_date.isoformat()
+
+        enriched_batches: list[dict[str, Any]] = []
+        for br in batch_rows:
+            b = _row_to_batch(br)
+            b_jobs = jobs_by_batch.get(b["id"], [])
+            explicit_gids = [g for g in (b.get("group_ids") or []) if g in group_name_map]
+            if explicit_gids:
+                resolved_gids = _dedupe_ids(explicit_gids)
+            else:
+                derived: list[str] = []
+                for j in b_jobs:
+                    for gid in acc_to_groups.get(j["account_id"], []):
+                        if gid not in derived:
+                            derived.append(gid)
+                resolved_gids = derived
+            effective_ct = b.get("content_type") or "video"
+            if filter_ct and effective_ct != filter_ct:
+                continue
+            if filter_gid and filter_gid not in resolved_gids:
+                continue
+            date_key = _bj_date_str(b.get("scheduled_at") or b.get("created_at"))
+            enriched_batches.append(
+                {
+                    "batch": b,
+                    "jobs": b_jobs,
+                    "group_ids": resolved_gids,
+                    "group_names": [group_name_map[g] for g in resolved_gids if g in group_name_map],
+                    "content_type": effective_ct,
+                    "date": date_key,
+                }
+            )
+
+        # KPI aggregation
+        total_works = len(enriched_batches)
+        total_jobs = sum(len(x["jobs"]) for x in enriched_batches)
+        month_works = sum(1 for x in enriched_batches if x["date"].startswith(month_str))
+        month_jobs = sum(len(x["jobs"]) for x in enriched_batches if x["date"].startswith(month_str))
+
+        last_7_dates = {(today_date - timedelta(days=i)).isoformat() for i in range(7)}
+        prev_7_dates = {(today_date - timedelta(days=i)).isoformat() for i in range(7, 14)}
+        last_7d_works = sum(1 for x in enriched_batches if x["date"] in last_7_dates)
+        last_7d_jobs = sum(len(x["jobs"]) for x in enriched_batches if x["date"] in last_7_dates)
+        prev_7d_works = sum(1 for x in enriched_batches if x["date"] in prev_7_dates)
+        prev_7d_jobs = sum(len(x["jobs"]) for x in enriched_batches if x["date"] in prev_7_dates)
+
+        all_jobs_flat = [j for x in enriched_batches for j in x["jobs"]]
+        success_jobs_total = sum(1 for j in all_jobs_flat if j["status"] == "success")
+        terminal_jobs_total = sum(
+            1 for j in all_jobs_flat if j["status"] in ("success", "failed", "unknown", "cancelled")
+        )
+        success_rate = (
+            round(success_jobs_total * 100.0 / terminal_jobs_total, 1)
+            if terminal_jobs_total > 0
+            else 0.0
+        )
+        attention_jobs = sum(
+            1 for j in all_jobs_flat if j["status"] in ("failed", "waiting_human", "unknown")
+        )
+        active_jobs = sum(1 for j in all_jobs_flat if j["status"] in ("queued", "running"))
+
+        # Trend series
+        window = max(7, min(90, int(days)))
+        trend_buckets: dict[str, dict[str, Any]] = {}
+        trend_dates: list[str] = []
+        for offset in range(window - 1, -1, -1):
+            d = today_date - timedelta(days=offset)
+            dk = d.isoformat()
+            trend_dates.append(dk)
+            trend_buckets[dk] = {
+                "date": dk,
+                "label": f"{d.month}/{d.day}",
+                "total_works": 0,
+                "total_jobs": 0,
+                "success_works": 0,
+                "success_jobs": 0,
+                "by_group": {g["id"]: {"works": 0, "jobs": 0} for g in groups_list},
+            }
+
+        for entry in enriched_batches:
+            bucket = trend_buckets.get(entry["date"])
+            if bucket is None:
+                continue
+            b_jobs = entry["jobs"]
+            job_count = len(b_jobs)
+            ok_count = sum(1 for j in b_jobs if j["status"] == "success")
+            all_ok = bool(b_jobs) and ok_count == job_count
+            bucket["total_works"] += 1
+            bucket["total_jobs"] += job_count
+            if all_ok:
+                bucket["success_works"] += 1
+            bucket["success_jobs"] += ok_count
+            for gid in entry["group_ids"]:
+                if gid in bucket["by_group"]:
+                    bucket["by_group"][gid]["works"] += 1
+                    bucket["by_group"][gid]["jobs"] += job_count
+
+        # Monthly calendar
+        cal_days_map: dict[str, dict[str, Any]] = {}
+        for day_num in range(1, month_days_count + 1):
+            dk = f"{target_year:04d}-{target_month:02d}-{day_num:02d}"
+            cal_days_map[dk] = {
+                "date": dk,
+                "day": day_num,
+                "total_works": 0,
+                "total_jobs": 0,
+                "_group_agg": {},
+                "by_content_type": {"video": 0, "image_note": 0, "article": 0},
+                "items": [],
+            }
+
+        for entry in enriched_batches:
+            cell = cal_days_map.get(entry["date"])
+            if cell is None:
+                continue
+            b = entry["batch"]
+            b_jobs = entry["jobs"]
+            j_count = len(b_jobs)
+            ok_cnt = sum(1 for j in b_jobs if j["status"] == "success")
+            fail_cnt = sum(1 for j in b_jobs if j["status"] == "failed")
+            att_cnt = sum(1 for j in b_jobs if j["status"] in ("failed", "waiting_human", "unknown"))
+
+            cell["total_works"] += 1
+            cell["total_jobs"] += j_count
+            ct = entry["content_type"]
+            cell["by_content_type"][ct] = cell["by_content_type"].get(ct, 0) + 1
+
+            agg: dict[str, dict[str, Any]] = cell["_group_agg"]
+            gids = entry["group_ids"]
+            if gids:
+                for gid in gids:
+                    if gid not in agg:
+                        agg[gid] = {
+                            "group_id": gid,
+                            "group_name": group_name_map.get(gid, gid),
+                            "works": 0,
+                            "jobs": 0,
+                        }
+                    agg[gid]["works"] += 1
+                    agg[gid]["jobs"] += j_count
+            else:
+                ug_key = "__ungrouped__"
+                if ug_key not in agg:
+                    agg[ug_key] = {
+                        "group_id": ug_key,
+                        "group_name": "未分组",
+                        "works": 0,
+                        "jobs": 0,
+                    }
+                agg[ug_key]["works"] += 1
+                agg[ug_key]["jobs"] += j_count
+
+            cell["items"].append(
+                {
+                    "batch_id": b["id"],
+                    "title_hint": b.get("title_hint") or "未命名稿件",
+                    "content_type": ct,
+                    "created_at": b.get("created_at"),
+                    "group_ids": gids,
+                    "group_names": entry["group_names"],
+                    "total_jobs": j_count,
+                    "success_jobs": ok_cnt,
+                    "failed_jobs": fail_cnt,
+                    "attention_jobs": att_cnt,
+                    "jobs": [
+                        {
+                            "id": j["id"],
+                            "account_id": j["account_id"],
+                            "platform": j["platform"],
+                            "status": j["status"],
+                            "error_detail": j.get("error_detail"),
+                            "work_url": j.get("work_url"),
+                        }
+                        for j in b_jobs
+                    ],
+                }
+            )
+
+        cal_days_out: list[dict[str, Any]] = []
+        for day_num in range(1, month_days_count + 1):
+            dk = f"{target_year:04d}-{target_month:02d}-{day_num:02d}"
+            raw_cell = cal_days_map[dk]
+            by_group_list = list(raw_cell.pop("_group_agg").values())
+            by_group_list.sort(key=lambda item: (-item["works"], item["group_name"]))
+            raw_cell["by_group"] = by_group_list
+            cal_days_out.append(raw_cell)
+
+        return {
+            "groups": groups_list,
+            "today": today_date.isoformat(),
+            "kpi": {
+                "month_works": month_works,
+                "month_jobs": month_jobs,
+                "last_7d_works": last_7d_works,
+                "last_7d_jobs": last_7d_jobs,
+                "prev_7d_works": prev_7d_works,
+                "prev_7d_jobs": prev_7d_jobs,
+                "success_rate": success_rate,
+                "attention_jobs": attention_jobs,
+                "active_jobs": active_jobs,
+                "total_works": total_works,
+                "total_jobs": total_jobs,
+            },
+            "trend": [trend_buckets[dk] for dk in trend_dates],
+            "calendar": {
+                "month": month_str,
+                "year": target_year,
+                "month_num": target_month,
+                "days": cal_days_out,
+            },
+        }
 
     def get_notification_settings(self) -> dict[str, Any]:
         row = self.db.fetchone("SELECT * FROM notification_settings WHERE id = 'default'")

@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-RunnerAction = Literal["publish_video", "login_account", "check_account"]
+RunnerAction = Literal["publish_video", "publish_note", "publish_article", "login_account", "check_account"]
 
 
 class RunnerRequest(BaseModel):
@@ -21,7 +21,11 @@ class RunnerRequest(BaseModel):
     chrome_executable: str | None = None
     proxy_url: str | None = None
     enable_stealth_js: bool = False  # Opt-in only per upstream PR #323/#326
+    content_type: Literal["video", "image_note", "article"] = "video"
     video_path: str | None = None
+    media_paths: list[str] = Field(default_factory=list)
+    content_body: str = ""
+    article_theme: str = "modern"
     cover_path: str | None = None
     title: str = ""
     short_title: str | None = None  # Optional Channels short title (PR #292)

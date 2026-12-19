@@ -30,6 +30,13 @@ BAIJIAHAO_CREATION_STATEMENTS: tuple[str, ...] = (
 )
 
 
+CONTENT_TYPE_LABELS: dict[str, str] = {
+    "video": "视频",
+    "image_note": "图文",
+    "article": "文章",
+}
+
+
 @dataclass(frozen=True)
 class PlatformPolicy:
     key: str
@@ -40,6 +47,7 @@ class PlatformPolicy:
     tag_max_count: int | None = None
     tag_max_chars: int | None = None
     required_covers: tuple[str, ...] = ()
+    supported_content_types: tuple[str, ...] = ("video",)
     schedule_min_lead_seconds: int | None = None
     schedule_max_lead_seconds: int | None = None
     schedule_minute_step: int | None = None
@@ -54,6 +62,7 @@ class PlatformPolicy:
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
         payload["required_covers"] = list(self.required_covers)
+        payload["supported_content_types"] = list(self.supported_content_types)
         return payload
 
 
@@ -65,6 +74,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         description_max_chars=1000,
         tag_max_count=5,
         required_covers=("portrait_3_4", "landscape_4_3"),
+        supported_content_types=("video", "image_note"),
         schedule_min_lead_seconds=7200,
         schedule_max_lead_seconds=14 * 86400,
         notes="默认关闭旧版脚本注入，避免上传卡在「文件解析中 0%」。",
@@ -77,6 +87,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         tag_max_count=10,
         tag_max_chars=20,
         required_covers=("landscape_4_3", "landscape_16_9"),
+        supported_content_types=("video", "article"),
         schedule_min_lead_seconds=300,
         schedule_max_lead_seconds=15 * 86400,
         schedule_minute_step=5,
@@ -89,6 +100,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         title_max_chars=16,
         description_max_chars=1000,
         required_covers=("portrait_3_4",),
+        supported_content_types=("video", "image_note"),
         schedule_max_calendar_months=1,
         notes="短标题自动将「」转为引号并清除零宽字符；定时上限为 1 个自然月。",
     ),
@@ -100,13 +112,14 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         tag_max_count=10,
         tag_max_chars=30,
         required_covers=("landscape_4_3",),
+        supported_content_types=("video", "image_note"),
         schedule_min_lead_seconds=3600,
         schedule_max_lead_seconds=14 * 86400,
         auto_publish_enabled=False,
         risk_level="high",
         min_interval_seconds=3 * 3600,
         max_per_24h=2,
-        notes="该平台风控极严，默认禁止自动发布以保护主号；仅支持演练模式（dry_run）或显式解锁后提交。",
+        notes="该平台风控极严，默认禁止自动发布以保护主号；仅支持试跑演练或显式解锁后提交。",
     ),
     "kuaishou": PlatformPolicy(
         key="kuaishou",
@@ -114,6 +127,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         title_max_chars=None,
         description_max_chars=500,
         required_covers=("portrait_3_4",),
+        supported_content_types=("video", "image_note"),
         schedule_max_lead_seconds=14 * 86400,
         notes="描述长度建议计入标题与 #话题；定时发布提交前将自动回读核验时间。",
     ),
@@ -124,6 +138,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         description_max_chars=None,
         tag_max_count=10,
         required_covers=("portrait_3_4",),
+        supported_content_types=("video", "article", "image_note"),
         schedule_min_lead_seconds=3600,
         schedule_max_lead_seconds=7 * 86400,
         notes="创作声明可选：" + " / ".join(BAIJIAHAO_CREATION_STATEMENTS),
@@ -134,6 +149,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         title_max_chars=150,
         description_max_chars=2200,
         required_covers=("portrait_3_4",),
+        supported_content_types=("video", "image_note"),
         notes="扫码登录采用状态轮询自动保存，避免进程阻塞。",
     ),
     "youtube": PlatformPolicy(
@@ -142,6 +158,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         title_max_chars=100,
         description_max_chars=5000,
         required_covers=("landscape_16_9",),
+        supported_content_types=("video",),
         schedule_min_lead_seconds=900,
         schedule_max_lead_seconds=365 * 86400,
         disallow_bare_urls_in_desc=True,
@@ -155,6 +172,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         tag_max_count=10,
         tag_max_chars=12,
         required_covers=("landscape_16_9",),
+        supported_content_types=("video", "article", "image_note"),
         schedule_min_lead_seconds=7200,
         schedule_max_lead_seconds=7 * 86400,
         notes="建议提供 16:9 横版封面；定时需提前 2 小时且在 7 天内。",
@@ -165,7 +183,8 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         title_max_chars=64,
         description_max_chars=1000,
         required_covers=("landscape_16_9",),
-        notes="支持图文与视频消息草稿准备，建议提供横版封面。",
+        supported_content_types=("article", "image_note", "video"),
+        notes="支持图文、文章与视频消息草稿准备，建议提供横版封面。",
     ),
     "weibo": PlatformPolicy(
         key="weibo",
@@ -173,7 +192,8 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         title_max_chars=80,
         description_max_chars=2000,
         required_covers=("landscape_16_9",),
-        notes="支持横版视频投稿与话题标签。",
+        supported_content_types=("video", "image_note", "article"),
+        notes="支持横版视频、图文与文章投稿及话题标签。",
     ),
     "instagram": PlatformPolicy(
         key="instagram",
@@ -181,6 +201,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         title_max_chars=None,
         description_max_chars=2200,
         required_covers=("landscape_16_9",),
+        supported_content_types=("video", "image_note"),
         schedule_min_lead_seconds=1200,
         schedule_max_lead_seconds=75 * 86400,
         notes="Reels 可选横版封面；定时需提前 20 分钟且在 75 天内。",
@@ -190,6 +211,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         label="X / Twitter",
         title_max_chars=None,
         description_max_chars=280,
+        supported_content_types=("video", "image_note"),
         schedule_min_lead_seconds=600,
         schedule_max_lead_seconds=540 * 86400,
         notes="普通账号单条正文上限 280 字符；定时需提前 10 分钟。",
@@ -199,6 +221,7 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         label="Threads",
         title_max_chars=None,
         description_max_chars=500,
+        supported_content_types=("video", "image_note"),
         schedule_min_lead_seconds=900,
         schedule_max_lead_seconds=75 * 86400,
         notes="单条正文上限 500 字符；定时需提前 15 分钟且在 75 天内。",
@@ -297,6 +320,9 @@ def plan_covers_for_platform(platform: str, cover_map: dict[str, str] | None) ->
 def validate_publish_payload(
     platform: str,
     *,
+    content_type: str = "video",
+    media_paths: list[str] | None = None,
+    content_body: str = "",
     title: str = "",
     description: str = "",
     tags: list[str] | None = None,
@@ -310,15 +336,30 @@ def validate_publish_payload(
     policy = get_platform_policy(platform)
     errors: list[str] = []
     warnings: list[str] = []
+    ct = (content_type or "video").strip().lower()
+    ct_label = CONTENT_TYPE_LABELS.get(ct, ct)
+
+    if ct not in policy.supported_content_types:
+        errors.append(f"{policy.label}暂不支持「{ct_label}」投稿")
 
     if not policy.auto_publish_enabled and not dry_run and not allow_high_risk:
         errors.append(
-            f"{policy.label}默认禁止自动发布以保护主号防风控；请改用演练模式（dry_run）或显式勾选高风险解锁后再提交"
+            f"{policy.label}默认禁止自动发布以保护主号防风控；请改用试跑模式或显式勾选解锁后再提交"
         )
 
     clean_title = normalize_platform_title(policy.key, title)
     clean_desc = str(description or "").strip()
+    clean_body = str(content_body or "").strip()
+    clean_media = [m for m in (media_paths or []) if str(m).strip()]
     clean_tags = [t.strip() for t in (tags or []) if t.strip()]
+
+    if ct == "image_note" and not clean_media:
+        errors.append("图文投稿至少需要添加 1 张图片")
+    if ct == "article":
+        if not clean_title:
+            errors.append("文章投稿建议填写标题")
+        if not clean_body:
+            errors.append("文章正文不能为空")
 
     if policy.title_max_chars is not None and len(clean_title) > policy.title_max_chars:
         errors.append(
@@ -351,12 +392,15 @@ def validate_publish_payload(
     if policy.risk_level == "high":
         warnings.append(f"{policy.label} 属于高风控平台，建议人工确认后发布并控制发文频率")
 
-    cover_plan = plan_covers_for_platform(policy.key, cover_map)
-    for slot in cover_plan["slots"]:
-        if not slot["ready"]:
-            warnings.append(f"{policy.label} 建议补充封面槽位 {slot['slot']}")
-        elif slot["fallback"]:
-            warnings.append(f"{policy.label} 封面槽位 {slot['slot']} 将使用备选比例裁剪")
+    if ct == "video":
+        cover_plan = plan_covers_for_platform(policy.key, cover_map)
+        for slot in cover_plan["slots"]:
+            if not slot["ready"]:
+                warnings.append(f"{policy.label} 建议补充封面槽位 {slot['slot']}")
+            elif slot["fallback"]:
+                warnings.append(f"{policy.label} 封面槽位 {slot['slot']} 将使用备选比例裁剪")
+    elif ct == "article" and not (cover_map and any(str(v).strip() for v in cover_map.values())):
+        warnings.append(f"{policy.label} 建议为文章补充一张封面图")
 
     if scheduled_at:
         current = now or datetime.now(timezone.utc)
