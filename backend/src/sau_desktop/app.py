@@ -40,6 +40,7 @@ from sau_desktop.schemas import (
     AccountCreateRequest,
     AccountGroupCreateRequest,
     AccountGroupResponse,
+    AccountGroupsReplaceRequest,
     AccountGroupUpdateRequest,
     AccountResponse,
     AccountUpdateRequest,
@@ -52,6 +53,8 @@ from sau_desktop.schemas import (
     BrowserListResponse,
     CancelJobRequest,
     DiagnosticBundleResponse,
+    GroupMemberAddRequest,
+    GroupMembersReplaceRequest,
     HealthResponse,
     JobLogResponse,
     JobResponse,
@@ -281,6 +284,7 @@ def create_app(
             default_tags=body.default_tags,
             default_ai_declaration=body.default_ai_declaration,
             excluded_platforms=body.excluded_platforms,
+            account_ids=body.account_ids,
         )
         request.app.state.event_bus.publish("group_updated", group)
         return AccountGroupResponse(**group)
@@ -297,6 +301,36 @@ def create_app(
             default_ai_declaration=body.default_ai_declaration,
             excluded_platforms=body.excluded_platforms,
         )
+        request.app.state.event_bus.publish("group_updated", group)
+        return AccountGroupResponse(**group)
+
+    @app.put("/api/v1/account-groups/{group_id}/members", response_model=AccountGroupResponse)
+    def replace_group_members(
+        request: Request, group_id: str, body: GroupMembersReplaceRequest
+    ) -> AccountGroupResponse:
+        svc = _get_service(request)
+        group = svc.set_group_members(group_id, body.account_ids)
+        request.app.state.event_bus.publish("group_updated", group)
+        return AccountGroupResponse(**group)
+
+    @app.post("/api/v1/account-groups/{group_id}/members", response_model=AccountGroupResponse)
+    def add_group_member(
+        request: Request, group_id: str, body: GroupMemberAddRequest
+    ) -> AccountGroupResponse:
+        svc = _get_service(request)
+        group = svc.add_group_member(group_id, body.account_id)
+        request.app.state.event_bus.publish("group_updated", group)
+        return AccountGroupResponse(**group)
+
+    @app.delete(
+        "/api/v1/account-groups/{group_id}/members/{account_id}",
+        response_model=AccountGroupResponse,
+    )
+    def remove_group_member(
+        request: Request, group_id: str, account_id: str
+    ) -> AccountGroupResponse:
+        svc = _get_service(request)
+        group = svc.remove_group_member(group_id, account_id)
         request.app.state.event_bus.publish("group_updated", group)
         return AccountGroupResponse(**group)
 
@@ -319,6 +353,7 @@ def create_app(
             body.platform,
             body.display_name,
             group_id=body.group_id,
+            group_ids=body.group_ids,
             account_id=body.account_id,
             proxy_url=body.proxy_url,
             notes=body.notes,
@@ -337,10 +372,21 @@ def create_app(
             display_name=body.display_name if "display_name" in fields else None,
             group_id=body.group_id,
             update_group="group_id" in fields,
+            group_ids=body.group_ids,
+            update_groups="group_ids" in fields,
             proxy_url=body.proxy_url,
             update_proxy="proxy_url" in fields,
             notes=body.notes if "notes" in fields else None,
         )
+        request.app.state.event_bus.publish("account_updated", account)
+        return AccountResponse(**account)
+
+    @app.put("/api/v1/accounts/{account_id}/groups", response_model=AccountResponse)
+    def replace_account_groups(
+        request: Request, account_id: str, body: AccountGroupsReplaceRequest
+    ) -> AccountResponse:
+        svc = _get_service(request)
+        account = svc.set_account_groups(account_id, body.group_ids)
         request.app.state.event_bus.publish("account_updated", account)
         return AccountResponse(**account)
 

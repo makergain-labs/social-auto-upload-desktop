@@ -42,26 +42,53 @@ def _new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
-def _row_to_account_group(row: sqlite3.Row) -> dict[str, Any]:
+def _dedupe_ids(raw_ids: list[str] | None) -> list[str]:
+    if not raw_ids:
+        return []
+    seen: set[str] = set()
+    result: list[str] = []
+    for item in raw_ids:
+        clean = str(item).strip()
+        if clean and clean not in seen:
+            seen.add(clean)
+            result.append(clean)
+    return result
+
+
+def _row_to_account_group(
+    row: sqlite3.Row,
+    *,
+    accounts: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     excluded_raw = row["excluded_platforms_json"] if "excluded_platforms_json" in row.keys() else "[]"
+    members = accounts or []
     return {
         "id": row["id"],
         "name": row["name"],
         "default_tags": json.loads(row["default_tags_json"]),
         "default_ai_declaration": bool(row["default_ai_declaration"]),
         "excluded_platforms": json.loads(excluded_raw or "[]"),
+        "account_ids": [m["id"] for m in members],
+        "accounts": members,
         "created_at": row["created_at"],
     }
 
 
-def _row_to_account(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_account(
+    row: sqlite3.Row,
+    *,
+    groups: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     raw_proxy = row["proxy_url"] if "proxy_url" in row.keys() else None
     notes = row["notes"] if "notes" in row.keys() else ""
+    joined = groups or []
     return {
         "id": row["id"],
         "platform": row["platform"],
         "display_name": row["display_name"],
         "group_id": row["group_id"],
+        "group_ids": [g["id"] for g in joined],
+        "groups": joined,
         "profile_dir": row["profile_dir"],
         "health_status": row["health_status"],
         "has_proxy": bool(raw_proxy),
@@ -266,8 +293,91 @@ class ControlPlaneService:
         }
 
     # ------------------------------------------------------------------
-    # Account groups & accounts
+    # Account groups & accounts (many-to-many with legacy group_id sync)
     # ------------------------------------------------------------------
+    def _sync_primary_group_id(self, conn: sqlite3.Connection, account_id: str) -> None:
+        first_row = conn.execute(
+            """
+            SELECT m.group_id
+            FROM account_group_members m
+            JOIN account_groups g ON g.id = m.group_id
+            WHERE m.account_id = ?
+            ORDER BY m.created_at ASC, m.group_id ASC
+            LIMIT 1
+            """,
+            (account_id,),
+        ).fetchone()
+        primary = first_row["group_id"] if first_row is not None else None
+        conn.execute(
+            "UPDATE accounts SET group_id = ? WHERE id = ?",
+            (primary, account_id),
+        )
+
+    def _enrich_groups(
+        self, conn: sqlite3.Connection, group_rows: list[sqlite3.Row]
+    ) -> list[dict[str, Any]]:
+        if not group_rows:
+            return []
+        group_ids = [r["id"] for r in group_rows]
+        placeholders = ",".join("?" for _ in group_ids)
+        member_rows = conn.execute(
+            f"""
+            SELECT m.group_id, a.id, a.platform, a.display_name, a.health_status
+            FROM account_group_members m
+            JOIN accounts a ON a.id = m.account_id
+            WHERE m.group_id IN ({placeholders})
+            ORDER BY a.created_at ASC, a.id ASC
+            """,
+            tuple(group_ids),
+        ).fetchall()
+        by_group: dict[str, list[dict[str, Any]]] = {}
+        for mr in member_rows:
+            by_group.setdefault(mr["group_id"], []).append(
+                {
+                    "id": mr["id"],
+                    "platform": mr["platform"],
+                    "display_name": mr["display_name"],
+                    "health_status": mr["health_status"],
+                }
+            )
+        return [_row_to_account_group(r, accounts=by_group.get(r["id"], [])) for r in group_rows]
+
+    def _enrich_accounts(
+        self, conn: sqlite3.Connection, account_rows: list[sqlite3.Row]
+    ) -> list[dict[str, Any]]:
+        if not account_rows:
+            return []
+        account_ids = [r["id"] for r in account_rows]
+        placeholders = ",".join("?" for _ in account_ids)
+        member_rows = conn.execute(
+            f"""
+            SELECT m.account_id, g.id, g.name
+            FROM account_group_members m
+            JOIN account_groups g ON g.id = m.group_id
+            WHERE m.account_id IN ({placeholders})
+            ORDER BY g.created_at ASC, g.id ASC
+            """,
+            tuple(account_ids),
+        ).fetchall()
+        by_account: dict[str, list[dict[str, Any]]] = {}
+        for mr in member_rows:
+            by_account.setdefault(mr["account_id"], []).append(
+                {"id": mr["id"], "name": mr["name"]}
+            )
+        return [_row_to_account(r, groups=by_account.get(r["id"], [])) for r in account_rows]
+
+    def _ensure_groups_exist(self, conn: sqlite3.Connection, group_ids: list[str]) -> None:
+        for gid in group_ids:
+            row = conn.execute("SELECT id FROM account_groups WHERE id = ?", (gid,)).fetchone()
+            if row is None:
+                raise NotFoundError(f"Account group not found: {gid}")
+
+    def _ensure_accounts_exist(self, conn: sqlite3.Connection, account_ids: list[str]) -> None:
+        for aid in account_ids:
+            row = conn.execute("SELECT id FROM accounts WHERE id = ?", (aid,)).fetchone()
+            if row is None:
+                raise NotFoundError(f"Account not found: {aid}")
+
     def create_account_group(
         self,
         name: str,
@@ -275,6 +385,7 @@ class ControlPlaneService:
         default_tags: list[str] | None = None,
         default_ai_declaration: bool = False,
         excluded_platforms: list[str] | None = None,
+        account_ids: list[str] | None = None,
         group_id: str | None = None,
     ) -> dict[str, Any]:
         clean_name = name.strip()
@@ -290,7 +401,9 @@ class ControlPlaneService:
             [p.strip().lower() for p in effective_excluded if p.strip()],
             ensure_ascii=False,
         )
+        deduped_accounts = _dedupe_ids(account_ids)
         with self.db.transaction() as conn:
+            self._ensure_accounts_exist(conn, deduped_accounts)
             conn.execute(
                 """
                 INSERT INTO account_groups (
@@ -301,9 +414,18 @@ class ControlPlaneService:
                 """,
                 (gid, clean_name, tags_json, int(bool(default_ai_declaration)), excl_json, now),
             )
+            for aid in deduped_accounts:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO account_group_members (group_id, account_id, created_at)
+                    VALUES (?, ?, ?)
+                    """,
+                    (gid, aid, now),
+                )
+                self._sync_primary_group_id(conn, aid)
             row = conn.execute("SELECT * FROM account_groups WHERE id = ?", (gid,)).fetchone()
-        assert row is not None
-        return _row_to_account_group(row)
+            assert row is not None
+            return self._enrich_groups(conn, [row])[0]
 
     def update_account_group(
         self,
@@ -349,20 +471,98 @@ class ControlPlaneService:
                 (next_name, next_tags, next_ai, next_excl, group_id),
             )
             updated = conn.execute("SELECT * FROM account_groups WHERE id = ?", (group_id,)).fetchone()
-        assert updated is not None
-        return _row_to_account_group(updated)
+            assert updated is not None
+            return self._enrich_groups(conn, [updated])[0]
+
+    def set_group_members(self, group_id: str, account_ids: list[str]) -> dict[str, Any]:
+        deduped = _dedupe_ids(account_ids)
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT * FROM account_groups WHERE id = ?", (group_id,)).fetchone()
+            if row is None:
+                raise NotFoundError(f"Account group not found: {group_id}")
+            self._ensure_accounts_exist(conn, deduped)
+            prev_rows = conn.execute(
+                "SELECT account_id FROM account_group_members WHERE group_id = ?", (group_id,)
+            ).fetchall()
+            affected = {r["account_id"] for r in prev_rows} | set(deduped)
+            conn.execute("DELETE FROM account_group_members WHERE group_id = ?", (group_id,))
+            for aid in deduped:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO account_group_members (group_id, account_id, created_at)
+                    VALUES (?, ?, ?)
+                    """,
+                    (group_id, aid, now),
+                )
+            for aid in affected:
+                self._sync_primary_group_id(conn, aid)
+            updated = conn.execute("SELECT * FROM account_groups WHERE id = ?", (group_id,)).fetchone()
+            assert updated is not None
+            return self._enrich_groups(conn, [updated])[0]
+
+    def add_group_member(self, group_id: str, account_id: str) -> dict[str, Any]:
+        aid = account_id.strip()
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT * FROM account_groups WHERE id = ?", (group_id,)).fetchone()
+            if row is None:
+                raise NotFoundError(f"Account group not found: {group_id}")
+            acc = conn.execute("SELECT id FROM accounts WHERE id = ?", (aid,)).fetchone()
+            if acc is None:
+                raise NotFoundError(f"Account not found: {aid}")
+            existing = conn.execute(
+                "SELECT 1 FROM account_group_members WHERE group_id = ? AND account_id = ?",
+                (group_id, aid),
+            ).fetchone()
+            if existing is not None:
+                raise ValueError("该账号已在此分组中")
+            conn.execute(
+                """
+                INSERT INTO account_group_members (group_id, account_id, created_at)
+                VALUES (?, ?, ?)
+                """,
+                (group_id, aid, now),
+            )
+            self._sync_primary_group_id(conn, aid)
+            updated = conn.execute("SELECT * FROM account_groups WHERE id = ?", (group_id,)).fetchone()
+            assert updated is not None
+            return self._enrich_groups(conn, [updated])[0]
+
+    def remove_group_member(self, group_id: str, account_id: str) -> dict[str, Any]:
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT * FROM account_groups WHERE id = ?", (group_id,)).fetchone()
+            if row is None:
+                raise NotFoundError(f"Account group not found: {group_id}")
+            conn.execute(
+                "DELETE FROM account_group_members WHERE group_id = ? AND account_id = ?",
+                (group_id, account_id),
+            )
+            acc = conn.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+            if acc is not None:
+                self._sync_primary_group_id(conn, account_id)
+            updated = conn.execute("SELECT * FROM account_groups WHERE id = ?", (group_id,)).fetchone()
+            assert updated is not None
+            return self._enrich_groups(conn, [updated])[0]
 
     def delete_account_group(self, group_id: str) -> dict[str, Any]:
         with self.db.transaction() as conn:
             row = conn.execute("SELECT id FROM account_groups WHERE id = ?", (group_id,)).fetchone()
             if row is None:
                 raise NotFoundError(f"Account group not found: {group_id}")
+            member_rows = conn.execute(
+                "SELECT account_id FROM account_group_members WHERE group_id = ?", (group_id,)
+            ).fetchall()
+            affected = [r["account_id"] for r in member_rows]
             conn.execute("DELETE FROM account_groups WHERE id = ?", (group_id,))
+            for aid in affected:
+                self._sync_primary_group_id(conn, aid)
         return {"deleted": True, "id": group_id}
 
     def list_account_groups(self) -> list[dict[str, Any]]:
-        rows = self.db.fetchall("SELECT * FROM account_groups ORDER BY created_at ASC, id ASC")
-        return [_row_to_account_group(r) for r in rows]
+        with self.db.read() as conn:
+            rows = conn.execute("SELECT * FROM account_groups ORDER BY created_at ASC, id ASC").fetchall()
+            return self._enrich_groups(conn, rows)
 
     def create_account(
         self,
@@ -370,6 +570,7 @@ class ControlPlaneService:
         display_name: str,
         *,
         group_id: str | None = None,
+        group_ids: list[str] | None = None,
         account_id: str | None = None,
         proxy_url: str | None = None,
         notes: str = "",
@@ -385,14 +586,16 @@ class ControlPlaneService:
         aid = account_id or _new_id("acc")
         profile_dir = ensure_account_profile_dir(self.profiles_dir, aid)
         now = _utc_now()
+        if group_ids is not None:
+            effective_group_ids = _dedupe_ids(group_ids)
+        elif group_id is not None:
+            effective_group_ids = _dedupe_ids([group_id])
+        else:
+            effective_group_ids = []
+        primary_group_id = effective_group_ids[0] if effective_group_ids else None
 
         with self.db.transaction() as conn:
-            if group_id is not None:
-                group_row = conn.execute(
-                    "SELECT id FROM account_groups WHERE id = ?", (group_id,)
-                ).fetchone()
-                if group_row is None:
-                    raise NotFoundError(f"Account group not found: {group_id}")
+            self._ensure_groups_exist(conn, effective_group_ids)
             conn.execute(
                 """
                 INSERT INTO accounts (
@@ -401,11 +604,28 @@ class ControlPlaneService:
                 )
                 VALUES (?, ?, ?, ?, ?, 'unknown', ?, ?, ?)
                 """,
-                (aid, clean_platform, clean_name, group_id, str(profile_dir), clean_proxy, notes.strip(), now),
+                (
+                    aid,
+                    clean_platform,
+                    clean_name,
+                    primary_group_id,
+                    str(profile_dir),
+                    clean_proxy,
+                    notes.strip(),
+                    now,
+                ),
             )
+            for gid in effective_group_ids:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO account_group_members (group_id, account_id, created_at)
+                    VALUES (?, ?, ?)
+                    """,
+                    (gid, aid, now),
+                )
             row = conn.execute("SELECT * FROM accounts WHERE id = ?", (aid,)).fetchone()
-        assert row is not None
-        return _row_to_account(row)
+            assert row is not None
+            return self._enrich_accounts(conn, [row])[0]
 
     def update_account(
         self,
@@ -414,10 +634,13 @@ class ControlPlaneService:
         display_name: str | None = None,
         group_id: str | None = None,
         update_group: bool = False,
+        group_ids: list[str] | None = None,
+        update_groups: bool = False,
         proxy_url: str | None = None,
         update_proxy: bool = False,
         notes: str | None = None,
     ) -> dict[str, Any]:
+        now = _utc_now()
         with self.db.transaction() as conn:
             row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
             if row is None:
@@ -425,13 +648,46 @@ class ControlPlaneService:
             next_name = display_name.strip() if display_name is not None else row["display_name"]
             if not next_name:
                 raise ValueError("display_name must not be empty")
-            next_group = group_id if update_group else row["group_id"]
-            if next_group is not None:
-                g = conn.execute("SELECT id FROM account_groups WHERE id = ?", (next_group,)).fetchone()
-                if g is None:
-                    raise NotFoundError(f"Account group not found: {next_group}")
             next_proxy = normalize_proxy_url(proxy_url) if update_proxy else row["proxy_url"]
             next_notes = notes.strip() if notes is not None else row["notes"]
+
+            if update_groups:
+                target_group_ids = _dedupe_ids(group_ids)
+                self._ensure_groups_exist(conn, target_group_ids)
+                conn.execute(
+                    "DELETE FROM account_group_members WHERE account_id = ?", (account_id,)
+                )
+                for gid in target_group_ids:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO account_group_members (group_id, account_id, created_at)
+                        VALUES (?, ?, ?)
+                        """,
+                        (gid, account_id, now),
+                    )
+                next_group = target_group_ids[0] if target_group_ids else None
+            elif update_group:
+                if group_id is not None:
+                    self._ensure_groups_exist(conn, [group_id])
+                    conn.execute(
+                        "DELETE FROM account_group_members WHERE account_id = ?", (account_id,)
+                    )
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO account_group_members (group_id, account_id, created_at)
+                        VALUES (?, ?, ?)
+                        """,
+                        (group_id, account_id, now),
+                    )
+                    next_group = group_id
+                else:
+                    conn.execute(
+                        "DELETE FROM account_group_members WHERE account_id = ?", (account_id,)
+                    )
+                    next_group = None
+            else:
+                next_group = row["group_id"]
+
             conn.execute(
                 """
                 UPDATE accounts
@@ -441,8 +697,11 @@ class ControlPlaneService:
                 (next_name, next_group, next_proxy, next_notes, account_id),
             )
             updated = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
-        assert updated is not None
-        return _row_to_account(updated)
+            assert updated is not None
+            return self._enrich_accounts(conn, [updated])[0]
+
+    def set_account_groups(self, account_id: str, group_ids: list[str]) -> dict[str, Any]:
+        return self.update_account(account_id, group_ids=group_ids, update_groups=True)
 
     def get_account_proxy_raw(self, account_id: str) -> str | None:
         """Internal use only: fetch unmasked proxy URL to pass to sau_runner stdin."""
@@ -452,14 +711,16 @@ class ControlPlaneService:
         return row["proxy_url"]
 
     def list_accounts(self) -> list[dict[str, Any]]:
-        rows = self.db.fetchall("SELECT * FROM accounts ORDER BY created_at ASC, id ASC")
-        return [_row_to_account(r) for r in rows]
+        with self.db.read() as conn:
+            rows = conn.execute("SELECT * FROM accounts ORDER BY created_at ASC, id ASC").fetchall()
+            return self._enrich_accounts(conn, rows)
 
     def get_account(self, account_id: str) -> dict[str, Any]:
-        row = self.db.fetchone("SELECT * FROM accounts WHERE id = ?", (account_id,))
-        if row is None:
-            raise NotFoundError(f"Account not found: {account_id}")
-        return _row_to_account(row)
+        with self.db.read() as conn:
+            row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+            if row is None:
+                raise NotFoundError(f"Account not found: {account_id}")
+            return self._enrich_accounts(conn, [row])[0]
 
     def update_account_health(
         self,
@@ -494,8 +755,8 @@ class ControlPlaneService:
                     (health_status, now, account_id),
                 )
             row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
-        assert row is not None
-        return _row_to_account(row)
+            assert row is not None
+            return self._enrich_accounts(conn, [row])[0]
 
     def delete_account(self, account_id: str) -> dict[str, Any]:
         with self.db.transaction() as conn:

@@ -216,8 +216,9 @@ export function PublishComposer({
 
   const selectByGroup = (group: AccountGroup) => {
     const excluded = new Set(group.excluded_platforms ?? []);
+    const memberIds = new Set(group.account_ids ?? []);
     const ids = accounts
-      .filter((a) => a.group_id === group.id && !excluded.has(a.platform))
+      .filter((a) => memberIds.has(a.id) && !excluded.has(a.platform))
       .map((a) => a.id);
     setSelectedIds(ids);
     if (!tags.trim() && group.default_tags.length > 0) {

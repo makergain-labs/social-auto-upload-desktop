@@ -110,6 +110,16 @@ CREATE TABLE IF NOT EXISTS notification_settings (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS account_group_members (
+    group_id TEXT NOT NULL REFERENCES account_groups(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (group_id, account_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_members_account
+    ON account_group_members(account_id);
+
 CREATE INDEX IF NOT EXISTS idx_publish_jobs_batch_id
     ON publish_jobs(batch_id);
 
@@ -157,6 +167,13 @@ class Database:
             self._ensure_column("account_groups", "excluded_platforms_json", "TEXT NOT NULL DEFAULT '[]'")
             self._ensure_column("accounts", "proxy_url", "TEXT")
             self._ensure_column("accounts", "notes", "TEXT NOT NULL DEFAULT ''")
+            # Idempotent backfill from legacy accounts.group_id into many-to-many table.
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO account_group_members (group_id, account_id, created_at)
+                SELECT group_id, id, created_at FROM accounts WHERE group_id IS NOT NULL;
+                """
+            )
             self._conn.execute("PRAGMA foreign_keys = ON;")
 
     def _ensure_column(self, table: str, column: str, definition: str) -> None:

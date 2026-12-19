@@ -17,10 +17,6 @@ export const DISCLAIMER_ITEMS: Array<{ title: string; body: string }> = [
     title: "3. 合规与风险自担",
     body: "各内容平台的规则与风控策略可能随时调整。使用前请遵守所在平台的服务条款与当地法律法规；因违规内容、高频操作或平台规则变化导致的限流、封禁等风险由使用者自行承担。",
   },
-  {
-    title: "4. 内容与 AI 标识",
-    body: "如作品包含 AI 生成或合成内容，请主动勾选相应声明开关；本工具默认不替你预勾选可选声明，以避免误标普通实拍内容。",
-  },
 ];
 
 export function DisclaimerDialog({

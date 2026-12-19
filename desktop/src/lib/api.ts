@@ -27,12 +27,26 @@ export interface BrowserListResponse {
   install_links: Record<string, string>;
 }
 
+export interface GroupMemberSummary {
+  id: string;
+  platform: string;
+  display_name: string;
+  health_status: string;
+}
+
+export interface AccountGroupSummary {
+  id: string;
+  name: string;
+}
+
 export interface AccountGroup {
   id: string;
   name: string;
   default_tags: string[];
   default_ai_declaration: boolean;
   excluded_platforms: string[];
+  account_ids: string[];
+  accounts: GroupMemberSummary[];
   created_at: string;
 }
 
@@ -41,6 +55,8 @@ export interface Account {
   platform: string;
   display_name: string;
   group_id: string | null;
+  group_ids: string[];
+  groups: AccountGroupSummary[];
   profile_dir: string;
   health_status: string;
   has_proxy: boolean;
@@ -291,10 +307,20 @@ export const sauApi = {
     default_tags: string[];
     default_ai_declaration: boolean;
     excluded_platforms?: string[];
+    account_ids?: string[];
   }) =>
     apiRequest<AccountGroup>("/api/v1/account-groups", {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+  setGroupMembers: (groupId: string, account_ids: string[]) =>
+    apiRequest<AccountGroup>(`/api/v1/account-groups/${groupId}/members`, {
+      method: "PUT",
+      body: JSON.stringify({ account_ids }),
+    }),
+  removeGroupMember: (groupId: string, accountId: string) =>
+    apiRequest<AccountGroup>(`/api/v1/account-groups/${groupId}/members/${accountId}`, {
+      method: "DELETE",
     }),
   deleteGroup: (id: string) =>
     apiRequest<{ deleted: boolean }>(`/api/v1/account-groups/${id}`, { method: "DELETE" }),
@@ -303,6 +329,7 @@ export const sauApi = {
     platform: string;
     display_name: string;
     group_id?: string | null;
+    group_ids?: string[];
     proxy_url?: string | null;
     notes?: string;
   }) =>
@@ -312,11 +339,22 @@ export const sauApi = {
     }),
   updateAccount: (
     id: string,
-    body: { display_name?: string; group_id?: string | null; proxy_url?: string | null; notes?: string },
+    body: {
+      display_name?: string;
+      group_id?: string | null;
+      group_ids?: string[];
+      proxy_url?: string | null;
+      notes?: string;
+    },
   ) =>
     apiRequest<Account>(`/api/v1/accounts/${id}`, {
       method: "PATCH",
       body: JSON.stringify(body),
+    }),
+  setAccountGroups: (accountId: string, group_ids: string[]) =>
+    apiRequest<Account>(`/api/v1/accounts/${accountId}/groups`, {
+      method: "PUT",
+      body: JSON.stringify({ group_ids }),
     }),
   validateBatch: (body: {
     title: string;

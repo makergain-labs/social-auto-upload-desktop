@@ -30,11 +30,24 @@ class BrowserListResponse(BaseModel):
     install_links: dict[str, str]
 
 
+class GroupMemberAccountSummary(BaseModel):
+    id: str
+    platform: str
+    display_name: str
+    health_status: str
+
+
+class AccountGroupSummary(BaseModel):
+    id: str
+    name: str
+
+
 class AccountGroupCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     default_tags: list[str] = Field(default_factory=list)
     default_ai_declaration: bool = False
     excluded_platforms: list[str] = Field(default_factory=lambda: ["xiaohongshu"])
+    account_ids: list[str] | None = None
 
 
 class AccountGroupUpdateRequest(BaseModel):
@@ -50,13 +63,28 @@ class AccountGroupResponse(BaseModel):
     default_tags: list[str]
     default_ai_declaration: bool
     excluded_platforms: list[str] = Field(default_factory=list)
+    account_ids: list[str] = Field(default_factory=list)
+    accounts: list[GroupMemberAccountSummary] = Field(default_factory=list)
     created_at: str
+
+
+class GroupMembersReplaceRequest(BaseModel):
+    account_ids: list[str] = Field(default_factory=list)
+
+
+class GroupMemberAddRequest(BaseModel):
+    account_id: str = Field(min_length=1)
+
+
+class AccountGroupsReplaceRequest(BaseModel):
+    group_ids: list[str] = Field(default_factory=list)
 
 
 class AccountCreateRequest(BaseModel):
     platform: str = Field(min_length=1, max_length=64)
     display_name: str = Field(min_length=1, max_length=120)
     group_id: str | None = None
+    group_ids: list[str] | None = None
     account_id: str | None = None
     proxy_url: str | None = None
     notes: str = ""
@@ -65,6 +93,7 @@ class AccountCreateRequest(BaseModel):
 class AccountUpdateRequest(BaseModel):
     display_name: str | None = None
     group_id: str | None = None
+    group_ids: list[str] | None = None
     proxy_url: str | None = None
     notes: str | None = None
 
@@ -74,6 +103,8 @@ class AccountResponse(BaseModel):
     platform: str
     display_name: str
     group_id: str | None = None
+    group_ids: list[str] = Field(default_factory=list)
+    groups: list[AccountGroupSummary] = Field(default_factory=list)
     profile_dir: str
     health_status: str
     has_proxy: bool = False

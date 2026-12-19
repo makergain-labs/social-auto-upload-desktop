@@ -202,8 +202,11 @@ def main(argv: list[str] | None = None) -> None:
                 if matched is None:
                     raise DaemonClientError(f"Group not found: {args.group}")
                 excluded = set(matched.get("excluded_platforms") or [])
+                has_member_list = "account_ids" in matched
+                member_ids = set(matched.get("account_ids") or [])
                 for acc in client.list_accounts():
-                    if acc.get("group_id") == matched["id"] and acc["platform"] not in excluded:
+                    in_group = acc["id"] in member_ids if has_member_list else acc.get("group_id") == matched["id"]
+                    if in_group and acc["platform"] not in excluded:
                         if acc["id"] not in target_account_ids:
                             target_account_ids.append(acc["id"])
                 if not tags and matched.get("default_tags"):
