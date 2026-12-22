@@ -10,9 +10,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# PR #308: patchright >=1.64.4 fixes Douyin CSP blob: Worker 0% hang
+# Bundled dreammis/social-auto-upload engine runtime dependencies
 engine = [
-    "patchright>=1.64.4",
+    "patchright>=1.58.2",
+    "loguru>=0.7.3",
+    "opencv-python-headless>=4.10.0,<5",
+    "qrcode>=8.0",
+    "requests>=2.32.3",
+    "segno>=1.6.6",
+    "tinycss2>=1.4.0,<2",
 ]
 
 [dependency-groups]
