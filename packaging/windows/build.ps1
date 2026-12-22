@@ -125,33 +125,53 @@ $Channel = if ($CleanVer -like "*-*") { "beta" } else { "stable" }
     channel      = $Channel
 } | ConvertTo-Json | Set-Content -Path (Join-Path $StageDir "resources\embedded-python\build-meta.json") -Encoding UTF8
 
-# Ensure ChineseSimplified.isl is present in Unofficial for Inno Setup 6.x compatibility.
-$Iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue)?.Source
+# Prefer real Inno Setup 6 install directories over Chocolatey shims so Languages\ resolves accurately.
+$candidates = @(
+    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+    "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+)
+$Iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $Iscc) {
-    $candidates = @(
-        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-        "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
-        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
-    )
-    $Iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    $Iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue)?.Source
 }
 if (-not $Iscc) { throw "ISCC.exe (Inno Setup 6) not found. Install via: choco install innosetup -y" }
 
 $InnoRoot = Split-Path -Parent $Iscc
-$UnofficialIsl = Join-Path $InnoRoot "Languages\Unofficial\ChineseSimplified.isl"
 $OfficialIsl = Join-Path $InnoRoot "Languages\ChineseSimplified.isl"
-if (-not (Test-Path $UnofficialIsl)) {
-    New-Item -ItemType Directory -Path (Split-Path -Parent $UnofficialIsl) -Force | Out-Null
-    if (Test-Path $OfficialIsl) {
-        Copy-Item $OfficialIsl $UnofficialIsl -Force
+$UnofficialIsl = Join-Path $InnoRoot "Languages\Unofficial\ChineseSimplified.isl"
+if (Test-Path $OfficialIsl) {
+    $ChineseIsl = "compiler:Languages\ChineseSimplified.isl"
+} elseif (Test-Path $UnofficialIsl) {
+    $ChineseIsl = "compiler:Languages\Unofficial\ChineseSimplified.isl"
+} else {
+    $FallbackIsl = Join-Path $ScriptDir "build\ChineseSimplified.isl"
+    New-Item -ItemType Directory -Path (Split-Path -Parent $FallbackIsl) -Force | Out-Null
+    $islUrls = @(
+        "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl",
+        "https://raw.githubusercontent.com/kira-96/Inno-Setup-Chinese-Simplified-Translation/master/ChineseSimplified.isl"
+    )
+    $downloaded = $false
+    foreach ($url in $islUrls) {
+        try {
+            Invoke-WebRequest -Uri $url -OutFile $FallbackIsl -UseBasicParsing -ErrorAction Stop
+            $downloaded = $true
+            break
+        } catch {
+            Write-Host "[WARN] Failed downloading ChineseSimplified.isl from $url : $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+    if ($downloaded) {
+        $ChineseIsl = $FallbackIsl
     } else {
-        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/ChineseSimplified.isl" -OutFile $UnofficialIsl
+        Write-Host "[WARN] Falling back to compiler:Default.isl for ChineseSimplified.isl" -ForegroundColor Yellow
+        $ChineseIsl = "compiler:Default.isl"
     }
 }
 
 Write-Host "==> [5/5] Compiling Inno Setup installer" -ForegroundColor Cyan
 if (-not (Test-Path $DistDir)) { New-Item -ItemType Directory -Path $DistDir -Force | Out-Null }
-& $Iscc "/DAppVersion=$CleanVer" "/DSourceDir=$StageDir" "/DOutputDir=$DistDir" (Join-Path $ScriptDir "installer.iss")
+& $Iscc "/DAppVersion=$CleanVer" "/DSourceDir=$StageDir" "/DOutputDir=$DistDir" "/DChineseIslFile=$ChineseIsl" (Join-Path $ScriptDir "installer.iss")
 if ($LASTEXITCODE -ne 0) { throw "ISCC compilation failed" }
 
 $SetupExe = Join-Path $DistDir "Sadou-Setup-$CleanVer.exe"

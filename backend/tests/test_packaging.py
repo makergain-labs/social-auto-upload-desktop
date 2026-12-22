@@ -461,6 +461,95 @@ def test_validate_app_archive_layout_and_security(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Info.plist"):
         mod.validate(bad_missing)
 
+    # macOS ditto-style UTF-8 filename without ZIP UTF-8 flag bit 11 (0x800)
+    ditto_zip = tmp_path / "ditto_utf8.zip"
+    with zipfile.ZipFile(ditto_zip, "w") as zf:
+        info = zipfile.ZipInfo(f"{app}/Contents/Info.plist")
+        info.external_attr = (stat.S_IFREG | 0o644) << 16
+        zf.writestr(info, b"<plist/>")
+    raw = bytearray(ditto_zip.read_bytes())
+    # Clear flag bit 11 (0x0800) in local file header (offset 6) and central directory header (+8)
+    lh_idx = raw.index(b"PK\x03\x04")
+    lh_flags = struct.unpack_from("<H", raw, lh_idx + 6)[0]
+    struct.pack_into("<H", raw, lh_idx + 6, lh_flags & ~0x800)
+    cd_idx = raw.index(b"PK\x01\x02")
+    cd_flags = struct.unpack_from("<H", raw, cd_idx + 8)[0]
+    struct.pack_into("<H", raw, cd_idx + 8, cd_flags & ~0x800)
+    ditto_zip.write_bytes(bytes(raw))
+    mod.validate(ditto_zip)
+
+
+def test_validate_app_archive_handles_ditto_utf8_without_flag_bit(tmp_path: Path) -> None:
+    import stat
+    import struct
+    import subprocess as _sp
+    import sys
+    import zipfile
+
+    mod = _load_module(
+        "validate_app_archive", REPO_ROOT / "packaging" / "macos" / "validate_app_archive.py"
+    )
+    app = mod.DEFAULT_APP_NAME
+
+    def clear_utf8_flag_bits(raw: bytes) -> bytes:
+        buf = bytearray(raw)
+        i = 0
+        while True:
+            pos = buf.find(b"PK\x03\x04", i)
+            if pos == -1 or pos + 8 > len(buf):
+                break
+            flags = struct.unpack_from("<H", buf, pos + 6)[0]
+            struct.pack_into("<H", buf, pos + 6, flags & ~0x0800)
+            i = pos + 4
+        i = 0
+        while True:
+            pos = buf.find(b"PK\x01\x02", i)
+            if pos == -1 or pos + 10 > len(buf):
+                break
+            flags = struct.unpack_from("<H", buf, pos + 8)[0]
+            struct.pack_into("<H", buf, pos + 8, flags & ~0x0800)
+            i = pos + 4
+        return bytes(buf)
+
+    # Synthetic UTF-8 archive with bit 11 cleared (simulates macOS ditto output)
+    zpath = tmp_path / "ditto_sim.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        plist_info = zipfile.ZipInfo(f"{app}/Contents/Info.plist")
+        plist_info.external_attr = (stat.S_IFREG | 0o644) << 16
+        zf.writestr(plist_info, b"<plist/>")
+        link_info = zipfile.ZipInfo(f"{app}/Contents/Frameworks/Foo.framework/Current")
+        link_info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        zf.writestr(link_info, b"Versions/A")
+    zpath.write_bytes(clear_utf8_flag_bits(zpath.read_bytes()))
+
+    with zipfile.ZipFile(zpath) as zf:
+        assert any((info.flag_bits & 0x0800) == 0 and info.filename != mod._decode_zip_entry_name(info) for info in zf.infolist())
+    mod.validate(zpath)
+
+    # Invalid UTF-8 bytes with bit 11 cleared must still fail validation
+    bad_utf8 = tmp_path / "bad_utf8.zip"
+    with zipfile.ZipFile(bad_utf8, "w") as zf:
+        bad_info = zipfile.ZipInfo("x.app/Contents/Info.plist")
+        bad_info.external_attr = (stat.S_IFREG | 0o644) << 16
+        zf.writestr(bad_info, b"<plist/>")
+    raw = bytearray(clear_utf8_flag_bits(bad_utf8.read_bytes()))
+    raw = raw.replace(b"x.app", b"\xff\xfe.ap")
+    bad_utf8.write_bytes(bytes(raw))
+    with pytest.raises((ValueError, UnicodeDecodeError)):
+        mod.validate(bad_utf8)
+
+    # Real macOS ditto archive check
+    if sys.platform == "darwin":
+        app_dir = tmp_path / app
+        (app_dir / "Contents").mkdir(parents=True)
+        (app_dir / "Contents" / "Info.plist").write_text("<plist/>", encoding="utf-8")
+        ditto_zip = tmp_path / "real_ditto.zip"
+        _sp.run(
+            ["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app_dir), str(ditto_zip)],
+            check=True,
+        )
+        mod.validate(ditto_zip)
+
 
 def test_audit_app_identity_checks_version_plist_and_codesign(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -676,9 +765,14 @@ def test_packaging_scripts_adapted_to_sadou_and_clean() -> None:
     assert "sadou.mcp_server" in win_build
     assert "import sadou, sadou.daemon, sadou.cli, sadou.mcp_server" in win_build
 
-    win_iss = (REPO_ROOT / "packaging/windows/installer.iss").read_text(encoding="utf-8")
+    win_iss_path = REPO_ROOT / "packaging/windows/installer.iss"
+    assert win_iss_path.read_bytes().startswith(b"\xef\xbb\xbf")
+    win_iss = win_iss_path.read_text(encoding="utf-8")
     assert 'sadou.exe' in win_iss
     assert 'Sadou-Setup-' in win_iss
+    assert '{#ChineseIslFile}' in win_iss
+    assert '"/DChineseIslFile=$ChineseIsl"' in win_build
+    assert "Files/Languages/ChineseSimplified.isl" in win_build
 
 
 def test_sadou_runtime_imports_declared_in_pyproject() -> None:

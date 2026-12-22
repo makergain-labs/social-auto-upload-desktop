@@ -1,4 +1,4 @@
-; =====================================================================
+﻿; =====================================================================
 ; 撒豆自动投稿 (Sadou) — Inno Setup 6 Installer Script
 ;
 ; Invoked by packaging/windows/build.ps1:
@@ -14,6 +14,9 @@
 #endif
 #ifndef OutputDir
   #define OutputDir "dist"
+#endif
+#ifndef ChineseIslFile
+  #define ChineseIslFile "compiler:Languages\ChineseSimplified.isl"
 #endif
 
 #define MyAppName      "撒豆自动投稿"
@@ -49,7 +52,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
 [Languages]
-Name: "chinesesimp"; MessagesFile: "compiler:Languages\Unofficial\ChineseSimplified.isl"
+Name: "chinesesimp"; MessagesFile: "{#ChineseIslFile}"
 Name: "english";     MessagesFile: "compiler:Default.isl"
 
 [Tasks]

@@ -6,10 +6,22 @@ from __future__ import annotations
 import argparse
 import posixpath
 import stat
+import unicodedata
 import zipfile
 from pathlib import Path, PurePosixPath
 
 DEFAULT_APP_NAME = "撒豆自动投稿.app"
+
+
+def _decode_zip_entry_name(entry: zipfile.ZipInfo) -> str:
+    """Decode macOS ditto UTF-8 entry names written without ZIP UTF-8 flag bit 11."""
+    name = entry.filename
+    if not (entry.flag_bits & 0x800):
+        try:
+            name = name.encode("cp437").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+    return unicodedata.normalize("NFC", name)
 
 
 def validate(path: Path, expected_app_name: str = DEFAULT_APP_NAME) -> None:
@@ -18,7 +30,7 @@ def validate(path: Path, expected_app_name: str = DEFAULT_APP_NAME) -> None:
         names: set[str] = set()
         symlinks: set[str] = set()
         for entry in archive.infolist():
-            raw_name = entry.filename
+            raw_name = _decode_zip_entry_name(entry)
             if raw_name.startswith("/") or "\\" in raw_name:
                 raise ValueError(f"ZIP entry uses unsafe path: {raw_name}")
             name = raw_name.rstrip("/")
