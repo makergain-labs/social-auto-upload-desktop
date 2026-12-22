@@ -679,3 +679,15 @@ def test_packaging_scripts_adapted_to_sadou_and_clean() -> None:
     win_iss = (REPO_ROOT / "packaging/windows/installer.iss").read_text(encoding="utf-8")
     assert 'sadou.exe' in win_iss
     assert 'Sadou-Setup-' in win_iss
+
+
+def test_sadou_runtime_imports_declared_in_pyproject() -> None:
+    import tomllib
+
+    pyproject = tomllib.loads((REPO_ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8"))
+    core_deps = {
+        dep.split(">=")[0].split("<")[0].split("==")[0].split("[")[0].strip().lower()
+        for dep in pyproject["project"]["dependencies"]
+    }
+    for required in ("fastapi", "uvicorn", "pydantic", "httpx"):
+        assert required in core_deps, f"Missing core runtime dependency {required!r} in pyproject.toml"
