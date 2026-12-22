@@ -350,6 +350,7 @@ def test_trim_python_tree_removes_patchright_local_browsers(tmp_path: Path) -> N
 
 
 def test_validate_app_archive_layout_and_security(tmp_path: Path) -> None:
+    import os
     import stat
     import zipfile
 
@@ -398,16 +399,17 @@ def test_validate_app_archive_layout_and_security(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="layout"):
         mod.validate(bad_dotdot)
 
-    # Backslash path (patch raw ZIP bytes so ZipFile on Windows cannot normalize '\\' to '/')
-    bad_backslash = make_zip(
-        "bad_backslash.zip",
-        [(f"{app}/Contents/Info.plist", b"", False)],
-    )
-    raw_zip = bad_backslash.read_bytes()
-    assert b"/Contents/Info.plist" in raw_zip
-    bad_backslash.write_bytes(raw_zip.replace(b"/Contents/Info.plist", b"\\Contents\\Info.plist"))
-    with pytest.raises(ValueError, match="unsafe path"):
-        mod.validate(bad_backslash)
+    # Backslash path (macOS ZIP check; Python zipfile on Windows normalizes '\\' to '/' on read)
+    if os.name != "nt":
+        bad_backslash = make_zip(
+            "bad_backslash.zip",
+            [(f"{app}/Contents/Info.plist", b"", False)],
+        )
+        raw_zip = bad_backslash.read_bytes()
+        assert b"/Contents/Info.plist" in raw_zip
+        bad_backslash.write_bytes(raw_zip.replace(b"/Contents/Info.plist", b"\\Contents\\Info.plist"))
+        with pytest.raises(ValueError, match="unsafe path"):
+            mod.validate(bad_backslash)
 
     # Duplicate normalized entry
     bad_dup = make_zip(
