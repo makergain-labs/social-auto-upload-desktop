@@ -91,6 +91,7 @@ def run_daemon(
             log_level="info",
         )
         server = uvicorn.Server(config)
+        app.state.shutdown_callback = lambda: setattr(server, "should_exit", True)
         try:
             server.run(sockets=[sock])
         finally:

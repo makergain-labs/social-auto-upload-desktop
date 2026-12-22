@@ -16,6 +16,9 @@ RunnerAction = Literal[
     "delete_work",
     "login_account",
     "check_account",
+    "verify_clean_login",
+    "seed_browser_profile",
+    "open_browser",
 ]
 
 
@@ -28,6 +31,7 @@ class RunnerRequest(BaseModel):
     platform: str
     profile_dir: str
     chrome_executable: str | None = None
+    headless_chrome_executable: str | None = None
     proxy_url: str | None = None
     enable_stealth_js: bool = False  # Opt-in only per upstream PR #323/#326
     content_type: Literal["video", "image_note", "article"] = "video"
@@ -37,6 +41,8 @@ class RunnerRequest(BaseModel):
     article_theme: str = "modern"
     article_assets: list[str] = Field(default_factory=list)
     cover_path: str | None = None
+    cover_landscape_path: str | None = None
+    cover_portrait_path: str | None = None
     cover_index: int | None = None
     title: str = ""
     short_title: str | None = None  # Optional Channels short title (PR #292)
@@ -53,11 +59,17 @@ class RunnerRequest(BaseModel):
     creation_statement: str | None = None  # Explicit self-declaration
     save_draft: bool = False
     publish_mode: Literal["automatic", "scheduled", "manual"] = "automatic"
+    schedule_strategy: Literal["platform", "local"] | None = None
     scheduled_at: str | None = None
     work_id: str | None = None
     work_url: str | None = None
+    verify_online: bool = False
+    result_json_path: str | None = None
+    headless: bool = True
     permanent: bool = False
     dry_run: bool = False
+    expected_platform_uid: str | None = None
+    target_url: str | None = None
     timeout_seconds: int = Field(default=600, ge=5, le=3600)
 
 
@@ -70,6 +82,7 @@ class RunnerEvent(BaseModel):
     percent: int | None = None
     phase: str | None = None
     reason: str | None = None
+    qr_data_url: str | None = None
     status: str | None = None
     work_id: str | None = None
     work_url: str | None = None
@@ -78,6 +91,38 @@ class RunnerEvent(BaseModel):
 
     def to_jsonl(self) -> str:
         return json.dumps(self.model_dump(exclude_none=True), ensure_ascii=False)
+
+
+_MAX_QR_RAW_BYTES = 256 * 1024
+_MAX_QR_B64_CHARS = ((_MAX_QR_RAW_BYTES + 2) // 3) * 4
+
+
+def _validate_qr_data_url(data_url: str | None) -> str | None:
+    if data_url is None:
+        return None
+    if data_url == "":
+        return ""
+    if not data_url.startswith("data:image/") or "," not in data_url:
+        return None
+    header, b64_part = data_url.split(",", 1)
+    if ";base64" not in header:
+        return None
+    compact = "".join(b64_part.split())
+    if not compact or len(compact) > _MAX_QR_B64_CHARS:
+        return None
+    padding = 2 if compact.endswith("==") else (1 if compact.endswith("=") else 0)
+    exact_raw = (len(compact) * 3) // 4 - padding
+    if exact_raw <= 0 or exact_raw > _MAX_QR_RAW_BYTES:
+        return None
+    import base64
+
+    try:
+        decoded = base64.b64decode(compact, validate=True)
+    except Exception:
+        return None
+    if not decoded or len(decoded) > _MAX_QR_RAW_BYTES:
+        return None
+    return data_url
 
 
 def parse_runner_event(line: str) -> RunnerEvent | None:
@@ -89,7 +134,10 @@ def parse_runner_event(line: str) -> RunnerEvent | None:
         payload: Any = json.loads(stripped)
         if not isinstance(payload, dict) or "event" not in payload:
             return None
-        return RunnerEvent.model_validate(payload)
+        evt = RunnerEvent.model_validate(payload)
+        if evt.qr_data_url is not None:
+            evt.qr_data_url = _validate_qr_data_url(evt.qr_data_url)
+        return evt
     except Exception:
         return None
 
@@ -98,12 +146,22 @@ def make_log_event(message: str, level: str = "info") -> RunnerEvent:
     return RunnerEvent(event="log", level=level, message=message)
 
 
-def make_progress_event(percent: int, phase: str) -> RunnerEvent:
-    return RunnerEvent(event="progress", percent=max(0, min(100, percent)), phase=phase)
+def make_progress_event(percent: int, phase: str, message: str | None = None) -> RunnerEvent:
+    return RunnerEvent(event="progress", percent=max(0, min(100, percent)), phase=phase, message=message)
 
 
-def make_waiting_human_event(reason: str, message: str) -> RunnerEvent:
-    return RunnerEvent(event="waiting_human", reason=reason, message=message)
+def make_waiting_human_event(
+    reason: str,
+    message: str,
+    *,
+    qr_data_url: str | None = None,
+) -> RunnerEvent:
+    return RunnerEvent(
+        event="waiting_human",
+        reason=reason,
+        message=message,
+        qr_data_url=qr_data_url,
+    )
 
 
 def make_commit_point_event(message: str = "即将点击发布按钮") -> RunnerEvent:

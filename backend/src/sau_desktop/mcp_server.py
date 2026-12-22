@@ -25,6 +25,17 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "sau_platform_status",
+        "description": "Read aggregated 21-platform community health status (read-only; never uploads user data).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "window": {"type": "string", "enum": ["24h", "7d", "30d"], "default": "24h"},
+                "refresh": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
         "name": "sau_detect_browsers",
         "description": "Detect locally installed Chrome / Edge / Brave executables.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -67,6 +78,26 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "sau_plan_publish",
+        "description": "Validate and return the resolved per-account publish plan (covers, AI declaration support, draft support, errors/warnings) without creating jobs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "video_path": {"type": "string"},
+                "account_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                "title": {"type": "string"},
+                "description": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "ai_declaration": {"type": "boolean"},
+                "save_draft": {"type": "boolean"},
+                "scheduled_at": {"type": "string"},
+                "dry_run": {"type": "boolean"},
+                "allow_high_risk_auto_publish": {"type": "boolean"},
+            },
+            "required": ["video_path", "account_ids"],
+        },
+    },
+    {
         "name": "sau_publish_video",
         "description": "Submit a video publish batch across one or more target accounts.",
         "inputSchema": {
@@ -78,6 +109,7 @@ TOOLS: list[dict[str, Any]] = [
                 "description": {"type": "string"},
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "ai_declaration": {"type": "boolean"},
+                "save_draft": {"type": "boolean"},
                 "scheduled_at": {"type": "string"},
                 "dry_run": {"type": "boolean"},
                 "allow_high_risk_auto_publish": {"type": "boolean"},
@@ -184,6 +216,27 @@ def _dispatch_tool(client: DaemonClient, name: str, args: dict[str, Any]) -> Any
             group_id=args.get("group_id"),
             account_id=args.get("account_id"),
         )
+    if name == "sau_plan_publish":
+        video_path = Path(args["video_path"]).expanduser().resolve()
+        if not video_path.is_file():
+            raise DaemonClientError(f"Video file not found: {video_path}")
+        return client.validate_batch(
+            {
+                "content_type": "video",
+                "video_path": str(video_path),
+                "title": str(args.get("title") or ""),
+                "description": str(args.get("description") or ""),
+                "tags": list(args.get("tags") or []),
+                "publish_mode": "scheduled" if args.get("scheduled_at") else "automatic",
+                "save_draft": bool(args.get("save_draft", False)),
+                "ai_declaration": bool(args.get("ai_declaration", False)),
+                "scheduled_at": args.get("scheduled_at"),
+                "dry_run": bool(args.get("dry_run", False)),
+                "allow_high_risk_auto_publish": bool(args.get("allow_high_risk_auto_publish", False)),
+                "check_file_exists": True,
+                "account_ids": list(args["account_ids"]),
+            }
+        )
     if name == "sau_publish_video":
         video_path = Path(args["video_path"]).expanduser().resolve()
         if not video_path.is_file():
@@ -193,6 +246,7 @@ def _dispatch_tool(client: DaemonClient, name: str, args: dict[str, Any]) -> Any
         desc = str(args.get("description") or "")
         tags = list(args.get("tags") or [])
         ai_decl = bool(args.get("ai_declaration", False))
+        save_draft = bool(args.get("save_draft", False))
         dry_run = bool(args.get("dry_run", False))
         jobs = [
             {
@@ -202,6 +256,7 @@ def _dispatch_tool(client: DaemonClient, name: str, args: dict[str, Any]) -> Any
                     "description": desc,
                     "tags": tags,
                     "ai_declaration": ai_decl,
+                    "save_draft": save_draft,
                     "dry_run": dry_run,
                 },
             }
@@ -238,6 +293,11 @@ def _dispatch_tool(client: DaemonClient, name: str, args: dict[str, Any]) -> Any
         )
     if name == "sau_cancel_job":
         return client.cancel_job(args["job_id"], reason=str(args.get("reason") or "Cancelled via MCP"))
+    if name == "sau_platform_status":
+        return client.get_platform_status(
+            window=str(args.get("window") or "24h"),
+            refresh=bool(args.get("refresh", False)),
+        )
     raise DaemonClientError(f"Unknown MCP tool: {name}")
 
 

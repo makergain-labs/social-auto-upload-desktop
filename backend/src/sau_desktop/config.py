@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
+import plistlib
+import sys
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,7 +21,7 @@ DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = (
 
 def default_home_dir() -> Path:
     """Resolve the daemon state directory, honoring SAU_DESKTOP_HOME."""
-    env_home = os.environ.get("SAU_DESKTOP_HOME")
+    env_home = (os.environ.get("SAU_DESKTOP_HOME") or "").strip()
     if env_home:
         return Path(env_home).expanduser().resolve()
     return (Path.home() / ".sau-desktop").resolve()
@@ -54,8 +57,59 @@ class Settings:
         return self.home_dir / "logs"
 
     @property
+    def engine_logs_dir(self) -> Path:
+        return self.home_dir / "engine-runtime" / "logs"
+
+    @property
+    def failures_dir(self) -> Path:
+        return self.logs_dir / "failures"
+
+    @property
     def media_dir(self) -> Path:
         return self.home_dir / "media"
+
+    @property
+    def updates_dir(self) -> Path:
+        return self.home_dir / "updates"
+
+    @property
+    def backups_dir(self) -> Path:
+        return self.home_dir / "backups"
+
+    @property
+    def evidence_dir(self) -> Path:
+        return self.home_dir / "evidence"
+
+
+def exclude_from_macos_backup(path: Path) -> None:
+    """Mark a cache/log directory as excluded from macOS Time Machine backups (best-effort)."""
+    if sys.platform != "darwin":
+        return
+    try:
+        if not path.exists():
+            return
+        libc = ctypes.CDLL("/usr/lib/libc.dylib")
+        setxattr = libc.setxattr
+        setxattr.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.c_uint32,
+            ctypes.c_int,
+        ]
+        setxattr.restype = ctypes.c_int
+        value = plistlib.dumps("com.apple.backupd", fmt=plistlib.FMT_BINARY)
+        setxattr(
+            os.fsencode(str(path)),
+            b"com.apple.metadata:com_apple_backup_excludeItem",
+            value,
+            len(value),
+            0,
+            0,
+        )
+    except Exception:
+        return
 
 
 def ensure_secure_dir(path: Path, mode: int = 0o700) -> Path:

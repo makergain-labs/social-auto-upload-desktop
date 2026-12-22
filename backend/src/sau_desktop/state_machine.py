@@ -136,11 +136,11 @@ def validate_transition(
 
     if (
         current in (JobStatus.RUNNING, JobStatus.WAITING_HUMAN)
-        and target is JobStatus.FAILED
+        and target in (JobStatus.FAILED, JobStatus.CANCELLED)
         and clicked_publish
     ):
         raise InvalidTransitionError(
-            "job already passed commit point; must transition to unknown instead of failed"
+            "job already passed commit point; cannot mark failed or cancelled — must resolve as unknown"
         )
 
 

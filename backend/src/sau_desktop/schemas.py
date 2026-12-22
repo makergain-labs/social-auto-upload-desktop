@@ -35,6 +35,8 @@ class GroupMemberAccountSummary(BaseModel):
     platform: str
     display_name: str
     health_status: str
+    platform_nickname: str | None = None
+    platform_avatar_url: str | None = None
 
 
 class AccountGroupSummary(BaseModel):
@@ -95,6 +97,7 @@ class AccountUpdateRequest(BaseModel):
     group_id: str | None = None
     group_ids: list[str] | None = None
     proxy_url: str | None = None
+    clear_proxy: bool = False
     notes: str | None = None
 
 
@@ -106,6 +109,7 @@ class AccountResponse(BaseModel):
     group_ids: list[str] = Field(default_factory=list)
     groups: list[AccountGroupSummary] = Field(default_factory=list)
     profile_dir: str
+    profile_key: str | None = None
     health_status: str
     has_proxy: bool = False
     proxy_url_masked: str | None = None
@@ -113,6 +117,12 @@ class AccountResponse(BaseModel):
     last_ok_at: str | None = None
     last_checked_at: str | None = None
     created_at: str
+    platform_uid: str | None = None
+    platform_nickname: str | None = None
+    platform_avatar_url: str | None = None
+    identity_verified_at: str | None = None
+    identity_source: str | None = None
+    duplicate_uid_account_names: list[str] = Field(default_factory=list)
 
 
 class JobSpecRequest(BaseModel):
@@ -138,6 +148,7 @@ class BatchCreateRequest(BaseModel):
     ai_declaration: bool = False
     dry_run: bool = False
     allow_high_risk_auto_publish: bool = False
+    composer_snapshot: dict[str, Any] = Field(default_factory=dict)
     initial_status: Literal["draft", "validating", "queued"] = "queued"
     jobs: list[JobSpecRequest] = Field(min_length=1)
 
@@ -149,6 +160,7 @@ class JobResponse(BaseModel):
     platform: str
     payload: dict[str, Any]
     status: JobStatus
+    paused: bool = False
     idempotency_key: str
     work_id: str | None = None
     work_url: str | None = None
@@ -173,6 +185,7 @@ class BatchResponse(BaseModel):
     cover_map: dict[str, str]
     scheduled_at: str | None = None
     ai_declaration: bool
+    composer_snapshot: dict[str, Any] = Field(default_factory=dict)
     created_at: str
     jobs: list[JobResponse]
 
@@ -196,6 +209,10 @@ class ResolveUnknownRequest(BaseModel):
 
 class CancelJobRequest(BaseModel):
     reason: str = "Cancelled by user"
+
+
+class PauseJobRequest(BaseModel):
+    reason: str = "用户暂停排期"
 
 
 class SkippedJobResponse(BaseModel):
@@ -239,6 +256,53 @@ class AccountActionResponse(BaseModel):
     events: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class LoginStartRequest(BaseModel):
+    timeout_seconds: int = Field(default=1200, ge=30, le=1200)
+
+
+class LoginActionRequest(BaseModel):
+    session_id: str | None = None
+
+
+class LoginSessionResponse(BaseModel):
+    session_id: str
+    daemon_epoch: str = ""
+    session_seq: int = 0
+    version: int = 1
+    account_id: str
+    platform: str
+    display_name: str
+    status: Literal[
+        "idle",
+        "starting",
+        "waiting_human",
+        "closing",
+        "verifying",
+        "cancelling",
+        "succeeded",
+        "failed",
+        "cancelled",
+    ]
+    message: str
+    started_at: str
+    updated_at: str
+    expires_at: str | None = None
+    timeout_seconds: int
+    login_mode: Literal["standard", "clean_native"] = "standard"
+    qr_data_url: str | None = None
+    qr_updated_at: str | None = None
+    error_code: str | None = None
+    health_status: str = "unknown"
+    can_focus: bool = False
+    can_complete: bool = False
+
+
+class LoginFocusResponse(BaseModel):
+    ok: bool
+    focused: bool
+    message: str
+
+
 class JobActionResponse(BaseModel):
     job_id: str
     platform: str
@@ -258,10 +322,34 @@ class DiagnosticBundleResponse(BaseModel):
     exported_at: str
     job: dict[str, Any]
     logs: list[dict[str, Any]]
+    system_logs: list[dict[str, Any]] = Field(default_factory=list)
+    environment: dict[str, Any] = Field(default_factory=dict)
+
+
+class SystemLogResponse(BaseModel):
+    id: int
+    ts: str
+    level: str
+    category: str
+    action: str = ""
+    platform: str | None = None
+    account_id: str | None = None
+    job_id: str | None = None
+    error_code: str | None = None
+    message: str
+    detail: str = ""
+
+
+class ClientErrorReportRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=120)
+    message: str = Field(min_length=1, max_length=4000)
+    stack: str = ""
+    context: dict[str, Any] = Field(default_factory=dict)
 
 
 class BatchValidateRequest(BaseModel):
     content_type: ContentType = "video"
+    video_path: str = ""
     media_paths: list[str] = Field(default_factory=list)
     content_body: str = ""
     title: str = ""
@@ -272,11 +360,94 @@ class BatchValidateRequest(BaseModel):
     description: str = ""
     tags: list[str] = Field(default_factory=list)
     cover_map: dict[str, str] = Field(default_factory=dict)
+    publish_mode: str | None = None
+    save_draft: bool = False
+    ai_declaration: bool = False
+    channel_name: str | None = None
+    paid_promotion: bool = False
+    schedule_strategy: str | None = None
     scheduled_at: str | None = None
     platform_scheduled_at: dict[str, str] = Field(default_factory=dict)
+    per_account_overrides: dict[str, dict[str, Any]] = Field(default_factory=dict)
     dry_run: bool = False
     allow_high_risk_auto_publish: bool = False
+    check_file_exists: bool = True
     account_ids: list[str] = Field(min_length=1)
+
+
+class RescheduleJobRequest(BaseModel):
+    scheduled_at: str | None = None
+    publish_mode: Literal["automatic", "scheduled"] = "scheduled"
+
+
+class RelinkMediaRequest(BaseModel):
+    video_path: str = Field(min_length=1)
+    video_sha256: str = ""
+    target_job_id: str | None = None
+
+
+class PublishTemplateCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    content_type: ContentType = "video"
+    group_ids: list[str] = Field(default_factory=list)
+    account_ids: list[str] = Field(default_factory=list)
+    category: str = ""
+    tags: list[str] = Field(default_factory=list)
+    description_suffix: str = ""
+    originality: str = ""
+    creation_statement: str = ""
+    default_publish_mode: str = "keep"
+    default_schedule_time: str = "18:00"
+
+
+class PublishTemplateUpdateRequest(BaseModel):
+    name: str | None = None
+    content_type: ContentType | None = None
+    group_ids: list[str] | None = None
+    account_ids: list[str] | None = None
+    category: str | None = None
+    tags: list[str] | None = None
+    description_suffix: str | None = None
+    originality: str | None = None
+    creation_statement: str | None = None
+    default_publish_mode: str | None = None
+    default_schedule_time: str | None = None
+
+
+class PublishTemplateResponse(BaseModel):
+    id: str
+    name: str
+    content_type: str
+    group_ids: list[str] = Field(default_factory=list)
+    account_ids: list[str] = Field(default_factory=list)
+    category: str = ""
+    tags: list[str] = Field(default_factory=list)
+    description_suffix: str = ""
+    originality: str = ""
+    creation_statement: str = ""
+    default_publish_mode: str = "keep"
+    default_schedule_time: str = "18:00"
+    created_at: str
+    updated_at: str
+
+
+class LocalDraftSaveRequest(BaseModel):
+    id: str | None = None
+    title: str = ""
+    content_type: ContentType = "video"
+    data: dict[str, Any] = Field(default_factory=dict)
+    is_autosave: bool = False
+    promote_autosave: bool = False
+
+
+class LocalDraftResponse(BaseModel):
+    id: str
+    title: str
+    content_type: str
+    data: dict[str, Any] = Field(default_factory=dict)
+    is_autosave: bool = False
+    created_at: str
+    updated_at: str
 
 
 class WebhookTargetModel(BaseModel):
@@ -314,3 +485,139 @@ class NotificationTestRequest(BaseModel):
 
 class LogPruneRequest(BaseModel):
     retention_days: int = Field(default=7, ge=1, le=365)
+
+
+UpdateChannel = Literal["stable", "beta"]
+
+
+class UpdateSettingsRequest(BaseModel):
+    auto_check: bool | None = None
+    auto_download_install: bool | None = None
+    channel: UpdateChannel | None = None
+    skipped_version: str | None = None
+
+
+class TelemetrySettingsUpdateRequest(BaseModel):
+    check_platform_status: bool | None = None
+    share_anonymous_telemetry: bool | None = None
+    endpoint_url: str | None = None
+
+
+class TelemetryJobReportRequest(BaseModel):
+    job_id: str = Field(min_length=1)
+    enable_telemetry: bool = True
+
+
+class UpdateCheckRequest(BaseModel):
+    channel: UpdateChannel | None = None
+
+
+class UpdateDownloadRequest(BaseModel):
+    wait: bool = False
+
+
+class MarkDraftPublishedRequest(BaseModel):
+    work_url: str | None = None
+    work_id: str | None = None
+    note: str = ""
+
+
+class AccountIdentityVerifyRequest(BaseModel):
+    platform_nickname: str | None = None
+    platform_uid: str | None = None
+    platform_avatar_url: str | None = None
+    source: str | None = None
+
+
+class ExtractCoversRequest(BaseModel):
+    video_path: str = Field(min_length=1)
+    at: float = Field(default=0.5, ge=0.0, le=36000.0)
+    ratios: list[str] = Field(default_factory=lambda: ["16:9", "4:3", "3:4"])
+
+
+class LocalDraftVersionResponse(BaseModel):
+    id: str
+    draft_id: str
+    title: str
+    content_type: str
+    data: dict[str, Any] = Field(default_factory=dict)
+    reason: str = "save"
+    summary: dict[str, Any] = Field(default_factory=dict)
+    created_at: str
+
+
+class JobEvidenceUpdateRequest(BaseModel):
+    verification_status: Literal["confirmed", "under_review", "scheduled", "unconfirmed"] | None = None
+    note: str = ""
+    evidence_path: str | None = None
+    evidence_label: str = ""
+
+
+class UpdateInstallRequest(BaseModel):
+    defer_if_busy: bool = False
+
+
+class XCredentialsStatusResponse(BaseModel):
+    account_id: str
+    configured: bool = False
+    has_oauth2_access_token: bool = False
+    has_oauth2_refresh_token: bool = False
+    oauth2_client_id_masked: str | None = None
+    has_oauth2_client_secret: bool = False
+    callback_uri: str = "http://127.0.0.1:8787/callback"
+    username: str | None = None
+    user_id: str | None = None
+    updated_at: str | None = None
+    verified: bool | None = None
+    verify_message: str | None = None
+    health_status: str | None = None
+
+
+class XCredentialsUpdateRequest(BaseModel):
+    oauth2_client_id: str | None = None
+    oauth2_client_secret: str | None = None
+    oauth2_access_token: str | None = None
+    oauth2_refresh_token: str | None = None
+    verify_now: bool = True
+
+
+class XOAuth2AuthorizeRequest(BaseModel):
+    oauth2_client_id: str | None = None
+    oauth2_client_secret: str | None = None
+    port: int = Field(default=8787, ge=1024, le=65535)
+    timeout_seconds: int = Field(default=300, ge=30, le=900)
+
+
+class PickFilesRequest(BaseModel):
+    multiple: bool = True
+    directory: bool = False
+    title: str = "选择本地文件"
+    extensions: list[str] = Field(default_factory=list)
+
+
+class BatchCleanupRequest(BaseModel):
+    scope: Literal["dry_run", "older_than_days", "finished"] = "finished"
+    older_than_days: int | None = Field(default=None, ge=0, le=3650)
+    include_unknown: bool = False
+
+
+class OpenStorageDirRequest(BaseModel):
+    target: Literal["home", "logs", "profiles"] = "home"
+
+
+class OpenUrlRequest(BaseModel):
+    url: str = Field(..., min_length=1, max_length=4096)
+
+
+class AppKvPutRequest(BaseModel):
+    value: Any
+    schema_version: int = Field(default=1, ge=1, le=1000)
+
+
+class AppKvResponse(BaseModel):
+    key: str
+    value: Any
+    schema_version: int = 1
+    updated_at: str
+
+

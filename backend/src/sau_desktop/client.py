@@ -115,7 +115,18 @@ class DaemonClient:
             pass
 
         ensure_secure_dir(self.home_dir, mode=0o700)
-        log_path = self.home_dir / "daemon.log"
+        logs_dir = ensure_secure_dir(self.home_dir / "logs", mode=0o700)
+        from datetime import datetime, timezone
+
+        utc_day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        log_path = logs_dir / f"daemon-cli-{utc_day}.log"
+        log_is_new = not log_path.exists()
+        log_handle = open(log_path, "ab")
+        if log_is_new and os.name != "nt":
+            try:
+                os.chmod(log_path, 0o600)
+            except OSError:
+                pass
         cmd = [
             sys.executable,
             "-m",
@@ -127,7 +138,7 @@ class DaemonClient:
         ]
         popen_kwargs: dict[str, Any] = {
             "stdin": subprocess.DEVNULL,
-            "stdout": open(log_path, "ab"),
+            "stdout": log_handle,
             "stderr": subprocess.STDOUT,
             "close_fds": True,
         }
@@ -141,11 +152,10 @@ class DaemonClient:
         else:
             popen_kwargs["start_new_session"] = True
 
-        log_file = popen_kwargs["stdout"]
         try:
             subprocess.Popen(cmd, **popen_kwargs)
         finally:
-            log_file.close()
+            log_handle.close()
 
         deadline = time.monotonic() + wait_seconds
         last_err: Exception | None = None
@@ -169,10 +179,11 @@ class DaemonClient:
         body: dict[str, Any] | None = None,
         query: dict[str, str | None] | None = None,
         auto_start: bool = True,
+        timeout: float | None = None,
     ) -> Any:
         if auto_start:
             self.ensure_running()
-        return self._request_raw(method, path, body=body, query=query)
+        return self._request_raw(method, path, body=body, query=query, timeout=timeout)
 
     # Convenience wrappers
     def health(self, *, auto_start: bool = True) -> dict[str, Any]:
@@ -246,14 +257,18 @@ class DaemonClient:
             },
         )
 
-    def check_account(self, account_id: str) -> dict[str, Any]:
-        return self.request("POST", f"/api/v1/accounts/{account_id}/check")
+    def check_account(self, account_id: str, *, online: bool = False) -> dict[str, Any]:
+        suffix = "?online=true" if online else ""
+        return self.request("POST", f"/api/v1/accounts/{account_id}/check{suffix}")
 
     def login_account(self, account_id: str) -> dict[str, Any]:
         return self.request("POST", f"/api/v1/accounts/{account_id}/login")
 
     def delete_account(self, account_id: str) -> dict[str, Any]:
         return self.request("DELETE", f"/api/v1/accounts/{account_id}")
+
+    def validate_batch(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self.request("POST", "/api/v1/batches/validate", body=body)
 
     def create_batch(self, body: dict[str, Any]) -> dict[str, Any]:
         return self.request("POST", "/api/v1/batches", body=body)
@@ -305,3 +320,67 @@ class DaemonClient:
                 "note": note,
             },
         )
+
+    def get_update_state(self) -> dict[str, Any]:
+        return self.request("GET", "/api/v1/updates/state")
+
+    def update_update_settings(
+        self,
+        *,
+        auto_check: bool | None = None,
+        auto_download_install: bool | None = None,
+        channel: str | None = None,
+        skipped_version: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if auto_check is not None:
+            body["auto_check"] = auto_check
+        if auto_download_install is not None:
+            body["auto_download_install"] = auto_download_install
+        if channel is not None:
+            body["channel"] = channel
+        if skipped_version is not None:
+            body["skipped_version"] = skipped_version
+        return self.request("PUT", "/api/v1/updates/settings", body=body)
+
+    def check_updates(self, *, channel: str | None = None) -> dict[str, Any]:
+        body = {"channel": channel} if channel else {}
+        return self.request("POST", "/api/v1/updates/check", body=body)
+
+    def download_update(self, *, wait: bool = True) -> dict[str, Any]:
+        return self.request("POST", "/api/v1/updates/download", body={"wait": wait}, timeout=300.0)
+
+    def install_update(self, *, defer_if_busy: bool = False) -> dict[str, Any]:
+        return self.request(
+            "POST",
+            "/api/v1/updates/install",
+            body={"defer_if_busy": defer_if_busy},
+        )
+
+    def get_platform_status(
+        self, *, window: str = "24h", refresh: bool = False
+    ) -> dict[str, Any]:
+        return self.request(
+            "GET",
+            "/api/v1/platform-status",
+            query={"window": window, "refresh": "true" if refresh else "false"},
+        )
+
+    def get_telemetry_state(self) -> dict[str, Any]:
+        return self.request("GET", "/api/v1/telemetry/state")
+
+    def update_telemetry_settings(
+        self,
+        *,
+        check_platform_status: bool | None = None,
+        share_anonymous_telemetry: bool | None = None,
+        endpoint_url: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if check_platform_status is not None:
+            body["check_platform_status"] = check_platform_status
+        if share_anonymous_telemetry is not None:
+            body["share_anonymous_telemetry"] = share_anonymous_telemetry
+        if endpoint_url is not None:
+            body["endpoint_url"] = endpoint_url
+        return self.request("PUT", "/api/v1/telemetry/settings", body=body)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import os
 import secrets
 from collections.abc import Iterable
@@ -12,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from sau_desktop.config import write_secure_file
+
+logger = logging.getLogger("sau_desktop.security")
 
 
 def generate_token() -> str:
@@ -105,12 +108,14 @@ class LocalSecurityMiddleware:
         # 1. Host header validation (DNS rebinding protection)
         host_header = headers.get("host", "").strip().lower()
         if not host_header or host_header != self.allowed_host:
+            logger.warning("Rejected request due to forbidden Host header: %r path=%s", host_header, scope.get("path", ""))
             await _send_json_response(send, 403, {"detail": "Forbidden Host"})
             return
 
         # 2. Origin header validation (allow absent Origin for CLI/MCP, strict allowlist otherwise)
         origin_header = headers.get("origin", "").strip()
         if origin_header and origin_header not in self.allowed_origins:
+            logger.warning("Rejected request due to forbidden Origin header: %r path=%s", origin_header, scope.get("path", ""))
             await _send_json_response(send, 403, {"detail": "Forbidden Origin"})
             return
 
@@ -142,6 +147,7 @@ class LocalSecurityMiddleware:
         # 4. Bearer token validation (constant-time compare)
         auth_header = headers.get("authorization", "")
         if not auth_header.startswith("Bearer "):
+            logger.warning("Rejected request missing Bearer auth header: method=%s path=%s", method, scope.get("path", ""))
             await _send_json_response(
                 send,
                 401,
@@ -152,6 +158,7 @@ class LocalSecurityMiddleware:
 
         provided_token = auth_header[7:]
         if not provided_token or not hmac.compare_digest(provided_token, self.token):
+            logger.warning("Rejected request with invalid Bearer token: method=%s path=%s", method, scope.get("path", ""))
             await _send_json_response(
                 send,
                 401,
