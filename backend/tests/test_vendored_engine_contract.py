@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from sau_desktop.policies import get_platform_policy, validate_publish_payload
-from sau_desktop.protocol import RunnerRequest
-from sau_desktop.sau_runner import _classify_upstream_error, execute_request
-from sau_desktop.upstream_bridge import (
+from sadou.policies import get_platform_policy, validate_publish_payload
+from sadou.protocol import RunnerRequest
+from sadou.sau_runner import _classify_upstream_error, execute_request
+from sadou.upstream_bridge import (
     ENGINE_SUPPORTED_PLATFORMS,
     VENDORED_SAU_DIR,
     account_credential_path,
@@ -327,9 +327,9 @@ def test_classify_upstream_error_categories() -> None:
 def test_storage_summary_exposes_bundled_runtime_mcp_config_without_uv(tmp_path: Path) -> None:
     from fastapi.testclient import TestClient
 
-    from sau_desktop.app import create_app
-    from sau_desktop.config import Settings
-    from sau_desktop.security import generate_token
+    from sadou.app import create_app
+    from sadou.config import Settings
+    from sadou.security import generate_token
 
     settings = Settings(home_dir=tmp_path / "sau", port=17891)
     token = generate_token()
@@ -383,7 +383,7 @@ def test_markdown_article_renders_without_external_node(
 def test_missing_engine_deps_message_does_not_require_uv(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
-    from sau_desktop import sau_runner
+    from sadou import sau_runner
 
     monkeypatch.setattr(
         sau_runner,

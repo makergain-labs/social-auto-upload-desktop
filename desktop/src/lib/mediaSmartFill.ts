@@ -1,13 +1,16 @@
 /** Helpers for smart filename parsing (#-separated tags), folder expansion, and auto-fill toggle. */
 
-export const AUTO_SMART_FILL_STORAGE_KEY = "sau_desktop_auto_smart_fill_v1";
+export const AUTO_SMART_FILL_STORAGE_KEY = "sadou_auto_smart_fill_v1";
+const LEGACY_AUTO_SMART_FILL_STORAGE_KEY = "sau_desktop_auto_smart_fill_v1";
 
 const KNOWN_EXT_RE = /\.(mp4|mov|m4v|mkv|webm|avi|jpg|jpeg|png|webp|md|markdown|txt|html|htm)$/i;
 const SORT_PREFIX_RE = /^(\d{1,3}_+)(.+)$/;
 
 export function readAutoSmartFillSetting(): boolean {
   try {
-    const raw = localStorage.getItem(AUTO_SMART_FILL_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(AUTO_SMART_FILL_STORAGE_KEY) ??
+      localStorage.getItem(LEGACY_AUTO_SMART_FILL_STORAGE_KEY);
     if (raw === "0" || raw === "false") return false;
     return true;
   } catch {

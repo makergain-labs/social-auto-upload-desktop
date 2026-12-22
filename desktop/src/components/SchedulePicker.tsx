@@ -7,7 +7,8 @@ import type { PlatformPolicyItem } from "@/lib/api";
 
 export type PublishMode = "automatic" | "scheduled" | "manual";
 
-const SCHEDULE_MEMORY_KEY = "sau_desktop_last_schedule_v1";
+const SCHEDULE_MEMORY_KEY = "sadou_last_schedule_v1";
+const LEGACY_SCHEDULE_MEMORY_KEY = "sau_desktop_last_schedule_v1";
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -72,7 +73,9 @@ export function readDefaultScheduleIso(minLeadSeconds = 7200): string {
   const nowMs = Date.now();
   const minMs = nowMs + (minLeadSeconds + 300) * 1000;
   try {
-    const saved = localStorage.getItem(SCHEDULE_MEMORY_KEY);
+    const saved =
+      localStorage.getItem(SCHEDULE_MEMORY_KEY) ??
+      localStorage.getItem(LEGACY_SCHEDULE_MEMORY_KEY);
     if (saved) {
       const { hour, minute } = toLocalParts(saved);
       const today = toLocalParts(new Date(nowMs).toISOString()).date;

@@ -10,13 +10,13 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from sau_desktop.adapters.base import RunnerResult
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.db import Database
-from sau_desktop.scheduler import JobScheduler
-from sau_desktop.service import ControlPlaneService
-from sau_desktop.state_machine import JobStatus
+from sadou.adapters.base import RunnerResult
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.db import Database
+from sadou.scheduler import JobScheduler
+from sadou.service import ControlPlaneService
+from sadou.state_machine import JobStatus
 
 
 class _NoopAdapter:
@@ -184,7 +184,7 @@ def test_delete_and_cleanup_batches_api(tmp_path: Path, monkeypatch: Any) -> Non
 
 
 def test_scheduler_detects_missing_queued_media_early(tmp_path: Path) -> None:
-    from sau_desktop.events import EventBus
+    from sadou.events import EventBus
 
     settings = Settings(home_dir=tmp_path / "home")
     db = Database(settings.db_path)
@@ -267,8 +267,8 @@ def test_open_storage_dir_endpoint(tmp_path: Path, monkeypatch: Any) -> None:
     settings = Settings(home_dir=tmp_path / "sau-open-dir")
     app = create_app(settings=settings, token="test-token-open-dir")
     launched: list[list[str]] = []
-    monkeypatch.setattr("sau_desktop.app.subprocess.Popen", lambda args, **_: launched.append(list(args)))
-    monkeypatch.setattr("sau_desktop.app.sys.platform", "darwin")
+    monkeypatch.setattr("sadou.app.subprocess.Popen", lambda args, **_: launched.append(list(args)))
+    monkeypatch.setattr("sadou.app.sys.platform", "darwin")
 
     headers = {"Authorization": "Bearer test-token-open-dir"}
     with TestClient(app, base_url="http://127.0.0.1:17865") as client:
@@ -296,8 +296,8 @@ def test_open_external_url_endpoint(tmp_path: Path, monkeypatch: Any) -> None:
     settings = Settings(home_dir=tmp_path / "sau-open-url")
     app = create_app(settings=settings, token="test-token-open-url")
     launched: list[list[str]] = []
-    monkeypatch.setattr("sau_desktop.app.subprocess.Popen", lambda args, **_: launched.append(list(args)))
-    monkeypatch.setattr("sau_desktop.app.sys.platform", "darwin")
+    monkeypatch.setattr("sadou.app.subprocess.Popen", lambda args, **_: launched.append(list(args)))
+    monkeypatch.setattr("sadou.app.sys.platform", "darwin")
 
     headers = {"Authorization": "Bearer test-token-open-url"}
     valid_url = "https://github.com/makergain-labs/social-auto-upload-desktop"

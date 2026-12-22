@@ -7,8 +7,11 @@ export const URL_PATTERN = /https?:\/\/\S+|www\.\S+/i;
 
 export interface ComposerAccountOverrideLike {
   title?: string;
+  shortTitle?: string;
   description?: string;
   tags?: string;
+  channelName?: string;
+  coverSlot?: string;
   coverPath?: string;
 }
 
@@ -266,11 +269,12 @@ export function evaluateComposerValidation(
       if (!hasTitleOv) pushUnique(titleErrors, msg);
     }
 
-    // Optional Tencent short title field
-    if (platform === "tencent" && cleanShortTitle) {
-      const stErr = validateTencentShortTitle(cleanShortTitle);
+    // Optional Tencent short title field (per-account override supported)
+    const effShortTitle = ov.shortTitle?.trim() || cleanShortTitle;
+    if (platform === "tencent" && effShortTitle) {
+      const stErr = validateTencentShortTitle(effShortTitle);
       if (stErr) {
-        shortTitleError = stErr;
+        if (!ov.shortTitle?.trim()) shortTitleError = stErr;
         addAccError("other", stErr);
       }
     }
@@ -343,10 +347,11 @@ export function evaluateComposerValidation(
     }
 
     // Channel name rules
-    if (cleanChannel && !dryRun && pol && !pol.supports_channel_name) {
-      const msg = `${label} 暂不支持通过参数指定品牌频道/主页「${cleanChannel}」`;
+    const effChannel = ov.channelName?.trim() || cleanChannel;
+    if (effChannel && !dryRun && pol && !pol.supports_channel_name) {
+      const msg = `${label} 暂不支持通过参数指定品牌频道/主页「${effChannel}」`;
       addAccError("other", msg);
-      pushUnique(channelNameErrors, msg);
+      if (!ov.channelName?.trim()) pushUnique(channelNameErrors, msg);
     }
 
     // Paid promotion rules

@@ -14,8 +14,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.browser import (
+from sadou.app import create_app
+from sadou.browser import (
     DEFAULT_CHROME_DISK_CACHE_SIZE_BYTES,
     EPHEMERAL_CHROME_CACHE_PREFIX,
     NON_BROWSER_PROFILE_PLATFORMS,
@@ -29,12 +29,12 @@ from sau_desktop.browser import (
     prune_browser_profile_caches,
     prune_stale_ephemeral_chrome_caches,
 )
-from sau_desktop.config import Settings
-from sau_desktop.db import Database
-from sau_desktop.login_sessions import build_clean_native_chrome_args
-from sau_desktop.protocol import RunnerRequest
-from sau_desktop.service import ControlPlaneService
-from sau_desktop.upstream_bridge import VENDORED_SAU_DIR, _build_env
+from sadou.config import Settings
+from sadou.db import Database
+from sadou.login_sessions import build_clean_native_chrome_args
+from sadou.protocol import RunnerRequest
+from sadou.service import ControlPlaneService
+from sadou.upstream_bridge import VENDORED_SAU_DIR, _build_env
 
 
 def _seed_fake_browser_profile(bp: Path) -> None:
@@ -135,14 +135,14 @@ def test_is_browser_profile_in_use_cross_platform(tmp_path: Path, monkeypatch: p
     bp.mkdir()
 
     # POSIX path delegates to SingletonLock
-    monkeypatch.setattr("sau_desktop.browser.os", _FakeOS("posix"))
-    monkeypatch.setattr("sau_desktop.browser.is_chromium_profile_locked", lambda _p: True)
+    monkeypatch.setattr("sadou.browser.os", _FakeOS("posix"))
+    monkeypatch.setattr("sadou.browser.is_chromium_profile_locked", lambda _p: True)
     assert is_browser_profile_in_use(bp) is True
-    monkeypatch.setattr("sau_desktop.browser.is_chromium_profile_locked", lambda _p: False)
+    monkeypatch.setattr("sadou.browser.is_chromium_profile_locked", lambda _p: False)
     assert is_browser_profile_in_use(bp) is False
 
     # Windows path checks lockfile openability (fail-closed on PermissionError)
-    monkeypatch.setattr("sau_desktop.browser.os", _FakeOS("nt"))
+    monkeypatch.setattr("sadou.browser.os", _FakeOS("nt"))
     assert is_browser_profile_in_use(bp) is False
     lockfile = bp / "lockfile"
     lockfile.write_bytes(b"")

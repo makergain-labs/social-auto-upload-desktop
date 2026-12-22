@@ -11,22 +11,22 @@ from typing import Any
 
 import pytest
 
-from sau_desktop.adapters.base import RunnerResult
-from sau_desktop.config import Settings
-from sau_desktop.db import Database
-from sau_desktop.events import EventBus
-from sau_desktop.policies import get_platform_policy, validate_publish_payload
-from sau_desktop.protocol import (
+from sadou.adapters.base import RunnerResult
+from sadou.config import Settings
+from sadou.db import Database
+from sadou.events import EventBus
+from sadou.policies import get_platform_policy, validate_publish_payload
+from sadou.protocol import (
     RunnerEvent,
     RunnerRequest,
     make_commit_point_event,
     make_receipt_event,
     make_waiting_human_event,
 )
-from sau_desktop.scheduler import JobScheduler, _normalize_article_assets
-from sau_desktop.service import ControlPlaneService
-from sau_desktop.state_machine import JobStatus
-from sau_desktop.upstream_bridge import VENDORED_SAU_DIR, _build_env, build_upstream_command
+from sadou.scheduler import JobScheduler, _normalize_article_assets
+from sadou.service import ControlPlaneService
+from sadou.state_machine import JobStatus
+from sadou.upstream_bridge import VENDORED_SAU_DIR, _build_env, build_upstream_command
 
 
 def _ensure_vendor(monkeypatch: pytest.MonkeyPatch) -> None:

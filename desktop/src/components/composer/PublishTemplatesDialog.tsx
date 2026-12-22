@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
 import { BookmarkPlus, ChevronUp, Plus, RotateCcw, Trash2 } from "lucide-react";
+import {
+  BILIBILI_LEAF_CATEGORY_PRESETS,
+  CategoryCombobox,
+} from "@/components/composer/CategoryCombobox";
 import { parseTagsInput } from "@/components/composer/draftStorage";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,6 +24,7 @@ export function PublishTemplatesDialog({
   templates,
   groups,
   defaultContentType = "video",
+  categoryPresets,
   onRefreshTemplates,
   onApply,
   applyLabel = "套用",
@@ -32,6 +37,7 @@ export function PublishTemplatesDialog({
   templates: PublishTemplate[];
   groups: AccountGroup[];
   defaultContentType?: ContentType;
+  categoryPresets?: string[];
   onRefreshTemplates: () => void;
   onApply?: (tpl: PublishTemplate) => void;
   applyLabel?: string;
@@ -39,6 +45,10 @@ export function PublishTemplatesDialog({
   applyDisabledReason?: string;
   onSaveCurrentAsTemplate?: () => void;
 }) {
+  const effectiveCategoryPresets =
+    categoryPresets && categoryPresets.length > 0
+      ? categoryPresets
+      : BILIBILI_LEAF_CATEGORY_PRESETS;
   const [showCreateForm, setShowCreateForm] = useState(templates.length === 0);
   const [tplName, setTplName] = useState("");
   const [tplType, setTplType] = useState<ContentType>(defaultContentType);
@@ -230,10 +240,12 @@ export function PublishTemplatesDialog({
                   ...groups.map((g) => ({ value: g.id, label: g.name })),
                 ]}
               />
-              <Input
+              <CategoryCombobox
                 value={tplCategory}
-                onChange={(e) => setTplCategory(e.target.value)}
-                placeholder="默认分类（如：科技 / 财经）"
+                onChange={setTplCategory}
+                options={effectiveCategoryPresets}
+                placeholder="选择默认分类 / 分区（选填）"
+                hint="从平台官方分区 / 分类中选择，保存后可在投稿页一键复用"
               />
               <Input
                 value={tplTags}

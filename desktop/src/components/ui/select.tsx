@@ -227,7 +227,7 @@ export function Select({
           className,
         )}
       >
-        <span className={cn("truncate leading-normal", !selectedOption && "text-muted-foreground")}>
+        <span className={cn("truncate leading-normal", !selectedOption && "text-placeholder")}>
           {selectedOption?.label ?? placeholder}
         </span>
         <ChevronDown

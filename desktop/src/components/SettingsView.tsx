@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { AiConnectSection } from "@/components/AiConnectSection";
+import { AiProviderConfigCard } from "@/components/composer/AiProviderConfigCard";
 import { BrandLogo } from "@/components/BrandLogo";
 import { DISCLAIMER_ITEMS } from "@/components/DisclaimerDialog";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
@@ -27,6 +28,7 @@ import { PlatformHealthOverview } from "@/components/PlatformHealthOverview";
 import { PlatformIcon } from "@/components/PlatformIcon";
 import { PlatformStatusBadge } from "@/components/PlatformStatusBadge";
 import { SystemLogsSection } from "@/components/SystemLogsSection";
+import { getVersionStage } from "@/lib/version";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -135,6 +137,8 @@ export function SettingsView({
   policies,
   accounts = [],
   batches = [],
+  providers,
+  onRefresh,
   updateState,
   onUpdateStateChange,
   telemetryState,
@@ -211,17 +215,12 @@ export function SettingsView({
   };
 
   const handleTelemetryToggle = async (patch: {
-    check_platform_status?: boolean;
-    share_anonymous_telemetry?: boolean;
+    share_anonymous_telemetry: boolean;
   }) => {
     setTelemetryBusy(true);
     try {
       const next = await sauApi.saveTelemetrySettings(patch);
       onTelemetryStateChange?.(next);
-      if (patch.check_platform_status !== undefined) {
-        const st = await sauApi.getPlatformStatus({ window: "24h", refresh: patch.check_platform_status });
-        onPlatformStatusChange?.(st);
-      }
     } catch {
       showNotice("保存失败，请稍后重试");
     } finally {
@@ -456,7 +455,11 @@ export function SettingsView({
       });
     }
     return true;
-  });
+  }).sort(
+    (a, b) =>
+      Number(!isPlatformSelectable(a.key, policies)) -
+      Number(!isPlatformSelectable(b.key, policies)),
+  );
 
   const totalContribCount = telemetryState
     ? telemetryState.settings.sent_publish_count + telemetryState.settings.sent_crash_count
@@ -836,32 +839,7 @@ export function SettingsView({
                 </a>
               </div>
             </CardHeader>
-            <CardContent className="divide-y divide-border p-0">
-              <div className="flex items-center justify-between gap-4 px-5 py-3.5">
-                <div>
-                  <div className="text-sm font-medium">显示平台实时状态</div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">
-                    在
-                    <button
-                      type="button"
-                      onClick={() => setTab("platforms")}
-                      className="mx-0.5 font-medium text-foreground underline-offset-2 hover:underline"
-                    >
-                      支持平台
-                    </button>
-                    与选号时提示平台异常
-                  </div>
-                </div>
-                <Switch
-                  aria-label="显示平台实时状态"
-                  checked={telemetryState?.settings.check_platform_status ?? true}
-                  disabled={!telemetryState || telemetryBusy}
-                  onCheckedChange={(checked) =>
-                    void handleTelemetryToggle({ check_platform_status: checked })
-                  }
-                />
-              </div>
-
+            <CardContent className="p-0">
               <div className="flex items-center justify-between gap-4 px-5 py-3.5">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -909,9 +887,21 @@ export function SettingsView({
             onOpenStatusSettings={() => setTab("general")}
           />
           <Card>
-            <CardHeader className="px-5 py-4">
-              <CardTitle>支持平台（{PLATFORM_CATALOG.length} 个）</CardTitle>
-              <CardDescription>查看各平台实时健康状态、支持的内容类型、草稿与定时功能。</CardDescription>
+            <CardHeader className="flex-row flex-wrap items-end justify-between gap-3 space-y-0 px-5 py-4">
+              <div>
+                <CardTitle>支持平台（{PLATFORM_CATALOG.length} 个）</CardTitle>
+                <CardDescription>查看各平台实时健康状态与本软件已接入的发布能力。</CardDescription>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                  支持
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-muted-foreground/35" />
+                  不支持
+                </span>
+              </div>
             </CardHeader>
           <CardContent className="space-y-3 px-5 pb-5 text-xs">
             <div className="flex flex-wrap items-center gap-2">
@@ -950,14 +940,16 @@ export function SettingsView({
               />
             </div>
             <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full min-w-[660px] border-collapse text-left text-xs">
+              <table className="w-full min-w-[740px] border-collapse text-left text-xs">
                 <thead className="bg-surface-subtle/70 text-[11px] text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2 font-medium">平台</th>
                     <th className="px-3 py-2 font-medium">状态</th>
                     <th className="px-3 py-2 font-medium">当前健康</th>
-                    <th className="px-3 py-2 font-medium">支持内容</th>
-                    <th className="px-3 py-2 font-medium">平台草稿</th>
+                    <th className="px-2.5 py-2 text-center font-medium">视频</th>
+                    <th className="px-2.5 py-2 text-center font-medium">图文</th>
+                    <th className="px-2.5 py-2 text-center font-medium">文章</th>
+                    <th className="px-2.5 py-2 text-center font-medium">平台草稿</th>
                     <th className="px-3 py-2 font-medium">AI 声明</th>
                     <th className="px-3 py-2 font-medium">定时方式</th>
                   </tr>
@@ -965,7 +957,7 @@ export function SettingsView({
                 <tbody className="divide-y divide-border/70">
                   {filteredCompatPlatforms.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">
+                      <td colSpan={9} className="px-3 py-6 text-center text-muted-foreground">
                         没有匹配的平台
                       </td>
                     </tr>
@@ -1010,25 +1002,95 @@ export function SettingsView({
                               entry={platformStatus?.enabled ? platformStatus.platforms?.[entry.key] : null}
                             />
                           </td>
-                          <td className="px-3 py-2 whitespace-nowrap">
-                            {types.map((t) => CONTENT_TYPE_LABELS[t] ?? t).join(" / ")}
-                          </td>
-                          <td className="px-3 py-2 whitespace-nowrap">
-                            {draftTypes.length > 0 ? (
-                              <span className="text-emerald-700 dark:text-emerald-300">
-                                {draftTypes.map((t) => CONTENT_TYPE_LABELS[t] ?? t).join(" / ")}
-                              </span>
+                          {(["video", "image_note", "article"] as const).map((ct) => (
+                            <td key={ct} className="px-2.5 py-2 text-center whitespace-nowrap">
+                              {selectable && types.includes(ct) ? (
+                                <span
+                                  className="inline-flex items-center justify-center"
+                                  title={`已接入${CONTENT_TYPE_LABELS[ct]}发布`}
+                                  aria-label={`支持${CONTENT_TYPE_LABELS[ct]}`}
+                                >
+                                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                                </span>
+                              ) : (
+                                <span
+                                  className="inline-flex items-center justify-center"
+                                  title={
+                                    !selectable
+                                      ? "平台暂不可用"
+                                      : `暂未接入${CONTENT_TYPE_LABELS[ct]}发布`
+                                  }
+                                  aria-label="不支持"
+                                >
+                                  <span className="h-2 w-2 shrink-0 rounded-full bg-muted-foreground/35" />
+                                </span>
+                              )}
+                            </td>
+                          ))}
+                          <td className="px-2.5 py-2 text-center whitespace-nowrap">
+                            {selectable && draftTypes.length > 0 ? (
+                              (() => {
+                                const draftLabel = draftTypes
+                                  .map((t) => CONTENT_TYPE_LABELS[t] ?? t)
+                                  .join(" / ");
+                                const allCovered =
+                                  types.length > 0 && types.every((t) => draftTypes.includes(t));
+                                return (
+                                  <span
+                                    className="inline-flex items-center gap-1.5"
+                                    title={`支持平台草稿：${draftLabel}`}
+                                    aria-label={`支持平台草稿：${draftLabel}`}
+                                  >
+                                    <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                                    {!allCovered && (
+                                      <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                                        {draftLabel}
+                                      </span>
+                                    )}
+                                  </span>
+                                );
+                              })()
                             ) : (
-                              <span className="text-muted-foreground">不支持</span>
+                              <span
+                                className="inline-flex items-center justify-center"
+                                title={!selectable ? "平台暂不可用" : "暂不支持保存至平台草稿箱"}
+                                aria-label="不支持"
+                              >
+                                <span className="h-2 w-2 shrink-0 rounded-full bg-muted-foreground/35" />
+                              </span>
                             )}
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap">
-                            {aiTypes.length > 0 ? (
-                              <span className="text-emerald-700 dark:text-emerald-300">
-                                {aiTypes.map((t) => CONTENT_TYPE_LABELS[t] ?? t).join(" / ")}
-                              </span>
+                            {selectable && aiTypes.length > 0 ? (
+                              (() => {
+                                const aiLabel = aiTypes
+                                  .map((t) => CONTENT_TYPE_LABELS[t] ?? t)
+                                  .join(" / ");
+                                const allCovered =
+                                  types.length > 0 && types.every((t) => aiTypes.includes(t));
+                                return (
+                                  <span
+                                    className="inline-flex items-center gap-1.5"
+                                    title={`支持自动勾选 AI 声明：${aiLabel}`}
+                                    aria-label={`支持自动勾选 AI 声明：${aiLabel}`}
+                                  >
+                                    <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                                    {!allCovered && aiLabel && (
+                                      <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                                        {aiLabel}
+                                      </span>
+                                    )}
+                                  </span>
+                                );
+                              })()
                             ) : (
-                              <span className="text-muted-foreground">不支持</span>
+                              <span
+                                className="inline-flex items-center"
+                                title={!selectable ? "平台暂不可用" : "暂不支持自动勾选 AI 声明"}
+                                aria-label="不支持"
+                              >
+                                <span className="h-2 w-2 shrink-0 rounded-full bg-muted-foreground/35" />
+                              </span>
                             )}
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap text-muted-foreground">
@@ -1056,7 +1118,11 @@ export function SettingsView({
         />
       )}
 
-      {tab === "about" && (
+      {tab === "about" && (() => {
+        const currentVersion =
+          updateState?.build.version ?? manifest?.adapter_version ?? "0.1.0-alpha.1";
+        const currentStage = getVersionStage(currentVersion);
+        return (
         <div className="space-y-4">
           {/* Compact horizontal brand card */}
           <Card>
@@ -1066,16 +1132,35 @@ export function SettingsView({
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-lg font-semibold tracking-tight">撒豆自动投稿</h2>
                   <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                    v{updateState?.build.version ?? manifest?.adapter_version ?? "0.1.0"}
+                    v{currentVersion}
                   </span>
-                  {(updateState?.settings.channel === "beta" ||
-                    updateState?.build.channel_hint === "beta") && (
-                    <Badge variant="warning">尝鲜版</Badge>
+                  {currentStage.isPrerelease ? (
+                    <Badge variant="warning">{currentStage.fullLabel}</Badge>
+                  ) : (
+                    updateState?.settings.channel === "beta" && (
+                      <Badge variant="warning">尝鲜版</Badge>
+                    )
                   )}
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   本地多平台自动发片工具，账号与数据只留在你的电脑上。
                 </p>
+                {currentStage.isPrerelease && (
+                  <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-amber-700 dark:text-amber-300">
+                    <span>
+                      当前处于 {currentStage.fullLabel} 阶段，仍在快速迭代中，欢迎试用并反馈建议。
+                    </span>
+                    <a
+                      href="https://github.com/makergain-labs/social-auto-upload-desktop/issues"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-medium underline underline-offset-2 hover:text-amber-800 dark:hover:text-amber-200"
+                    >
+                      提交建议与反馈
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </p>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -1106,7 +1191,7 @@ export function SettingsView({
                   <div className="text-sm font-medium">更新版本</div>
                   <div className="mt-0.5 text-xs text-muted-foreground">
                     {(updateState?.settings.channel ?? "stable") === "beta"
-                      ? "抢先体验新功能"
+                      ? "接收 Alpha / Beta 预览版与正式版更新"
                       : "只接收稳定正式版本"}
                   </div>
                 </div>
@@ -1116,10 +1201,10 @@ export function SettingsView({
                   value={updateState?.settings.channel ?? "stable"}
                   disabled={!updateState || updateBusy}
                   onChange={(v) => void handleUpdateSetting({ channel: v as UpdateChannel })}
-                  className="min-w-[104px] font-medium"
+                  className="min-w-[132px] font-medium"
                   options={[
                     { value: "stable", label: "正式版" },
-                    { value: "beta", label: "尝鲜版" },
+                    { value: "beta", label: "预览版 / 尝鲜版" },
                   ]}
                 />
               </div>
@@ -1127,7 +1212,7 @@ export function SettingsView({
               <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3">
                 <div>
                   <div className="text-sm font-medium tabular-nums">
-                    当前版本 v{updateState?.build.version ?? manifest?.adapter_version ?? "0.1.0"}
+                    当前版本 v{currentVersion}
                   </div>
                   <div className="mt-0.5 text-xs text-muted-foreground">
                     {updateState?.settings.last_checked_at
@@ -1343,10 +1428,18 @@ export function SettingsView({
             </CardContent>
           </Card>
         </div>
-      )}
+        );
+      })()}
 
       {tab === "advanced" && (
-        <AiConnectSection storage={storage} manifest={manifest} onNotice={showNotice} />
+        <div className="space-y-4">
+          <AiProviderConfigCard
+            providers={providers}
+            onSaved={onRefresh}
+            onNotice={showNotice}
+          />
+          <AiConnectSection storage={storage} manifest={manifest} onNotice={showNotice} />
+        </div>
       )}
     </div>
   );

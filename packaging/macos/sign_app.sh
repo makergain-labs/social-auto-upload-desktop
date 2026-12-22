@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Deep inside-out Mach-O signing for 撒豆自动投稿.app (Hardened Runtime).
-# Adapted from Awesome-short-video-maker's macOS release signing flow.
 
 set -euo pipefail
 

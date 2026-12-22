@@ -27,10 +27,18 @@ export function deriveUnifiedAction(
   return deliveryMode;
 }
 
+export type AccountCoverChoice = "auto" | CoverRatioKey | "custom";
+
 export interface AccountOverride {
   title?: string;
+  shortTitle?: string;
   description?: string;
   tags?: string;
+  category?: string;
+  originality?: string;
+  creationStatement?: string;
+  channelName?: string;
+  coverSlot?: AccountCoverChoice;
   coverPath?: string;
   coverName?: string;
   coverPreviewUrl?: string;
@@ -84,13 +92,19 @@ export interface LastPublishSettings {
   aiDeclaration: boolean;
 }
 
-export const AUTOSAVE_STORAGE_KEY = "sau_desktop_composer_autosave_v2";
-export const LAST_SETTINGS_STORAGE_KEY = "sau_desktop_last_publish_settings_v1";
-export const DEV_DRY_RUN_STORAGE_KEY = "sau_desktop_dev_dry_run_enabled_v1";
+export const AUTOSAVE_STORAGE_KEY = "sadou_composer_autosave_v2";
+const LEGACY_AUTOSAVE_STORAGE_KEY = "sau_desktop_composer_autosave_v2";
+export const LAST_SETTINGS_STORAGE_KEY = "sadou_last_publish_settings_v1";
+const LEGACY_LAST_SETTINGS_STORAGE_KEY = "sau_desktop_last_publish_settings_v1";
+export const DEV_DRY_RUN_STORAGE_KEY = "sadou_dev_dry_run_enabled_v1";
+const LEGACY_DEV_DRY_RUN_STORAGE_KEY = "sau_desktop_dev_dry_run_enabled_v1";
 
 export function readDevDryRunEnabled(): boolean {
   try {
-    return localStorage.getItem(DEV_DRY_RUN_STORAGE_KEY) === "1";
+    const raw =
+      localStorage.getItem(DEV_DRY_RUN_STORAGE_KEY) ??
+      localStorage.getItem(LEGACY_DEV_DRY_RUN_STORAGE_KEY);
+    return raw === "1";
   } catch {
     return false;
   }
@@ -102,6 +116,7 @@ export function saveDevDryRunEnabled(enabled: boolean): void {
       localStorage.setItem(DEV_DRY_RUN_STORAGE_KEY, "1");
     } else {
       localStorage.removeItem(DEV_DRY_RUN_STORAGE_KEY);
+      localStorage.removeItem(LEGACY_DEV_DRY_RUN_STORAGE_KEY);
     }
   } catch {
     // ignore
@@ -126,7 +141,9 @@ export function parseTagsInput(raw: string): string[] {
 
 export function loadAutosaveDraft(): ComposerDraftData | null {
   try {
-    const raw = localStorage.getItem(AUTOSAVE_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(AUTOSAVE_STORAGE_KEY) ??
+      localStorage.getItem(LEGACY_AUTOSAVE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as ComposerDraftData;
     if (!parsed || typeof parsed !== "object") return null;
@@ -147,6 +164,7 @@ export function saveAutosaveDraft(data: ComposerDraftData): void {
 export function clearAutosaveDraft(): void {
   try {
     localStorage.removeItem(AUTOSAVE_STORAGE_KEY);
+    localStorage.removeItem(LEGACY_AUTOSAVE_STORAGE_KEY);
   } catch {
     // ignore
   }
@@ -158,6 +176,7 @@ export function clearAutosaveDraftIfMatches(draftId: string): void {
     if (!saved) return;
     if (saved.draftId === draftId || (draftId === "autosave_current" && !saved.draftId)) {
       localStorage.removeItem(AUTOSAVE_STORAGE_KEY);
+    localStorage.removeItem(LEGACY_AUTOSAVE_STORAGE_KEY);
     }
   } catch {
     // ignore
@@ -174,7 +193,9 @@ export function saveLastPublishSettings(settings: LastPublishSettings): void {
 
 export function loadLastPublishSettings(): LastPublishSettings | null {
   try {
-    const raw = localStorage.getItem(LAST_SETTINGS_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(LAST_SETTINGS_STORAGE_KEY) ??
+      localStorage.getItem(LEGACY_LAST_SETTINGS_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as LastPublishSettings;
     if (!parsed || typeof parsed !== "object") return null;
@@ -188,8 +209,14 @@ export function hasAccountOverrideContent(ov: AccountOverride | undefined): bool
   if (!ov) return false;
   return Boolean(
     (ov.title && ov.title.trim()) ||
+      (ov.shortTitle && ov.shortTitle.trim()) ||
       (ov.description && ov.description.trim()) ||
       (ov.tags && ov.tags.trim()) ||
+      (ov.category && ov.category.trim()) ||
+      (ov.originality && ov.originality.trim()) ||
+      (ov.creationStatement && ov.creationStatement.trim()) ||
+      (ov.channelName && ov.channelName.trim()) ||
+      (ov.coverSlot && ov.coverSlot !== "auto") ||
       (ov.coverPath && ov.coverPath.trim()) ||
       ov.scheduledAt,
   );

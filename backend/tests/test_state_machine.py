@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from sau_desktop.db import Database
-from sau_desktop.service import ControlPlaneService
-from sau_desktop.state_machine import ErrorCode, InvalidTransitionError, JobStatus
+from sadou.db import Database
+from sadou.service import ControlPlaneService
+from sadou.state_machine import ErrorCode, InvalidTransitionError, JobStatus
 
 
 def _setup_service(tmp_path: Path) -> tuple[Database, ControlPlaneService, str]:

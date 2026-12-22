@@ -12,10 +12,10 @@ from urllib.parse import quote
 
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.security import generate_token
-from sau_desktop.service import ControlPlaneService
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.security import generate_token
+from sadou.service import ControlPlaneService
 
 
 def _build_minimal_xlsx(rows: list[list[str]]) -> bytes:

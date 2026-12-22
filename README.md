@@ -6,19 +6,27 @@
 
 **`social-auto-upload-desktop`** — 双击即用的多平台自动投稿桌面工作台、CLI 与 MCP Server
 
+![Status: Alpha 预览版](https://img.shields.io/badge/Status-Alpha%20%E9%A2%84%E8%A7%88%E7%89%88-F59E0B)
 [![GitHub Releases](https://img.shields.io/github/v/release/makergain-labs/social-auto-upload-desktop?label=Release&color=111827)](https://github.com/makergain-labs/social-auto-upload-desktop/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![macOS Universal](https://img.shields.io/badge/macOS-14%2B%20Universal%20(.pkg)-000000?logo=apple)
 ![Windows x64](https://img.shields.io/badge/Windows-x64%20(.exe)-0078D4?logo=windows)
 ![CLI & MCP Ready](https://img.shields.io/badge/AI%20Agent-CLI%20%26%20MCP%20Ready-10B981)
 
-[下载安装](#安装与快速开始) · [核心特性](#核心特性) · [支持平台](#支持平台) · [AI Agent 接入](#ai-agent-接入cli--mcp) · [隐私与数据](#本地数据隐私与日志策略) · [本地开发](#技术架构与本地开发)
+[下载安装](#安装与快速开始) · [核心特性](#核心特性) · [支持平台](#支持平台) · [AI Agent 接入](#ai-agent-接入cli--mcp) · [隐私与数据](#本地数据隐私与日志策略) · [本地开发](#技术架构与本地开发) · [建议与反馈](https://github.com/makergain-labs/social-auto-upload-desktop/issues)
 
 </div>
 
 > **Unofficial Community Edition** — 基于 MIT 开源项目 [`dreammis/social-auto-upload`](https://github.com/dreammis/social-auto-upload) 构建的非官方开源桌面端、CLI 与 MCP Server。
 >
 > *An unofficial, zero-setup desktop app, CLI & MCP server built on top of `dreammis/social-auto-upload`.*
+
+> [!NOTE]
+> **关于「撒豆自动投稿（Sadou）」**
+> 产品中文名为 **撒豆自动投稿**，英文名为 **Sadou**，取意“撒豆成兵”，也呼应 `social-auto-upload` 的桌面端形态——把一条内容一次分发到多个平台的繁琐流程，变成像“撒豆”一样轻松可控的本地工作流。
+>
+> **当前版本状态：Alpha（早期预览版）**
+> 本项目目前处于 **Alpha 预览版**阶段，仍在快速迭代中，界面交互、功能细节与各平台适配可能会持续调整；首次上手建议先使用内置的 Dry-Run 演练模式体验。**非常欢迎大家下载试用，并随时通过 [GitHub Issues](https://github.com/makergain-labs/social-auto-upload-desktop/issues) 提交使用体验、功能建议或平台适配问题反馈！**
 
 ---
 
@@ -35,7 +43,7 @@
 - **21 平台实时状态页 & 透明匿名共建**
   公开状态页 [`sadou-status.makergain.com`](https://sadou-status.makergain.com)（源码见 [`telemetry-worker/`](telemetry-worker/)）提供近 24h / 7d / 30d 社区平台健康度与版本×平台成功率。桌面端**默认仅只读拉取状态灯**，**匿名贡献投稿结果与脱敏崩溃摘要默认关闭（严格 Opt-in）**，设置页可实时预览实际发送的 JSON 原文。
 - **AI 辅助 & Agent 原生直连**
-  内置 BYOK AI 供应商配置；提供 `sau-desk --json` CLI 与 `sau-mcp`（`stdio`）MCP Server，与桌面端 100% 状态同源——Claude Code / Codex / Cursor / Antigravity 发起投稿时，桌面界面实时同步进度与日志。
+  内置 BYOK AI 供应商配置；提供 `sadou --json` CLI 与 `sadou-mcp`（`stdio`）MCP Server，与桌面端 100% 状态同源——Claude Code / Codex / Cursor / Antigravity 发起投稿时，桌面界面实时同步进度与日志。
 - **安全静默更新**
   支持 Stable / Beta 更新通道、SHA-256 与 Ed25519 签名校验；当前存在进行中的投稿任务时自动延后安装，避免打断发片。
 
@@ -91,7 +99,7 @@
 
 前往 **[GitHub Releases](https://github.com/makergain-labs/social-auto-upload-desktop/releases)** 下载对应系统安装包：
 
-- **macOS**：下载单一通用安装包 **`Sadou-mac-<版本>.pkg`**（自动识别 Apple Silicon / Intel 芯片并安装对应原生版本，同时自动配置 `sau-desk` 与 `sau-mcp` 命令；覆盖升级会保留 `~/.sau-desktop` 中的本地数据）。
+- **macOS**：下载单一通用安装包 **`Sadou-mac-<版本>.pkg`**（自动识别 Apple Silicon / Intel 芯片并安装对应原生版本，同时自动配置 `sadou` 与 `sadou-mcp` 命令，并保留 `sau-desk`/`sau-mcp` 兼容别名；覆盖升级会保留 `~/.sadou` 或旧版 `~/.sau-desktop` 中的本地数据）。
 - **Windows**：下载 x64 安装包 **`Sadou-Setup-<版本>.exe`**（Inno Setup 6）。
 
 ### 三步发出第一条内容
@@ -106,14 +114,14 @@
 
 通过安装包安装的普通用户**无需安装 Python 或 `uv`**。
 
-- 使用 macOS 通用 `.pkg` 安装后，终端与 AI Agent 可直接调用 `sau-desk` 和 `sau-mcp`；
+- 使用 macOS 通用 `.pkg` 安装后，终端与 AI Agent 可直接调用 `sadou` 和 `sadou-mcp`（兼容旧别名 `sau-desk`、`sau-mcp`）；
 - 也可以打开桌面端 **「设置 → 开发者与 AI 接入」**，一键复制已填入本机真实路径的 MCP 配置（支持 Claude Code / Codex / Cursor / Antigravity）。
 
 ```json
 {
   "mcpServers": {
-    "sau-desktop": {
-      "command": "sau-mcp",
+    "sadou": {
+      "command": "sadou-mcp",
       "args": []
     }
   }
@@ -123,11 +131,11 @@
 常用 CLI 命令示例（均与桌面端共享同一个本地控制面，绝不直写数据库）：
 
 ```bash
-sau-desk --json health
-sau-desk --json status
-sau-desk --json accounts list
-sau-desk --json publish --video /path/to/video.mp4 --account acc_xxx --title "标题" --tags "ai,coding" --dry-run
-sau-desk --json batches retry-failed bat_xxx
+sadou --json health
+sadou --json status
+sadou --json accounts list
+sadou --json publish --video /path/to/video.mp4 --account acc_xxx --title "标题" --tags "ai,coding" --dry-run
+sadou --json batches retry-failed bat_xxx
 ```
 
 完整的 Agent 规范、安全约束与 MCP 工具说明见 **[`SKILL.md`](SKILL.md)**。
@@ -136,21 +144,21 @@ sau-desk --json batches retry-failed bat_xxx
 
 ## 本地数据、隐私与日志策略
 
-所有运行态数据均保存在本机 `~/.sau-desktop/`（可通过环境变量 `SAU_DESKTOP_HOME` 覆盖）：
+所有运行态数据均保存在本机 `~/.sadou/`（可通过环境变量 `SADOU_HOME` 覆盖；若本机仅存在旧目录 `~/.sau-desktop/` 或设置了 `SAU_DESKTOP_HOME` 将自动兼容读取）：
 
 | 路径 | 权限 | 内容与保留策略 |
 | --- | --- | --- |
-| `~/.sau-desktop/state.db`（及 `-wal` / `-shm`） | `0600` / `0700` 目录 | SQLite WAL 唯一台账（账号、分组、批次、任务状态、回执、通知配置） |
-| `~/.sau-desktop/profiles/<account_id>/` | `0700` | 各账号隔离浏览器 Profile 与 `storage_state.json`（Cookie 零上云） |
-| `~/.sau-desktop/logs/daemon-YYYY-MM-DD.log` | `0700` 目录 / `0600` 文件 | 每日滚动运行日志，**启动时与每 6 小时自动清理 7 天前日志**（含 `job_logs` 表中 7 天前记录；投稿任务台账本身永久保留） |
-| `~/.sau-desktop/daemon.token` & `daemon.json` | `0600` | 本地随机 32 字节 Bearer Token 与动态端口 |
+| `~/.sadou/state.db`（及 `-wal` / `-shm`） | `0600` / `0700` 目录 | SQLite WAL 唯一台账（账号、分组、批次、任务状态、回执、通知配置） |
+| `~/.sadou/profiles/<account_id>/` | `0700` | 各账号隔离浏览器 Profile 与 `storage_state.json`（Cookie 零上云） |
+| `~/.sadou/logs/daemon-YYYY-MM-DD.log` | `0700` 目录 / `0600` 文件 | 每日滚动运行日志，**启动时与每 6 小时自动清理 7 天前日志**（含 `job_logs` 表中 7 天前记录；投稿任务台账本身永久保留） |
+| `~/.sadou/daemon.token` & `daemon.json` | `0600` | 本地随机 32 字节 Bearer Token 与动态端口 |
 
 你可以在桌面端 **「设置 → 常规与提醒 → 本地数据与日志」** 中一键导出脱敏日志包（自动剔除 Token、Cookie、代理密码与本机用户路径）、清理旧日志，或清理可释放的孤立媒体副本（**绝不会触碰你的原始素材文件**）；任务级日志也可在侧边栏 **「投稿记录」** 中查看。
 
 ```bash
-uv run --directory backend sau-desk --json storage
-uv run --directory backend sau-desk --json logs export --output ./sau-logs.zip
-uv run --directory backend sau-desk --json logs prune --days 7
+uv run --directory backend sadou --json storage
+uv run --directory backend sadou --json logs export --output ./sadou-logs.zip
+uv run --directory backend sadou --json logs prune --days 7
 ```
 
 ---
@@ -158,7 +166,7 @@ uv run --directory backend sau-desk --json logs prune --days 7
 ## 技术架构与本地开发
 
 - **Tauri v2 极薄壳（<200 行 Rust）**：仅负责窗口、系统托盘、Python Daemon 托管与 Keychain 轻量桥接。
-- **全 Python 业务控制面**：FastAPI + SQLite WAL 单写者 + 防重投状态机 + 调度器 + SSE 实时事件流 + `sau-desk` CLI + `stdio` MCP Server；每次上传在独立短命 `sau_runner.py` 子进程中执行（输出结构化 JSONL 事件），单任务崩溃互不拖垮主服务。
+- **全 Python 业务控制面**：FastAPI + SQLite WAL 单写者 + 防重投状态机 + 调度器 + SSE 实时事件流 + `sadou` CLI + `stdio` MCP Server；每次上传在独立短命 `sau_runner.py` 子进程中执行（输出结构化 JSONL 事件），单任务崩溃互不拖垮主服务。
 - **桌面前端**：React 19 + Tailwind CSS + shadcn/ui（Neutral OKLCH + Geist 字体 + Framer Motion 动效），支持浅色 / 深色主题与实时看板。
 
 详细架构设计与安全边界见 **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**。
@@ -180,8 +188,8 @@ npm install --prefix desktop
 npm run --prefix desktop build
 
 # 3. CLI / MCP 本地运行（详情见 SKILL.md）
-uv run --directory backend sau-desk --json health
-uv run --directory backend sau-mcp
+uv run --directory backend sadou --json health
+uv run --directory backend sadou-mcp
 
 # 4. 打包脚本
 # macOS Universal .pkg (arm64 + x86_64, macOS 14.0+)

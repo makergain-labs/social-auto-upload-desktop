@@ -15,12 +15,12 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.protocol import RunnerRequest
-from sau_desktop.sau_runner import _validate_local_credential_file, execute_request
-from sau_desktop.security import generate_token
-from sau_desktop.upstream_bridge import VENDORED_SAU_DIR
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.protocol import RunnerRequest
+from sadou.sau_runner import _validate_local_credential_file, execute_request
+from sadou.security import generate_token
+from sadou.upstream_bridge import VENDORED_SAU_DIR
 
 
 def _ensure_vendor_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -397,3 +397,274 @@ def test_x_runner_works_without_chrome_executable(
     out = capsys.readouterr().out
     assert "https://x.com/sadou/status/123456789" in out
     assert '"event": "commit_point"' in out
+
+
+class _FakeLocator:
+    def __init__(
+        self,
+        *,
+        visible: bool = True,
+        exists: bool = True,
+        items: list["_FakeLocator"] | None = None,
+        on_click=None,
+        on_set_input_files=None,
+        input_value: str = "",
+        children: dict[str, "_FakeLocator"] | None = None,
+    ):
+        self._visible = visible
+        self._exists = exists
+        self._items = items
+        self._on_click = on_click
+        self._on_set_input_files = on_set_input_files
+        self._input_value = input_value
+        self._children = children or {}
+
+    @property
+    def first(self) -> "_FakeLocator":
+        if self._items is not None:
+            return self._items[0] if self._items else _FakeLocator(visible=False, exists=False)
+        return self
+
+    @property
+    def last(self) -> "_FakeLocator":
+        if self._items is not None:
+            return self._items[-1] if self._items else _FakeLocator(visible=False, exists=False)
+        return self
+
+    def nth(self, idx: int) -> "_FakeLocator":
+        if self._items is not None:
+            return self._items[idx]
+        return self
+
+    async def count(self) -> int:
+        if self._items is not None:
+            return len(self._items)
+        return 1 if self._exists else 0
+
+    async def is_visible(self) -> bool:
+        return self._visible and self._exists
+
+    async def input_value(self) -> str:
+        return self._input_value
+
+    async def click(self, timeout: int = 5000) -> None:
+        if self._on_click is not None:
+            self._on_click()
+
+    async def set_input_files(self, path: str) -> None:
+        if self._on_set_input_files is not None:
+            self._on_set_input_files(path)
+
+    def locator(self, selector: str) -> "_FakeLocator":
+        return self._children.get(selector, _FakeLocator(visible=False, exists=False))
+
+    def get_by_text(self, text: str, exact: bool = False) -> "_FakeLocator":
+        return self._children.get(f"text:{text}", _FakeLocator(visible=False, exists=False))
+
+    def get_by_role(self, role: str, name: str = "") -> "_FakeLocator":
+        return self._children.get(f"role:{role}:{name}", _FakeLocator(visible=False, exists=False))
+
+
+def test_toutiao_upload_cover_handles_dialog_container_two_step_confirm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import asyncio
+
+    _ensure_vendor_path(monkeypatch, tmp_path)
+    from uploader.toutiao_uploader.main import ToutiaoUploader, _DIALOG_SELECTOR
+
+    cover = tmp_path / "cover.png"
+    cover.write_bytes(b"png")
+    events: list[str] = []
+    state = {"dialogs": 0, "tab_local": False, "uploaded": False, "confirm_step": 0}
+
+    def _open_modal() -> None:
+        events.append("open")
+        state["dialogs"] = 1
+
+    def _switch_local() -> None:
+        events.append("local_tab")
+        state["tab_local"] = True
+
+    def _set_file(path: str) -> None:
+        events.append(f"upload:{Path(path).name}")
+        state["uploaded"] = True
+        state["confirm_step"] = 1
+
+    def _confirm_click() -> None:
+        events.append(f"confirm:{state['confirm_step']}")
+        if state["confirm_step"] == 1:
+            state["confirm_step"] = 2
+            state["dialogs"] = 2
+        else:
+            state["dialogs"] = 0
+
+    class _DynamicDialog:
+        def __init__(self, idx: int) -> None:
+            self._idx = idx
+
+        async def is_visible(self) -> bool:
+            return self._idx < state["dialogs"]
+
+        def get_by_text(self, text: str, exact: bool = False) -> _FakeLocator:
+            if text == "本地上传":
+                return _FakeLocator(
+                    visible=state["confirm_step"] == 0,
+                    exists=state["confirm_step"] == 0,
+                    on_click=_switch_local,
+                )
+            return _FakeLocator(visible=False, exists=False)
+
+        def locator(self, selector: str) -> _FakeLocator:
+            if "input[type='file']" in selector:
+                return _FakeLocator(
+                    visible=state["tab_local"],
+                    exists=state["tab_local"],
+                    on_set_input_files=_set_file,
+                )
+            return _FakeLocator(visible=False, exists=False)
+
+        def get_by_role(self, role: str, name: str = "") -> _FakeLocator:
+            if role == "button" and name == "确定":
+                ready = state["uploaded"] and self._idx == state["dialogs"] - 1
+                return _FakeLocator(visible=ready, exists=ready, on_click=_confirm_click)
+            return _FakeLocator(visible=False, exists=False)
+
+    class _FakePage:
+        async def wait_for_timeout(self, ms: int) -> None:
+            return None
+
+        def get_by_text(self, text: str, exact: bool = False) -> _FakeLocator:
+            if text == "上传封面":
+                return _FakeLocator(on_click=_open_modal)
+            return _FakeLocator(visible=False, exists=False)
+
+        def locator(self, selector: str) -> _FakeLocator:
+            if selector == _DIALOG_SELECTOR:
+                if state["dialogs"] == 0:
+                    return _FakeLocator(items=[])
+                return _FakeLocator(items=[_DynamicDialog(idx) for idx in range(state["dialogs"])])
+            return _FakeLocator(visible=False, exists=False)
+
+    uploader = ToutiaoUploader(tmp_path / "state.json", title="t", thumbnail=cover)
+    asyncio.run(uploader._upload_cover(_FakePage()))
+    assert events == ["open", "local_tab", "upload:cover.png", "confirm:1", "confirm:2"]
+    assert state["dialogs"] == 0
+    assert "[toutiao] cover uploaded" in capsys.readouterr().out
+
+
+def test_toutiao_upload_cover_dismisses_modal_on_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import asyncio
+
+    _ensure_vendor_path(monkeypatch, tmp_path)
+    from uploader.toutiao_uploader.main import (
+        ToutiaoUploader,
+        _DIALOG_CLOSE_SELECTOR,
+        _DIALOG_SELECTOR,
+    )
+
+    cover = tmp_path / "cover.png"
+    cover.write_bytes(b"png")
+    state = {"open": False, "closed_clicked": False}
+
+    def _close_modal() -> None:
+        state["open"] = False
+        state["closed_clicked"] = True
+
+    class _FakePage:
+        async def wait_for_timeout(self, ms: int) -> None:
+            return None
+
+        def get_by_text(self, text: str, exact: bool = False) -> _FakeLocator:
+            if text == "上传封面":
+                return _FakeLocator(on_click=lambda: state.__setitem__("open", True))
+            return _FakeLocator(visible=False, exists=False)
+
+        def locator(self, selector: str) -> _FakeLocator:
+            if selector == _DIALOG_SELECTOR and state["open"]:
+                dialog = _FakeLocator(
+                    visible=True,
+                    exists=True,
+                    children={
+                        "text:本地上传": _FakeLocator(visible=True, exists=True),
+                        _DIALOG_CLOSE_SELECTOR: _FakeLocator(
+                            visible=True, exists=True, on_click=_close_modal
+                        ),
+                    },
+                )
+                return _FakeLocator(items=[dialog])
+            return _FakeLocator(items=[] if selector == _DIALOG_SELECTOR else None, visible=False, exists=False)
+
+    uploader = ToutiaoUploader(tmp_path / "state.json", title="t", thumbnail=cover)
+    asyncio.run(uploader._upload_cover(_FakePage()))
+    assert state["closed_clicked"] is True
+    assert state["open"] is False
+    assert "cover upload skipped" in capsys.readouterr().out
+
+
+def test_toutiao_fill_tags_clears_stale_text_and_waits_for_chips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    _ensure_vendor_path(monkeypatch, tmp_path)
+    from uploader.toutiao_uploader.main import ToutiaoUploader
+
+    ops: list[tuple[str, str]] = []
+    state = {"chips": 0, "input_val": "stale"}
+
+    class _FakeKeyboard:
+        async def press(self, key: str) -> None:
+            ops.append(("press", key))
+            if key == "Backspace":
+                state["input_val"] = ""
+            elif key == "Enter" and state["input_val"]:
+                state["chips"] += 1
+                state["input_val"] = ""
+
+        async def insert_text(self, text: str) -> None:
+            ops.append(("insert", text))
+            state["input_val"] += text
+
+    class _FakeTagInput:
+        async def count(self) -> int:
+            return 1
+
+        async def is_visible(self) -> bool:
+            return True
+
+        async def click(self) -> None:
+            ops.append(("click", "tag_input"))
+
+        async def input_value(self) -> str:
+            return state["input_val"]
+
+        @property
+        def first(self):
+            return self
+
+    class _FakeChips:
+        async def count(self) -> int:
+            return state["chips"]
+
+    class _FakePage:
+        keyboard = _FakeKeyboard()
+
+        async def wait_for_timeout(self, ms: int) -> None:
+            return None
+
+        def locator(self, selector: str):
+            if selector == ".hash-tag-editor input":
+                return _FakeTagInput()
+            if "arco-tag" in selector:
+                return _FakeChips()
+            return _FakeLocator(visible=False, exists=False)
+
+    uploader = ToutiaoUploader(tmp_path / "state.json", title="t", tags=["科技", "效率工具"])
+    asyncio.run(uploader._fill_tags(_FakePage()))
+    assert state["chips"] == 2
+    assert ("press", "Backspace") in ops
+    assert ("insert", "科技") in ops
+    assert ("insert", "效率工具") in ops

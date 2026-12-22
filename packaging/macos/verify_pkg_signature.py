@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Verify macOS PKG Developer ID Installer signature output.
-
-Adapted from Awesome-short-video-maker's release verifier.
-"""
+"""Verify macOS PKG Developer ID Installer signature output."""
 
 from __future__ import annotations
 

@@ -1,11 +1,11 @@
 [package]
-name = "sau-desktop"
-version = "0.1.0"
+name = "sadou"
+version = "0.1.0-alpha.1"
 edition = "2021"
 description = "Thin Tauri v2 shell for 撒豆自动投稿 (Sadou)"
 
 [lib]
-name = "sau_desktop_lib"
+name = "sadou_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

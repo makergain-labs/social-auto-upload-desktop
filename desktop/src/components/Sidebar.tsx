@@ -19,6 +19,7 @@ import {
   type UiFontScalePreset,
 } from "@/components/FontScalePopover";
 import type { HealthInfo, TelemetryStateResponse } from "@/lib/api";
+import { getVersionStage } from "@/lib/version";
 
 export type NavKey =
   | "dashboard"
@@ -58,6 +59,8 @@ export function Sidebar({
   logoMood = "idle",
   fontScalePreset = "auto",
   onSelectFontScale,
+  appVersion,
+  onOpenAbout,
 }: {
   active: NavKey;
   onSelect: (key: NavKey) => void;
@@ -79,13 +82,20 @@ export function Sidebar({
   telemetryState?: TelemetryStateResponse | null;
   fontScalePreset?: UiFontScalePreset;
   onSelectFontScale?: (preset: UiFontScalePreset) => void;
+  appVersion?: string;
+  onOpenAbout?: () => void;
 }) {
-  const brandTooltip =
+  const resolvedVersion = appVersion ?? health?.version;
+  const versionStage = getVersionStage(resolvedVersion);
+  const baseBrandTooltip =
     logoMood === "publishing"
       ? `正在撒豆投稿（${publishingCount} 个任务进行中）`
       : logoMood === "harvest"
         ? "投稿完成，收获金豆！"
         : "点击预览撒豆变金豆动效";
+  const brandTooltip = versionStage.isPrerelease
+    ? `${baseBrandTooltip}（${versionStage.fullLabel}）`
+    : baseBrandTooltip;
   const browserStatusText = health
     ? health.browser_detected
       ? "浏览器已就绪"
@@ -233,7 +243,19 @@ export function Sidebar({
               interactivePreview
             />
             <div className="min-w-0 leading-tight">
-              <div className="truncate text-sm font-semibold tracking-tight">撒豆自动投稿</div>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <div className="truncate text-sm font-semibold tracking-tight">撒豆自动投稿</div>
+                {versionStage.isPrerelease && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAbout?.()}
+                    title={`${versionStage.fullLabel} · 快速迭代中，点击查看版本与反馈入口`}
+                    className="shrink-0 rounded-md border border-amber-500/30 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-semibold leading-none tracking-wide text-amber-700 transition-colors hover:bg-amber-500/20 dark:border-amber-400/30 dark:text-amber-300"
+                  >
+                    {versionStage.shortLabel}
+                  </button>
+                )}
+              </div>
               <div
                 className={cn(
                   "truncate text-[11px] transition-colors",
@@ -388,8 +410,11 @@ export function Sidebar({
                   {sseConnected ? "本机服务在线" : "正在连接服务"}
                 </span>
               </div>
-              <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/80">
-                {health ? `v${health.version}` : "..."}
+              <span
+                title={resolvedVersion ? `v${resolvedVersion}` : undefined}
+                className="max-w-[96px] shrink-0 truncate text-[10px] tabular-nums text-muted-foreground/80"
+              >
+                {resolvedVersion ? `v${resolvedVersion}` : "..."}
               </span>
             </div>
           </>

@@ -1,10 +1,10 @@
 #!/bin/sh
 # Preinstall hook: gracefully shut down running 撒豆自动投稿 & local Python daemon.
-# Adapted from Awesome-short-video-maker's universal-preinstall.
 set +e
 
 APP_BUNDLE="/Applications/撒豆自动投稿.app"
-EXEC_PATH="${APP_BUNDLE}/Contents/MacOS/sau-desktop"
+EXEC_PATH="${APP_BUNDLE}/Contents/MacOS/sadou"
+LEGACY_EXEC_PATH="${APP_BUNDLE}/Contents/MacOS/sau-desktop"
 
 # Gracefully ask each logged-in user's local daemon to exit using its own 0600 token.
 shutdown_home_dir() {
@@ -22,23 +22,31 @@ shutdown_home_dir() {
     fi
 }
 
+if [ -n "${SADOU_HOME:-}" ]; then
+    shutdown_home_dir "$SADOU_HOME"
+fi
+
 if [ -n "${SAU_DESKTOP_HOME:-}" ]; then
     shutdown_home_dir "$SAU_DESKTOP_HOME"
 fi
 
 for user_home in /Users/*; do
+    shutdown_home_dir "${user_home}/.sadou"
     shutdown_home_dir "${user_home}/.sau-desktop"
 done
 
 attempt=0
 while [ "$attempt" -lt 16 ]; do
     pids="$(/usr/bin/pgrep -f "$EXEC_PATH" 2>/dev/null || true)"
-    [ -z "$pids" ] && exit 0
+    legacy_pids="$(/usr/bin/pgrep -f "$LEGACY_EXEC_PATH" 2>/dev/null || true)"
+    [ -z "$pids" ] && [ -z "$legacy_pids" ] && exit 0
     /bin/sleep 0.5
     attempt=$((attempt + 1))
 done
 
 /usr/bin/pkill -TERM -f "$EXEC_PATH" 2>/dev/null || true
+/usr/bin/pkill -TERM -f "$LEGACY_EXEC_PATH" 2>/dev/null || true
 /bin/sleep 2
 /usr/bin/pkill -KILL -f "$EXEC_PATH" 2>/dev/null || true
+/usr/bin/pkill -KILL -f "$LEGACY_EXEC_PATH" 2>/dev/null || true
 exit 0

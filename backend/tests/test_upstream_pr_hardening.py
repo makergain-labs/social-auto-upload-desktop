@@ -8,18 +8,18 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.browser import ProfileLockError, acquire_profile_lock
-from sau_desktop.config import Settings
-from sau_desktop.policies import PLATFORM_POLICIES, sanitize_tencent_short_title, validate_publish_payload
-from sau_desktop.runner_helpers import (
+from sadou.app import create_app
+from sadou.browser import ProfileLockError, acquire_profile_lock
+from sadou.config import Settings
+from sadou.policies import PLATFORM_POLICIES, sanitize_tencent_short_title, validate_publish_payload
+from sadou.runner_helpers import (
     pick_exact_topic_suggestion,
     require_positive_auth_evidence,
     select_all_shortcut,
     should_declare_repost,
     verify_schedule_readback,
 )
-from sau_desktop.security import generate_token
+from sadou.security import generate_token
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -200,7 +200,7 @@ def test_tencent_short_title_no_illegal_comma_and_6char_valid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import sys
-    from sau_desktop.upstream_bridge import VENDORED_SAU_DIR
+    from sadou.upstream_bridge import VENDORED_SAU_DIR
 
     monkeypatch.setenv("SAU_UPSTREAM_DATA_DIR", str(tmp_path / "engine-runtime"))
     if str(VENDORED_SAU_DIR) not in sys.path:
@@ -222,7 +222,7 @@ def test_vendored_uploaders_use_cross_platform_select_all(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import sys
-    from sau_desktop.upstream_bridge import VENDORED_SAU_DIR
+    from sadou.upstream_bridge import VENDORED_SAU_DIR
 
     monkeypatch.setenv("SAU_UPSTREAM_DATA_DIR", str(tmp_path / "engine-runtime"))
     if str(VENDORED_SAU_DIR) not in sys.path:
@@ -252,7 +252,7 @@ def test_schedule_readback_mismatch_and_disabled_tencent_publish_fail_before_com
     import asyncio
     import sys
     from datetime import datetime
-    from sau_desktop.upstream_bridge import VENDORED_SAU_DIR
+    from sadou.upstream_bridge import VENDORED_SAU_DIR
 
     monkeypatch.setenv("SAU_UPSTREAM_DATA_DIR", str(tmp_path / "engine-runtime"))
     if str(VENDORED_SAU_DIR) not in sys.path:

@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.security import generate_token, write_daemon_info, write_daemon_token
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.security import generate_token, write_daemon_info, write_daemon_token
 
 
 def test_token_and_daemon_info_files_have_mode_0600(tmp_path: Path) -> None:
@@ -89,7 +89,7 @@ def test_middleware_enforces_token_host_and_origin(tmp_path: Path) -> None:
 
 
 def test_daemon_rejects_non_loopback_host(tmp_path: Path) -> None:
-    from sau_desktop.daemon import run_daemon
+    from sadou.daemon import run_daemon
 
     with pytest.raises(ValueError, match="127.0.0.1"):
         run_daemon(home_dir=tmp_path / "sau", host="0.0.0.0", port=0)

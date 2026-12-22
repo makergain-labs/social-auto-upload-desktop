@@ -15,7 +15,7 @@ from pathlib import Path
 
 def _run_cli(home: Path, *args: str) -> dict | list:
     proc = subprocess.run(
-        [sys.executable, "-m", "sau_desktop.cli", "--home", str(home), "--json", *args],
+        [sys.executable, "-m", "sadou.cli", "--home", str(home), "--json", *args],
         capture_output=True,
         text=True,
         check=False,
@@ -26,10 +26,10 @@ def _run_cli(home: Path, *args: str) -> dict | list:
 
 
 def main() -> int:
-    with tempfile.TemporaryDirectory(prefix="sau-smoke-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="sadou-smoke-") as tmp:
         home = Path(tmp) / "home"
         video = Path(tmp) / "demo.mp4"
-        video.write_bytes(b"sau-desktop-smoke-video")
+        video.write_bytes(b"sadou-smoke-video")
 
         try:
             health = _run_cli(home, "health")
@@ -94,7 +94,7 @@ def main() -> int:
                 ]
             ) + "\n"
             mcp_proc = subprocess.run(
-                [sys.executable, "-m", "sau_desktop.mcp_server", "--home", str(home)],
+                [sys.executable, "-m", "sadou.mcp_server", "--home", str(home)],
                 input=mcp_in,
                 capture_output=True,
                 text=True,

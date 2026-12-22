@@ -9,17 +9,17 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from sau_desktop.adapters.base import EngineAdapter, EventCallback, RunnerResult
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.db import Database
-from sau_desktop.events import EventBus
-from sau_desktop.protocol import RunnerEvent, RunnerRequest
-from sau_desktop.scheduler import JobScheduler
-from sau_desktop.security import generate_token
-from sau_desktop.service import ControlPlaneService
-from sau_desktop.state_machine import JobStatus
-from sau_desktop.upstream_bridge import build_upstream_command
+from sadou.adapters.base import EngineAdapter, EventCallback, RunnerResult
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.db import Database
+from sadou.events import EventBus
+from sadou.protocol import RunnerEvent, RunnerRequest
+from sadou.scheduler import JobScheduler
+from sadou.security import generate_token
+from sadou.service import ControlPlaneService
+from sadou.state_machine import JobStatus
+from sadou.upstream_bridge import build_upstream_command
 
 
 class _RecordingAdapter(EngineAdapter):
@@ -442,7 +442,7 @@ def test_codex_r1_invalid_mode_atomic_claim_and_reschedule_idempotency(tmp_path:
         svc.reschedule_job(j1["id"], scheduled_at=too_soon, publish_mode="scheduled")
 
     # Rescheduling j1 onto j2's exact time must raise DuplicateJobError
-    from sau_desktop.state_machine import DuplicateJobError
+    from sadou.state_machine import DuplicateJobError
 
     with pytest.raises(DuplicateJobError):
         svc.reschedule_job(j1["id"], scheduled_at=t2, publish_mode="scheduled")
@@ -601,7 +601,7 @@ def test_codex_r2_legacy_idempotency_draft_claim_reconcile_and_exists(tmp_path: 
         claimed = svc.claim_draft_publish(dr_jid)
         assert claimed["payload"]["draft_publishing_in_progress"] is True
         attempt_id = claimed["payload"]["draft_publish_attempt_id"]
-        from sau_desktop.state_machine import InvalidTransitionError
+        from sadou.state_machine import InvalidTransitionError
 
         with pytest.raises(InvalidTransitionError):
             svc.claim_draft_publish(dr_jid)
@@ -670,7 +670,7 @@ def test_codex_r2_legacy_idempotency_draft_claim_reconcile_and_exists(tmp_path: 
 
 def test_codex_r3_draft_attempt_relink_legacy_sched_and_scheduler_isolation(tmp_path: Path) -> None:
     import json
-    from sau_desktop.state_machine import DuplicateJobError, InvalidTransitionError, compute_idempotency_key
+    from sadou.state_machine import DuplicateJobError, InvalidTransitionError, compute_idempotency_key
 
     db = Database(tmp_path / "r3.db")
     db.init_schema()
@@ -918,8 +918,8 @@ def test_codex_r3_draft_attempt_relink_legacy_sched_and_scheduler_isolation(tmp_
 
 def test_codex_r4_canonical_idem_cancel_guard_cover_precedence_and_mixed_notify(tmp_path: Path) -> None:
     import json
-    from sau_desktop.policies import resolve_cover_for_platform
-    from sau_desktop.state_machine import DuplicateJobError, InvalidTransitionError, compute_idempotency_key
+    from sadou.policies import resolve_cover_for_platform
+    from sadou.state_machine import DuplicateJobError, InvalidTransitionError, compute_idempotency_key
 
     db = Database(tmp_path / "r4.db")
     db.init_schema()
@@ -1137,7 +1137,7 @@ def test_codex_r4_canonical_idem_cancel_guard_cover_precedence_and_mixed_notify(
 
 def test_codex_r5_article_assets_utc_batch_retry_draft_reserve_relink_and_trends(tmp_path: Path) -> None:
     import json
-    from sau_desktop.state_machine import DuplicateJobError, compute_idempotency_key
+    from sadou.state_machine import DuplicateJobError, compute_idempotency_key
 
     db = Database(tmp_path / "r5.db")
     db.init_schema()
@@ -1293,7 +1293,7 @@ def test_codex_r5_article_assets_utc_batch_retry_draft_reserve_relink_and_trends
     assert svc.get_job(ws_jid)["status"] == JobStatus.SUCCESS.value
 
     # 7. Trend buckets use effective per-job date (draft_published_at) and confirmed published predicate
-    from sau_desktop.policies import BEIJING
+    from sadou.policies import BEIJING
 
     bj_now = datetime.now(BEIJING)
     curr_month_key = bj_now.strftime("%Y-%m")
@@ -1366,7 +1366,7 @@ def test_codex_r5_article_assets_utc_batch_retry_draft_reserve_relink_and_trends
 
 
 def test_codex_r6_strategy_dedupe_draft_crash_and_partial_trend_works(tmp_path: Path) -> None:
-    from sau_desktop.state_machine import DuplicateJobError
+    from sadou.state_machine import DuplicateJobError
 
     db = Database(tmp_path / "r6.db")
     db.init_schema()
@@ -1458,8 +1458,8 @@ def test_codex_r6_strategy_dedupe_draft_crash_and_partial_trend_works(tmp_path: 
 
 def test_codex_r7_minute_dedupe_draft_modes_cooldown_fail_notify_and_retry_date(tmp_path: Path) -> None:
     import json
-    from sau_desktop.policies import BEIJING
-    from sau_desktop.state_machine import DuplicateJobError
+    from sadou.policies import BEIJING
+    from sadou.state_machine import DuplicateJobError
 
     db = Database(tmp_path / "r7.db")
     db.init_schema()

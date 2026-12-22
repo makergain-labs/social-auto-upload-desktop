@@ -6,14 +6,14 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from sau_desktop.adapters.sau_adapter import SauAdapter
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.policies import PLATFORM_POLICIES
-from sau_desktop.protocol import RunnerRequest
-from sau_desktop.sau_runner import PLATFORM_LOGIN_URLS, execute_request
-from sau_desktop.security import generate_token
-from sau_desktop.upstream_bridge import build_upstream_command
+from sadou.adapters.sau_adapter import SauAdapter
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.policies import PLATFORM_POLICIES
+from sadou.protocol import RunnerRequest
+from sadou.sau_runner import PLATFORM_LOGIN_URLS, execute_request
+from sadou.security import generate_token
+from sadou.upstream_bridge import build_upstream_command
 
 EXPECTED_21 = {
     "douyin",

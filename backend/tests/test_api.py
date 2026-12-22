@@ -5,10 +5,10 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.security import generate_token
-from sau_desktop.state_machine import ErrorCode, JobStatus
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.security import generate_token
+from sadou.state_machine import ErrorCode, JobStatus
 
 
 def test_end_to_end_api_flow(tmp_path: Path) -> None:

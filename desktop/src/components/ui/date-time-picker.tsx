@@ -459,7 +459,7 @@ export function DateTimePicker({
       >
         <div className="flex min-w-0 items-center gap-2">
           <Calendar className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <span className={cn("font-medium tabular-nums", !date && "text-muted-foreground")}>
+          <span className={cn("font-medium tabular-nums", !date && "font-normal text-placeholder")}>
             {date || placeholder}
           </span>
           <span className="h-3.5 w-px shrink-0 bg-border" />
@@ -639,7 +639,7 @@ export function DatePicker({
       >
         <div className="flex min-w-0 items-center gap-2">
           <Calendar className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <span className={cn("font-medium tabular-nums", !value && "text-muted-foreground")}>
+          <span className={cn("font-medium tabular-nums", !value && "font-normal text-placeholder")}>
             {value || placeholder}
           </span>
         </div>

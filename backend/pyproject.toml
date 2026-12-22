@@ -1,6 +1,6 @@
 [project]
-name = "sau-desktop"
-version = "0.1.0"
+name = "sadou"
+version = "0.1.0a1"
 description = "Local Python control plane daemon for 撒豆自动投稿 (Sadou)"
 requires-python = ">=3.11"
 dependencies = [
@@ -28,17 +28,21 @@ dev = [
 ]
 
 [project.scripts]
-sau-daemon = "sau_desktop.daemon:main"
-sau-runner = "sau_desktop.sau_runner:main"
-sau-desk = "sau_desktop.cli:main"
-sau-mcp = "sau_desktop.mcp_server:main"
+sadou = "sadou.cli:main"
+sadou-mcp = "sadou.mcp_server:main"
+sadou-daemon = "sadou.daemon:main"
+sadou-runner = "sadou.sau_runner:main"
+sau-desk = "sadou.cli:main"
+sau-mcp = "sadou.mcp_server:main"
+sau-daemon = "sadou.daemon:main"
+sau-runner = "sadou.sau_runner:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/sau_desktop"]
+packages = ["src/sadou"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

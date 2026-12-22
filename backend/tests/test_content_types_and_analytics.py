@@ -5,11 +5,11 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.protocol import RunnerRequest
-from sau_desktop.sau_runner import execute_request
-from sau_desktop.security import generate_token
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.protocol import RunnerRequest
+from sadou.sau_runner import execute_request
+from sadou.security import generate_token
 
 
 def test_multi_content_types_validation_and_idempotency(tmp_path: Path) -> None:

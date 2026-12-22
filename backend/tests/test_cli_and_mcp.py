@@ -6,10 +6,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from sau_desktop.client import DaemonClient
-from sau_desktop.mcp_server import handle_rpc_message
+from sadou.client import DaemonClient
+from sadou.mcp_server import handle_rpc_message
 
-SRC_DIR = Path(__file__).resolve().parents[1] / "src" / "sau_desktop"
+SRC_DIR = Path(__file__).resolve().parents[1] / "src" / "sadou"
 
 
 def test_cli_mcp_client_never_import_sqlite_or_db() -> None:
@@ -20,18 +20,18 @@ def test_cli_mcp_client_never_import_sqlite_or_db() -> None:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     assert "sqlite" not in alias.name
-                    assert alias.name != "sau_desktop.db"
+                    assert alias.name != "sadou.db"
             elif isinstance(node, ast.ImportFrom):
                 mod = node.module or ""
                 assert "sqlite" not in mod
-                assert mod != "sau_desktop.db"
+                assert mod != "sadou.db"
 
 
 def test_mcp_rpc_protocol_initialize_and_tools_list(tmp_path: Path) -> None:
     client = DaemonClient(home_dir=tmp_path / "unused-home")
     init_resp = handle_rpc_message(client, {"jsonrpc": "2.0", "id": 1, "method": "initialize"})
     assert init_resp is not None
-    assert init_resp["result"]["serverInfo"]["name"] == "sau-desktop"
+    assert init_resp["result"]["serverInfo"]["name"] == "sadou"
 
     notif_resp = handle_rpc_message(
         client, {"jsonrpc": "2.0", "method": "notifications/initialized"}
@@ -53,12 +53,12 @@ def test_mcp_rpc_protocol_initialize_and_tools_list(tmp_path: Path) -> None:
 
 def test_cli_help_and_mcp_stdio_subprocess_handshake(tmp_path: Path) -> None:
     help_proc = subprocess.run(
-        [sys.executable, "-m", "sau_desktop.cli", "--help"],
+        [sys.executable, "-m", "sadou.cli", "--help"],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "sau-desk" in help_proc.stdout
+    assert "sadou" in help_proc.stdout
     assert "publish" in help_proc.stdout
 
     requests = "\n".join(
@@ -69,7 +69,7 @@ def test_cli_help_and_mcp_stdio_subprocess_handshake(tmp_path: Path) -> None:
         ]
     ) + "\n"
     mcp_proc = subprocess.run(
-        [sys.executable, "-m", "sau_desktop.mcp_server", "--home", str(tmp_path / "mcp")],
+        [sys.executable, "-m", "sadou.mcp_server", "--home", str(tmp_path / "mcp")],
         input=requests,
         capture_output=True,
         text=True,

@@ -14,7 +14,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { TabsBar } from "@/components/ui/tabs";
 import type { EngineManifest, StorageSummary } from "@/lib/api";
 
-const DEFAULT_MCP_CONFIG = { command: "sau-mcp", args: [] as string[] };
+const DEFAULT_MCP_CONFIG = { command: "sadou-mcp", args: [] as string[] };
 
 const SAMPLE_PROMPTS = [
   {
@@ -110,7 +110,7 @@ export function AiConnectSection({
   const mcpJson = JSON.stringify(
     {
       mcpServers: {
-        "sau-desktop": {
+        "sadou": {
           command: mcpConfig.command,
           args: mcpConfig.args,
         },
@@ -121,9 +121,9 @@ export function AiConnectSection({
   );
 
   const shellCmdTokens = [mcpConfig.command, ...mcpConfig.args].map(formatShellArg).join(" ");
-  const claudeCliCmd = `claude mcp add --transport stdio sau-desktop -- ${shellCmdTokens}`;
-  const codexCliCmd = `codex mcp add sau-desktop -- ${shellCmdTokens}`;
-  const cliBin = formatShellArg(storage?.bundled_cli_path || "sau-desk");
+  const claudeCliCmd = `claude mcp add --transport stdio sadou -- ${shellCmdTokens}`;
+  const codexCliCmd = `codex mcp add sadou -- ${shellCmdTokens}`;
+  const cliBin = formatShellArg(storage?.bundled_cli_path || "sadou");
   const cliExamples = [
     `${cliBin} --json health`,
     `${cliBin} --json accounts list`,
@@ -133,17 +133,17 @@ export function AiConnectSection({
   ].join("\n");
 
   const installPrompt = [
-    "请帮我把本机已安装的「撒豆自动投稿（sau-desktop）」接入为 MCP 服务，配置如下：",
+    "请帮我把本机已安装的「撒豆自动投稿（sadou）」接入为 MCP 服务，配置如下：",
     "",
     mcpJson,
     "",
     "请按以下顺序完成：",
-    "1. 将上述 `sau-desktop`（stdio 模式）添加到你当前所处客户端的 MCP 配置中（若已有同名项则更新为最新路径，不要改动其他 MCP 服务）。",
+    "1. 将上述 `sadou`（stdio 模式）添加到你当前所处客户端的 MCP 配置中（若已有同名项则更新为最新路径，不要改动其他 MCP 服务）。",
     "2. 配置完成后告诉我是否需要重启客户端或开启新会话才能加载工具。",
     "3. 加载后调用 `sau_health` 和 `sau_list_accounts` 验证连通性并汇报结果。",
     "",
     "使用约定：",
-    "- 仅通过 MCP 工具（或本机 `sau-desk --json` CLI）操作，严禁直接读写 `~/.sau-desktop/state.db`。",
+    "- 仅通过 MCP 工具（或本机 `sadou --json` CLI）操作，严禁直接读写 `~/.sadou/state.db`。",
     "- 首次正式发布前优先调用 `sau_plan_publish` 预检，或带 `dry_run: true` 演练。",
     "- 遇到 `unknown` 状态任务不得自动重试，需先由我核对平台后台后再调用 `sau_resolve_unknown_job`。",
   ].join("\n");
@@ -387,8 +387,8 @@ export function AiConnectSection({
                 及随机 Bearer Token 鉴权，账号 Cookie 与数据不会离开你的电脑。
               </li>
               <li>
-                AI 助手必须通过 MCP 工具或 <code className="font-mono text-[11px] text-foreground">sau-desk --json</code>{" "}
-                操作，严禁直接读写 <code className="font-mono text-[11px] text-foreground">~/.sau-desktop/state.db</code>。
+                AI 助手必须通过 MCP 工具或 <code className="font-mono text-[11px] text-foreground">sadou --json</code>{" "}
+                操作，严禁直接读写 <code className="font-mono text-[11px] text-foreground">~/.sadou/state.db</code>。
               </li>
               <li>
                 任务进入 <code className="font-mono text-[11px] text-foreground">unknown</code> 状态时永不自动重试，需人工核对平台后台后再调用{" "}

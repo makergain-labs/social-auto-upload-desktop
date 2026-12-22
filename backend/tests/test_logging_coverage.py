@@ -16,22 +16,22 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from sau_desktop.adapters.base import EngineAdapter, EventCallback, RunnerResult
-from sau_desktop.adapters.sau_adapter import SauAdapter
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.events import EventBus
-from sau_desktop.logging_store import (
+from sadou.adapters.base import EngineAdapter, EventCallback, RunnerResult
+from sadou.adapters.sau_adapter import SauAdapter
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.events import EventBus
+from sadou.logging_store import (
     export_logs_zip,
     parse_upstream_log_line,
     prune_old_logs,
     redact_secrets,
     strip_ansi,
 )
-from sau_desktop.protocol import RunnerRequest, make_error_event, make_log_event
-from sau_desktop.scheduler import JobScheduler
-from sau_desktop.security import generate_token
-from sau_desktop.upstream_bridge import VENDORED_SAU_DIR
+from sadou.protocol import RunnerRequest, make_error_event, make_log_event
+from sadou.scheduler import JobScheduler
+from sadou.security import generate_token
+from sadou.upstream_bridge import VENDORED_SAU_DIR
 
 
 class _FailingAdapter(EngineAdapter):
@@ -592,7 +592,7 @@ def test_sau_runner_strips_ansi_and_classifies_wrapped_success_lines(
 ) -> None:
     import stat
 
-    from sau_desktop.sau_runner import _classify_upstream_error, execute_request
+    from sadou.sau_runner import _classify_upstream_error, execute_request
 
     mock_sau = tmp_path / "mock_sau_ansi.py"
     mock_sau.write_text(

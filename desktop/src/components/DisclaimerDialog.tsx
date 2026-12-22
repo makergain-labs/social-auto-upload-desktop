@@ -1,8 +1,10 @@
 import { ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { getVersionStage } from "@/lib/version";
 
-export const DISCLAIMER_STORAGE_KEY = "sau_desktop_disclaimer_ack_v1";
+export const DISCLAIMER_STORAGE_KEY = "sadou_disclaimer_ack_v1";
+export const LEGACY_DISCLAIMER_STORAGE_KEY = "sau_desktop_disclaimer_ack_v1";
 
 export const DISCLAIMER_ITEMS: Array<{ title: string; body: string }> = [
   {
@@ -24,12 +26,15 @@ export function DisclaimerDialog({
   onAccept,
   onClose,
   requireAck = false,
+  appVersion,
 }: {
   open: boolean;
   onAccept: () => void;
   onClose: () => void;
   requireAck?: boolean;
+  appVersion?: string;
 }) {
+  const versionStage = getVersionStage(appVersion);
   return (
     <Dialog
       open={open}
@@ -39,6 +44,17 @@ export function DisclaimerDialog({
       description="首次使用前，花 5 秒了解一下使用边界。"
     >
       <div className="space-y-3 text-xs leading-relaxed">
+        {versionStage.isPrerelease && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 dark:border-amber-900/60 dark:bg-amber-950/35">
+            <div className="font-medium text-amber-900 dark:text-amber-200">
+              {versionStage.fullLabel}
+              {appVersion ? `（v${appVersion}）` : ""}
+            </div>
+            <p className="mt-1 text-amber-800/90 dark:text-amber-300/90">
+              软件目前处于早期预览与快速迭代阶段，首次使用建议先通过 Dry-Run 演练熟悉流程，欢迎随时向我们反馈体验与建议。
+            </p>
+          </div>
+        )}
         {DISCLAIMER_ITEMS.map((item) => (
           <div key={item.title} className="rounded-lg border border-border bg-surface-subtle/60 p-3">
             <div className="font-medium text-foreground">{item.title}</div>

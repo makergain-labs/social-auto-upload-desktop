@@ -21,7 +21,7 @@ BACKEND_SRC = REPO_ROOT / "backend" / "src"
 if str(BACKEND_SRC) not in sys.path:
     sys.path.insert(0, str(BACKEND_SRC))
 
-from sau_desktop.updater import (  # noqa: E402
+from sadou.updater import (  # noqa: E402
     DEFAULT_UPDATE_REPO,
     canonical_signature_payload,
     generate_ed25519_keypair,
@@ -137,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         print("UPDATE_SIGNING_PRIVATE_KEY (keep secret in GitHub Actions Secrets):")
         print(priv)
         print()
-        print("SAU_UPDATE_PUBLIC_KEY / DEFAULT_UPDATE_PUBLIC_KEY (embed in app):")
+        print("SADOU_UPDATE_PUBLIC_KEY / SAU_UPDATE_PUBLIC_KEY / DEFAULT_UPDATE_PUBLIC_KEY (embed in app):")
         print(pub)
         return 0
 

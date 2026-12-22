@@ -237,7 +237,7 @@ def test_tauri_shell_resolves_bundled_python_and_waits_for_readiness() -> None:
     assert "RunEvent::Reopen" in lib_rs
     assert "spawn_blocking" in lib_rs
     assert "try_wait" in lib_rs
-    assert "remove_file(sau_home().join(\"daemon.json\"))" in lib_rs
+    assert "remove_file(sadou_home().join(\"daemon.json\"))" in lib_rs
 
 
 def _decode_png_rgba(path: Path) -> tuple[int, int, list[tuple[int, int, int, int]]]:
@@ -451,7 +451,7 @@ def test_validate_app_archive_layout_and_security(tmp_path: Path) -> None:
         mod.validate(bad_through_link)
 
     # Missing Info.plist
-    bad_missing = make_zip("bad_missing.zip", [(f"{app}/Contents/MacOS/sau-desktop", b"bin", False)])
+    bad_missing = make_zip("bad_missing.zip", [(f"{app}/Contents/MacOS/sadou", b"bin", False)])
     with pytest.raises(ValueError, match="Info.plist"):
         mod.validate(bad_missing)
 
@@ -471,7 +471,7 @@ def test_audit_app_identity_checks_version_plist_and_codesign(
         *,
         ver_text: str = "0.2.0",
         short_ver: str = "0.2.0",
-        bundle_id: str = "com.makergain.saudesktop",
+        bundle_id: str = "com.makergain.sadou",
         name: str = "撒豆自动投稿",
         display_name: str = "撒豆自动投稿",
     ) -> None:
@@ -625,3 +625,51 @@ def test_audit_patchright_driver_checks_minos_dylibs_and_local_browsers(
     monkeypatch.setattr(mod.subprocess, "run", fake_run_factory())
     with pytest.raises(ValueError, match="local-browsers"):
         mod.audit_patchright_driver(root, expected_arch="arm64")
+
+
+def test_packaging_scripts_adapted_to_sadou_and_clean() -> None:
+    packaging_dir = REPO_ROOT / "packaging"
+    candidates = [
+        p
+        for p in packaging_dir.rglob("*")
+        if p.is_file()
+        and (
+            p.suffix in (".sh", ".py", ".ps1", ".iss")
+            or p.parent == packaging_dir / "macos" / "pkg-scripts"
+        )
+    ]
+    assert candidates
+    for path in candidates:
+        text = path.read_text(encoding="utf-8")
+        assert "awesome-short-video-maker" not in text.lower(), (
+            f"Stale template reference found in {path.relative_to(REPO_ROOT)}"
+        )
+
+    for rel in ("packaging/macos/build_native_app.sh", "packaging/macos/package-universal-release.sh"):
+        content = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert "com.makergain.sadou" in content
+        assert "撒豆自动投稿" in content
+
+    build_native = (REPO_ROOT / "packaging/macos/build_native_app.sh").read_text(encoding="utf-8")
+    assert "import sadou, sadou.daemon, sadou.cli, sadou.mcp_server" in build_native
+    assert "SADOU_DRIVER_MAX_MIN_MACOS" in build_native
+
+    postinstall = (REPO_ROOT / "packaging/macos/pkg-scripts/universal-postinstall").read_text(
+        encoding="utf-8"
+    )
+    assert "sadou.cli" in postinstall
+    assert "sadou.mcp_server" in postinstall
+    assert "/usr/local/bin/sadou" in postinstall
+    assert "SADOU_SKIP_CODESIGN_VERIFY" in postinstall
+
+    win_build = (REPO_ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
+    assert "sadou.exe" in win_build
+    assert "Sadou-Setup-$CleanVer.exe" in win_build
+    assert '"/DAppVersion=$CleanVer"' in win_build
+    assert "sadou.cli" in win_build
+    assert "sadou.mcp_server" in win_build
+    assert "import sadou, sadou.daemon, sadou.cli, sadou.mcp_server" in win_build
+
+    win_iss = (REPO_ROOT / "packaging/windows/installer.iss").read_text(encoding="utf-8")
+    assert 'sadou.exe' in win_iss
+    assert 'Sadou-Setup-' in win_iss

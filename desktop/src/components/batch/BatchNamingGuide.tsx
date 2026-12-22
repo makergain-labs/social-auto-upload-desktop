@@ -108,11 +108,14 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
   }
 }
 
-const BATCH_NAMING_GUIDE_OPEN_KEY = "sau_desktop_batch_naming_guide_open_v1";
+const BATCH_NAMING_GUIDE_OPEN_KEY = "sadou_batch_naming_guide_open_v1";
+const LEGACY_BATCH_NAMING_GUIDE_OPEN_KEY = "sau_desktop_batch_naming_guide_open_v1";
 
 function readGuidePref(): boolean | null {
   try {
-    const raw = localStorage.getItem(BATCH_NAMING_GUIDE_OPEN_KEY);
+    const raw =
+      localStorage.getItem(BATCH_NAMING_GUIDE_OPEN_KEY) ??
+      localStorage.getItem(LEGACY_BATCH_NAMING_GUIDE_OPEN_KEY);
     if (raw === "1") return true;
     if (raw === "0") return false;
     return null;

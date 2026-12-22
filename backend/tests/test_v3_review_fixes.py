@@ -11,24 +11,24 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from sau_desktop.adapters.base import EngineAdapter, EventCallback, RunnerResult
-from sau_desktop.app import create_app
-from sau_desktop.cli import main as cli_main
-from sau_desktop.config import Settings
-from sau_desktop.db import Database
-from sau_desktop.events import EventBus
-from sau_desktop.mcp_server import _dispatch_tool
-from sau_desktop.policies import (
+from sadou.adapters.base import EngineAdapter, EventCallback, RunnerResult
+from sadou.app import create_app
+from sadou.cli import main as cli_main
+from sadou.config import Settings
+from sadou.db import Database
+from sadou.events import EventBus
+from sadou.mcp_server import _dispatch_tool
+from sadou.policies import (
     PLATFORM_POLICIES,
     resolve_cover_bundle_for_platform,
     validate_publish_payload,
 )
-from sau_desktop.protocol import RunnerEvent, RunnerRequest
-from sau_desktop.scheduler import JobScheduler
-from sau_desktop.security import generate_token
-from sau_desktop.service import ControlPlaneService
-from sau_desktop.state_machine import JobStatus
-from sau_desktop.upstream_bridge import build_upstream_command
+from sadou.protocol import RunnerEvent, RunnerRequest
+from sadou.scheduler import JobScheduler
+from sadou.security import generate_token
+from sadou.service import ControlPlaneService
+from sadou.state_machine import JobStatus
+from sadou.upstream_bridge import build_upstream_command
 
 
 class _RecordingAdapter(EngineAdapter):
@@ -411,7 +411,7 @@ def test_p0_3_cli_plan_and_mcp_plan_do_not_create_jobs(tmp_path: Path, capsys: p
                 assert res.status_code == 200, res.text
                 return res.json()
 
-        monkeypatch.setattr("sau_desktop.cli.DaemonClient", _FakeDaemonClient)
+        monkeypatch.setattr("sadou.cli.DaemonClient", _FakeDaemonClient)
         cli_main(
             [
                 "plan",
@@ -462,12 +462,35 @@ def test_p1_account_session_proxy_storage_cleanup_manual_draft_and_policies_api(
             for field in (
                 "draft_content_types",
                 "ai_declaration_content_types",
+                "ai_declaration_support",
                 "supports_channel_name",
                 "supports_paid_promotion",
                 "supports_publish_draft",
                 "engine_supported",
             ):
                 assert field in item, f"Missing {field} in policy {key}"
+
+        for key in (
+            "douyin",
+            "tencent",
+            "kuaishou",
+            "baijiahao",
+            "weibo",
+            "dayu",
+            "zhihu",
+            "alipay",
+            "hupu",
+            "xueqiu",
+        ):
+            assert pol_map[key]["ai_declaration_support"] == "supported", key
+            assert pol_map[key]["ai_declaration_content_types"], key
+
+        for key in ("bilibili", "x"):
+            assert pol_map[key]["ai_declaration_support"] == "unsupported", key
+
+        for key in ("toutiao", "youtube", "tiktok"):
+            assert pol_map[key]["ai_declaration_support"] == "unknown", key
+            assert pol_map[key]["ai_declaration_content_types"] == [], key
 
         # 2. clear_proxy=True removes account proxy
         acc = client.post(

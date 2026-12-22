@@ -19,7 +19,7 @@ if _BACKEND_SRC.is_dir() and str(_BACKEND_SRC) not in sys.path:
     sys.path.insert(0, str(_BACKEND_SRC))
 
 try:
-    from sau_desktop.browser import (
+    from sadou.browser import (
         detect_playwright_headless_shell,
         detect_preferred_browser,
         resolve_headless_browser_executable,
@@ -37,8 +37,19 @@ except Exception:  # pragma: no cover - fallback when run outside backend venv
 
 
 def _default_profiles_dir() -> Path:
-    env_home = (os.environ.get("SAU_DESKTOP_HOME") or "").strip()
-    home_dir = Path(env_home).expanduser().resolve() if env_home else (Path.home() / ".sau-desktop").resolve()
+    env_home = (os.environ.get("SADOU_HOME") or "").strip() or (
+        os.environ.get("SAU_DESKTOP_HOME") or ""
+    ).strip()
+    if env_home:
+        home_dir = Path(env_home).expanduser().resolve()
+    else:
+        primary = Path.home() / ".sadou"
+        legacy = Path.home() / ".sau-desktop"
+        try:
+            use_legacy = not primary.exists() and legacy.exists()
+        except OSError:
+            use_legacy = False
+        home_dir = (legacy if use_legacy else primary).resolve()
     return (home_dir / "profiles").resolve()
 
 

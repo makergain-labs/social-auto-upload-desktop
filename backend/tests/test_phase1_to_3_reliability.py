@@ -7,18 +7,18 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from sau_desktop.adapters.base import EngineAdapter, EventCallback, RunnerResult
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.db import Database
-from sau_desktop.events import EventBus
-from sau_desktop.policies import resolve_cover_for_platform, resolve_schedule_strategy, validate_publish_payload
-from sau_desktop.protocol import RunnerEvent, RunnerRequest
-from sau_desktop.scheduler import JobScheduler
-from sau_desktop.security import generate_token
-from sau_desktop.service import ControlPlaneService
-from sau_desktop.state_machine import JobStatus
-from sau_desktop.upstream_bridge import build_upstream_command
+from sadou.adapters.base import EngineAdapter, EventCallback, RunnerResult
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.db import Database
+from sadou.events import EventBus
+from sadou.policies import resolve_cover_for_platform, resolve_schedule_strategy, validate_publish_payload
+from sadou.protocol import RunnerEvent, RunnerRequest
+from sadou.scheduler import JobScheduler
+from sadou.security import generate_token
+from sadou.service import ControlPlaneService
+from sadou.state_machine import JobStatus
+from sadou.upstream_bridge import build_upstream_command
 
 
 class _RecordingAdapter(EngineAdapter):

@@ -10,16 +10,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from sau_desktop.app import create_app
-from sau_desktop.browser import (
+from sadou.app import create_app
+from sadou.browser import (
     detect_playwright_headless_shell,
     resolve_headless_browser_executable,
     windows_no_window_flags,
 )
-from sau_desktop.config import Settings
-from sau_desktop.protocol import RunnerRequest
-from sau_desktop.sau_runner import _terminate_child_proc
-from sau_desktop.upstream_bridge import VENDORED_SAU_DIR, build_upstream_command
+from sadou.config import Settings
+from sadou.protocol import RunnerRequest
+from sadou.sau_runner import _terminate_child_proc
+from sadou.upstream_bridge import VENDORED_SAU_DIR, build_upstream_command
 
 
 def _make_exec_file(path: Path) -> Path:
@@ -124,13 +124,13 @@ def test_resolve_headless_browser_executable_precedence(
 
 def test_windows_no_window_flags(monkeypatch: pytest.MonkeyPatch) -> None:
     with monkeypatch.context() as mp:
-        mp.setattr("sau_desktop.browser.os.name", "posix")
+        mp.setattr("sadou.browser.os.name", "posix")
         assert windows_no_window_flags() == 0
         assert windows_no_window_flags(0x200) == 0x200
 
     with monkeypatch.context() as mp:
-        mp.setattr("sau_desktop.browser.os.name", "nt")
-        mp.setattr("sau_desktop.browser.subprocess.CREATE_NO_WINDOW", 0x08000000, raising=False)
+        mp.setattr("sadou.browser.os.name", "nt")
+        mp.setattr("sadou.browser.subprocess.CREATE_NO_WINDOW", 0x08000000, raising=False)
         assert windows_no_window_flags() == 0x08000000
         assert windows_no_window_flags(0x200) == (0x200 | 0x08000000)
 
@@ -223,10 +223,10 @@ def test_terminate_child_proc_kills_non_pgid_leader(
             orig_kill(pid, sig)
 
         monkeypatch.setattr(
-            "sau_desktop.sau_runner._collect_posix_descendant_pids",
+            "sadou.sau_runner._collect_posix_descendant_pids",
             lambda _pid: [99999999],
         )
-        monkeypatch.setattr("sau_desktop.sau_runner.os.kill", _spy_kill)
+        monkeypatch.setattr("sadou.sau_runner.os.kill", _spy_kill)
 
         _terminate_child_proc(proc)
         assert proc.poll() is not None
@@ -265,7 +265,7 @@ def test_create_app_honors_sau_max_concurrency(
 def test_file_picker_windows_uses_hidden_no_window_flags(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from sau_desktop import file_picker
+    from sadou import file_picker
 
     captured: dict[str, object] = {}
 
@@ -275,10 +275,10 @@ def test_file_picker_windows_uses_hidden_no_window_flags(
         return SimpleNamespace(returncode=0, stdout="")
 
     with monkeypatch.context() as mp:
-        mp.setattr("sau_desktop.file_picker.os.name", "nt")
-        mp.setattr("sau_desktop.browser.os.name", "nt")
-        mp.setattr("sau_desktop.browser.subprocess.CREATE_NO_WINDOW", 0x08000000, raising=False)
-        mp.setattr("sau_desktop.file_picker.subprocess.run", _fake_run)
+        mp.setattr("sadou.file_picker.os.name", "nt")
+        mp.setattr("sadou.browser.os.name", "nt")
+        mp.setattr("sadou.browser.subprocess.CREATE_NO_WINDOW", 0x08000000, raising=False)
+        mp.setattr("sadou.file_picker.subprocess.run", _fake_run)
         res = file_picker._pick_windows(
             multiple=False, directory=False, title="选择素材", extensions=["mp4"]
         )
@@ -400,13 +400,13 @@ def test_app_media_thumbnail_and_probe_pass_no_window_flags_on_windows(
     with TestClient(app, base_url="http://127.0.0.1:17865") as client:
         headers = {"Authorization": "Bearer tok"}
         with monkeypatch.context() as mp:
-            mp.setattr("sau_desktop.app.os.name", "nt")
-            mp.setattr("sau_desktop.browser.os.name", "nt")
-            mp.setattr("sau_desktop.browser.subprocess.CREATE_NO_WINDOW", 0x08000000, raising=False)
-            mp.setattr("sau_desktop.app.Path", pathlib.PosixPath)
-            mp.setattr("sau_desktop.config.Path", pathlib.PosixPath)
-            mp.setattr("sau_desktop.app.shutil.which", lambda name: f"C:\\tools\\{name}.exe" if name in {"ffmpeg", "ffprobe"} else None)
-            mp.setattr("sau_desktop.app.subprocess.run", _fake_run)
+            mp.setattr("sadou.app.os.name", "nt")
+            mp.setattr("sadou.browser.os.name", "nt")
+            mp.setattr("sadou.browser.subprocess.CREATE_NO_WINDOW", 0x08000000, raising=False)
+            mp.setattr("sadou.app.Path", pathlib.PosixPath)
+            mp.setattr("sadou.config.Path", pathlib.PosixPath)
+            mp.setattr("sadou.app.shutil.which", lambda name: f"C:\\tools\\{name}.exe" if name in {"ffmpeg", "ffprobe"} else None)
+            mp.setattr("sadou.app.subprocess.run", _fake_run)
 
             inspect_resp = client.post(
                 "/api/v1/media/inspect",

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from sau_desktop.db import Database
+from sadou.db import Database
 
 
 def test_wal_mode_and_foreign_keys_enabled(tmp_path: Path) -> None:

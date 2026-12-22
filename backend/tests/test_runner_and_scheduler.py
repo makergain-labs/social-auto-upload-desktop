@@ -8,17 +8,17 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from sau_desktop.adapters.base import EngineAdapter, EventCallback, RunnerResult
-from sau_desktop.adapters.sau_adapter import SauAdapter
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.db import Database
-from sau_desktop.events import EventBus
-from sau_desktop.protocol import RunnerEvent, RunnerRequest, make_commit_point_event
-from sau_desktop.scheduler import JobScheduler
-from sau_desktop.security import generate_token
-from sau_desktop.service import ControlPlaneService
-from sau_desktop.state_machine import JobStatus
+from sadou.adapters.base import EngineAdapter, EventCallback, RunnerResult
+from sadou.adapters.sau_adapter import SauAdapter
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.db import Database
+from sadou.events import EventBus
+from sadou.protocol import RunnerEvent, RunnerRequest, make_commit_point_event
+from sadou.scheduler import JobScheduler
+from sadou.security import generate_token
+from sadou.service import ControlPlaneService
+from sadou.state_machine import JobStatus
 
 
 class _CrashAfterCommitAdapter(EngineAdapter):
@@ -257,7 +257,7 @@ def test_check_account_and_diagnostic_bundle_redaction(tmp_path: Path) -> None:
 
 def test_sse_events_route_requires_auth_and_streams(tmp_path: Path) -> None:
     import asyncio
-    from sau_desktop.events import EventBus
+    from sadou.events import EventBus
 
     async def _run() -> None:
         bus = EventBus()

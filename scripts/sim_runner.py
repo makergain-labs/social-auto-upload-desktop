@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic JSON Lines subprocess simulator for 撒豆自动投稿 (Sadou).
 
-Implements the exact stdin/stdout JSONL protocol of ``sau_desktop.sau_runner``
+Implements the exact stdin/stdout JSONL protocol of ``sadou.sau_runner``
 so full-flow E2E simulations can deterministically exercise success, partial
 failure + retry, crash-after-commit (``unknown``), ``waiting_human`` captcha
 handoff, and slow active jobs without hitting external social platforms.
@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from sau_desktop.protocol import (
+from sadou.protocol import (
     RunnerRequest,
     make_commit_point_event,
     make_error_event,
@@ -27,7 +27,7 @@ from sau_desktop.protocol import (
     make_receipt_event,
     make_waiting_human_event,
 )
-from sau_desktop.sau_runner import _emit, _run_dry_publish
+from sadou.sau_runner import _emit, _run_dry_publish
 
 _STOP = False
 

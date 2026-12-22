@@ -5,10 +5,10 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.db import Database
-from sau_desktop.security import generate_token
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.db import Database
+from sadou.security import generate_token
 
 
 def test_account_groups_many_to_many_api_and_uniqueness(tmp_path: Path) -> None:

@@ -1,10 +1,9 @@
 #!/bin/sh
 # Postinstall hook: unpack ONLY the matching native architecture ZIP (arm64 or x86_64)
 # to avoid PackageKit Bundle Relocation issues, verify signature, and atomically swap.
-# Adapted from Awesome-short-video-maker's universal-postinstall.
 set -eu
 
-PAYLOAD_BASE="/Library/Application Support/SAUDesktop/universal-installer"
+PAYLOAD_BASE="/Library/Application Support/Sadou/universal-installer"
 APP_NAME="撒豆自动投稿"
 TARGET_APP="/Applications/${APP_NAME}.app"
 NEW_APP="/Applications/.${APP_NAME}.app.new"
@@ -62,7 +61,7 @@ case "$SOURCE_FORMAT" in
         ;;
 esac
 
-if [ "${SAU_SKIP_CODESIGN_VERIFY:-0}" != "1" ]; then
+if [ "${SADOU_SKIP_CODESIGN_VERIFY:-${SAU_SKIP_CODESIGN_VERIFY:-0}}" != "1" ]; then
     /usr/bin/codesign --verify --deep --strict "$SOURCE_APP"
 fi
 
@@ -77,9 +76,9 @@ else
     exit 1
 fi
 
-/bin/mkdir -p "/Library/Application Support/SAUDesktop/install-state"
+/bin/mkdir -p "/Library/Application Support/Sadou/install-state"
 /usr/bin/printf '%s\n' "$SELECTED_ARCH" \
-    > "/Library/Application Support/SAUDesktop/install-state/architecture"
+    > "/Library/Application Support/Sadou/install-state/architecture"
 # Install zero-uv CLI/MCP wrapper scripts reusing the bundled embedded Python (best-effort).
 EMBEDDED_PY=""
 for cand in \
@@ -93,18 +92,26 @@ done
 if [ -n "$EMBEDDED_PY" ]; then
     if [ -d /usr/local/bin ] || /bin/mkdir -p /usr/local/bin 2>/dev/null; then
         {
+            /bin/cat > /usr/local/bin/sadou <<EOF
+#!/bin/sh
+PYTHONNOUSERSITE=1 exec "${EMBEDDED_PY}" -m sadou.cli "\$@"
+EOF
+            /bin/cat > /usr/local/bin/sadou-mcp <<EOF
+#!/bin/sh
+PYTHONNOUSERSITE=1 exec "${EMBEDDED_PY}" -m sadou.mcp_server "\$@"
+EOF
             /bin/cat > /usr/local/bin/sau-desk <<EOF
 #!/bin/sh
-PYTHONNOUSERSITE=1 exec "${EMBEDDED_PY}" -m sau_desktop.cli "\$@"
+PYTHONNOUSERSITE=1 exec "${EMBEDDED_PY}" -m sadou.cli "\$@"
 EOF
             /bin/cat > /usr/local/bin/sau-mcp <<EOF
 #!/bin/sh
-PYTHONNOUSERSITE=1 exec "${EMBEDDED_PY}" -m sau_desktop.mcp_server "\$@"
+PYTHONNOUSERSITE=1 exec "${EMBEDDED_PY}" -m sadou.mcp_server "\$@"
 EOF
-            /bin/chmod 755 /usr/local/bin/sau-desk /usr/local/bin/sau-mcp
+            /bin/chmod 755 /usr/local/bin/sadou /usr/local/bin/sadou-mcp /usr/local/bin/sau-desk /usr/local/bin/sau-mcp
         } 2>/dev/null || true
     fi
 fi
-/bin/rm -rf "$PAYLOAD_BASE" "$BACKUP_APP" "$EXTRACT_ROOT"
-# User state in ~/.sau-desktop (SQLite ledger, profiles, cookies) is NEVER touched.
+/bin/rm -rf "$PAYLOAD_BASE" "$BACKUP_APP" "$EXTRACT_ROOT" "/Library/Application Support/SAUDesktop/universal-installer"
+# User state in ~/.sadou (and legacy ~/.sau-desktop) is NEVER touched.
 exit 0

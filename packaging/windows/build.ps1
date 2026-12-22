@@ -1,7 +1,6 @@
 ﻿<#
 .SYNOPSIS
   Build 撒豆自动投稿 (Sadou) Windows x64 installer (Sadou-Setup-<version>.exe)
-  Adapted from Awesome-short-video-maker/installer/windows/build.ps1
 #>
 param(
     [string]$Version = "0.1.0",
@@ -18,6 +17,7 @@ $DesktopDir = Join-Path $RepoRoot "desktop"
 $EmbeddedDir = Join-Path $DesktopDir "src-tauri\resources\embedded-python"
 $StageDir = Join-Path $ScriptDir "build\staging"
 $DistDir = Join-Path $ScriptDir "dist"
+$CleanVer = $Version.TrimStart('v', 'V')
 
 Write-Host "==> [1/5] Preparing trimmed Windows embedded Python (x86_64-pc-windows-msvc)" -ForegroundColor Cyan
 $pyArgs = @(
@@ -31,6 +31,17 @@ if ($PythonArchive) {
 }
 python @pyArgs
 if ($LASTEXITCODE -ne 0) { throw "build_embedded_python.py failed" }
+
+$EmbeddedPy = Join-Path $EmbeddedDir "python.exe"
+$prevNoUserSite = $env:PYTHONNOUSERSITE
+$env:PYTHONNOUSERSITE = "1"
+try {
+    & $EmbeddedPy -c "import sadou, sadou.daemon, sadou.cli, sadou.mcp_server; from patchright.sync_api import sync_playwright; p = sync_playwright().start(); assert p.chromium.name == 'chromium'; p.stop()"
+    if ($LASTEXITCODE -ne 0) { throw "Embedded Python sadou/patchright self-test failed" }
+    Write-Host "[OK] Embedded Python sadou & patchright self-test passed" -ForegroundColor Green
+} finally {
+    if ($null -eq $prevNoUserSite) { Remove-Item Env:PYTHONNOUSERSITE -ErrorAction SilentlyContinue } else { $env:PYTHONNOUSERSITE = $prevNoUserSite }
+}
 
 if (-not $SkipFrontend) {
     Write-Host "==> [2/5] Building React 19 frontend" -ForegroundColor Cyan
@@ -47,15 +58,13 @@ if (-not $SkipFrontend) {
     Write-Host "==> [2/5] Skipping frontend build" -ForegroundColor DarkGray
 }
 
-$CleanVer = $Version.TrimStart('v', 'V')
-
 Write-Host "==> [3/5] Building Tauri v2 Windows binary" -ForegroundColor Cyan
 $TempTauriConfig = $null
 Push-Location $DesktopDir
 try {
     $tauriArgs = @("--yes", "@tauri-apps/cli@2", "build", "--no-bundle")
     if ($CleanVer -match '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
-        $TempTauriConfig = Join-Path ([System.IO.Path]::GetTempPath()) ("sau-tauri-version-" + [guid]::NewGuid().ToString("N") + ".json")
+        $TempTauriConfig = Join-Path ([System.IO.Path]::GetTempPath()) ("sadou-tauri-version-" + [guid]::NewGuid().ToString("N") + ".json")
         @{ version = $CleanVer } | ConvertTo-Json | Set-Content -Path $TempTauriConfig -Encoding UTF8
         $tauriArgs += @("--config", $TempTauriConfig)
     }
@@ -68,24 +77,34 @@ try {
     Pop-Location
 }
 
-$ExePath = Join-Path $DesktopDir "src-tauri\target\release\sau-desktop.exe"
+$ExePath = Join-Path $DesktopDir "src-tauri\target\release\sadou.exe"
 if (-not (Test-Path $ExePath)) { throw "Expected binary not found: $ExePath" }
 
 Write-Host "==> [4/5] Staging installer payload" -ForegroundColor Cyan
 if (Test-Path $StageDir) { Remove-Item $StageDir -Recurse -Force }
 New-Item -ItemType Directory -Path (Join-Path $StageDir "resources") -Force | Out-Null
-Copy-Item $ExePath (Join-Path $StageDir "sau-desktop.exe") -Force
+Copy-Item $ExePath (Join-Path $StageDir "sadou.exe") -Force
 Copy-Item $EmbeddedDir (Join-Path $StageDir "resources\embedded-python") -Recurse -Force
-Set-Content -Path (Join-Path $StageDir "VERSION") -Value $Version -Encoding ASCII
+Set-Content -Path (Join-Path $StageDir "VERSION") -Value $CleanVer -Encoding ASCII
 @"
 @echo off
 set PYTHONNOUSERSITE=1
-"%~dp0resources\embedded-python\python.exe" -m sau_desktop.cli %*
+"%~dp0resources\embedded-python\python.exe" -m sadou.cli %*
+"@ | Set-Content -Path (Join-Path $StageDir "sadou.cmd") -Encoding ASCII
+@"
+@echo off
+set PYTHONNOUSERSITE=1
+"%~dp0resources\embedded-python\python.exe" -m sadou.mcp_server %*
+"@ | Set-Content -Path (Join-Path $StageDir "sadou-mcp.cmd") -Encoding ASCII
+@"
+@echo off
+set PYTHONNOUSERSITE=1
+"%~dp0resources\embedded-python\python.exe" -m sadou.cli %*
 "@ | Set-Content -Path (Join-Path $StageDir "sau-desk.cmd") -Encoding ASCII
 @"
 @echo off
 set PYTHONNOUSERSITE=1
-"%~dp0resources\embedded-python\python.exe" -m sau_desktop.mcp_server %*
+"%~dp0resources\embedded-python\python.exe" -m sadou.mcp_server %*
 "@ | Set-Content -Path (Join-Path $StageDir "sau-mcp.cmd") -Encoding ASCII
 
 if ($BuildNumber -lt 0) {
@@ -132,16 +151,16 @@ if (-not (Test-Path $UnofficialIsl)) {
 
 Write-Host "==> [5/5] Compiling Inno Setup installer" -ForegroundColor Cyan
 if (-not (Test-Path $DistDir)) { New-Item -ItemType Directory -Path $DistDir -Force | Out-Null }
-& $Iscc "/DAppVersion=$Version" "/DSourceDir=$StageDir" "/DOutputDir=$DistDir" (Join-Path $ScriptDir "installer.iss")
+& $Iscc "/DAppVersion=$CleanVer" "/DSourceDir=$StageDir" "/DOutputDir=$DistDir" (Join-Path $ScriptDir "installer.iss")
 if ($LASTEXITCODE -ne 0) { throw "ISCC compilation failed" }
 
-$SetupExe = Join-Path $DistDir "Sadou-Setup-$Version.exe"
+$SetupExe = Join-Path $DistDir "Sadou-Setup-$CleanVer.exe"
 if (-not (Test-Path $SetupExe)) { throw "Expected installer not created: $SetupExe" }
 
 $Hash = (Get-FileHash -Path $SetupExe -Algorithm SHA256).Hash.ToLower()
 "$Hash  $(Split-Path -Leaf $SetupExe)" | Set-Content -Path (Join-Path $DistDir "SHA256SUMS.txt") -Encoding ASCII
 @{
-    version  = $Version
+    version  = $CleanVer
     platform = "windows"
     arch     = "x64"
     filename = (Split-Path -Leaf $SetupExe)

@@ -8,11 +8,11 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.logging_store import export_logs_zip, prune_old_logs
-from sau_desktop.policies import mask_proxy_url, normalize_proxy_url, validate_publish_payload
-from sau_desktop.security import generate_token
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.logging_store import export_logs_zip, prune_old_logs
+from sadou.policies import mask_proxy_url, normalize_proxy_url, validate_publish_payload
+from sadou.security import generate_token
 
 
 def test_seven_day_log_retention_and_sanitized_zip_export(tmp_path: Path) -> None:

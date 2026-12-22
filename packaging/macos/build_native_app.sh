@@ -12,7 +12,7 @@ SKIP_FRONTEND=0
 CREATE_DMG=0
 NO_ENGINE=0
 PYTHON_ARCHIVE=""
-MAX_DRIVER_MACOS="${SAU_DRIVER_MAX_MIN_MACOS:-14.0}"
+MAX_DRIVER_MACOS="${SADOU_DRIVER_MAX_MIN_MACOS:-${SAU_DRIVER_MAX_MIN_MACOS:-14.0}}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -43,10 +43,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 EMBEDDED_DIR="$REPO_ROOT/desktop/src-tauri/resources/embedded-python"
 APP_NAME="撒豆自动投稿"
-BUNDLE_ID="com.makergain.saudesktop"
+BUNDLE_ID="com.makergain.sadou"
 export MACOSX_DEPLOYMENT_TARGET="14.0"
 
-TMP_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sau-mac-build.XXXXXX")"
+TMP_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sadou-mac-build.XXXXXX")"
 trap 'rm -rf "$TMP_BUILD_DIR"' EXIT
 
 plist_set_string() {
@@ -79,6 +79,15 @@ if [[ "$NO_ENGINE" -eq 1 ]]; then
 fi
 python3 "$REPO_ROOT/packaging/build_embedded_python.py" "${PY_ARGS[@]}"
 
+HOST_ARCH="$(uname -m)"
+EMBEDDED_PY="$EMBEDDED_DIR/bin/python3"
+if [[ "$HOST_ARCH" == "$ARCH" || ( "$HOST_ARCH" == "arm64" && "$ARCH" == "x86_64" ) ]]; then
+    PYTHONNOUSERSITE=1 "$EMBEDDED_PY" -c 'import sadou, sadou.daemon, sadou.cli, sadou.mcp_server'
+    echo "[OK] Embedded Python sadou import self-test passed (arch=$ARCH)"
+else
+    echo "[WARN] Skipping live sadou import self-test on host arch $HOST_ARCH for target $ARCH"
+fi
+
 if [[ "$NO_ENGINE" -eq 0 ]]; then
     echo "==> [1b/5] Auditing upstream patchright driver for macOS <= $MAX_DRIVER_MACOS compatibility"
     PATCHRIGHT_DRIVER_NODE=""
@@ -100,8 +109,6 @@ if [[ "$NO_ENGINE" -eq 0 ]]; then
         --require-driver \
         --max-driver-macos "$MAX_DRIVER_MACOS"
 
-    HOST_ARCH="$(uname -m)"
-    EMBEDDED_PY="$EMBEDDED_DIR/bin/python3"
     if [[ "$HOST_ARCH" == "$ARCH" || ( "$HOST_ARCH" == "arm64" && "$ARCH" == "x86_64" ) ]]; then
         PYTHONNOUSERSITE=1 "$EMBEDDED_PY" -c \
             'from patchright.sync_api import sync_playwright; p = sync_playwright().start(); assert p.chromium.name == "chromium"; p.stop()'

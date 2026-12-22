@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "撒豆自动投稿",
-  "version": "0.1.0",
-  "identifier": "com.makergain.saudesktop",
+  "version": "0.1.0-alpha.1",
+  "identifier": "com.makergain.sadou",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",

@@ -69,7 +69,8 @@ import {
   type TelemetryStateResponse,
 } from "@/lib/api";
 
-const BATCH_AUTOSAVE_KEY = "sau_desktop_batch_autosave_v1";
+const BATCH_AUTOSAVE_KEY = "sadou_batch_autosave_v1";
+const LEGACY_BATCH_AUTOSAVE_KEY = "sau_desktop_batch_autosave_v1";
 const BATCH_AUTOSAVE_KV_KEY = "batch_publish_autosave";
 
 const PLATFORM_SUPPORTED_MAP: Record<string, ContentType[]> = Object.fromEntries(
@@ -619,7 +620,9 @@ export function BatchPublishView({
       bulkCategory?: string;
     } | null = null;
     try {
-      const raw = localStorage.getItem(BATCH_AUTOSAVE_KEY);
+      const raw =
+        localStorage.getItem(BATCH_AUTOSAVE_KEY) ??
+        localStorage.getItem(LEGACY_BATCH_AUTOSAVE_KEY);
       if (raw) {
         localParsed = JSON.parse(raw);
         if (localParsed && typeof localParsed === "object") {
@@ -665,6 +668,7 @@ export function BatchPublishView({
     try {
       if (rows.length === 0) {
         localStorage.removeItem(BATCH_AUTOSAVE_KEY);
+        localStorage.removeItem(LEGACY_BATCH_AUTOSAVE_KEY);
         if (kvReadyRef.current) {
           void sauApi.deleteKv(BATCH_AUTOSAVE_KV_KEY).catch(() => {});
         }
@@ -2099,6 +2103,7 @@ export function BatchPublishView({
       if (remainingCount === 0) {
         try {
           localStorage.removeItem(BATCH_AUTOSAVE_KEY);
+        localStorage.removeItem(LEGACY_BATCH_AUTOSAVE_KEY);
         } catch {
           // ignore
         }
@@ -3667,6 +3672,7 @@ export function BatchPublishView({
               setActiveRowId(null);
               try {
                 localStorage.removeItem(BATCH_AUTOSAVE_KEY);
+        localStorage.removeItem(LEGACY_BATCH_AUTOSAVE_KEY);
               } catch {
                 // ignore
               }

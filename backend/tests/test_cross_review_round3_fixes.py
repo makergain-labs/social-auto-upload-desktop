@@ -12,15 +12,15 @@ from typing import Any
 
 import pytest
 
-from sau_desktop.config import Settings
-from sau_desktop.db import Database
-from sau_desktop.policies import get_platform_policy, validate_publish_payload
-from sau_desktop.protocol import RunnerRequest
-from sau_desktop.sau_runner import _classify_upstream_error
-from sau_desktop.service import ControlPlaneService, resolve_job_scheduled_at
-from sau_desktop.state_machine import JobStatus
-from sau_desktop.telemetry import sanitize_crash_summary
-from sau_desktop.upstream_bridge import VENDORED_SAU_DIR, build_upstream_command
+from sadou.config import Settings
+from sadou.db import Database
+from sadou.policies import get_platform_policy, validate_publish_payload
+from sadou.protocol import RunnerRequest
+from sadou.sau_runner import _classify_upstream_error
+from sadou.service import ControlPlaneService, resolve_job_scheduled_at
+from sadou.state_machine import JobStatus
+from sadou.telemetry import sanitize_crash_summary
+from sadou.upstream_bridge import VENDORED_SAU_DIR, build_upstream_command
 
 
 def _ensure_vendor(monkeypatch: pytest.MonkeyPatch) -> None:

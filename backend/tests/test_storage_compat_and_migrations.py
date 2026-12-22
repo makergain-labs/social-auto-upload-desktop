@@ -12,19 +12,19 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings, default_home_dir
-from sau_desktop.db import APP_SCHEMA_VERSION, MAX_MIGRATION_BACKUPS, Database, SchemaVersionError
-from sau_desktop.events import EventBus
-from sau_desktop.logging_store import prune_old_logs
-from sau_desktop.service import (
+from sadou.app import create_app
+from sadou.config import Settings, default_home_dir
+from sadou.db import APP_SCHEMA_VERSION, MAX_MIGRATION_BACKUPS, Database, SchemaVersionError
+from sadou.events import EventBus
+from sadou.logging_store import prune_old_logs
+from sadou.service import (
     ControlPlaneService,
     JSON_SCHEMA_VERSION,
     _canonical_idempotency_payload,
     compute_idempotency_key,
 )
-from sau_desktop.state_machine import JobStatus
-from sau_desktop.updater import BuildInfo, UpdateManager
+from sadou.state_machine import JobStatus
+from sadou.updater import BuildInfo, UpdateManager
 
 
 def test_legacy_v0_migration_creates_backup_and_backfills_profile_key(tmp_path: Path) -> None:
@@ -268,6 +268,28 @@ def test_updater_prune_installed_updates_and_legacy_log_cleanup(tmp_path: Path) 
         db.close()
 
 
-def test_default_home_dir_ignores_blank_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_default_home_dir_ignores_blank_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("SADOU_HOME", "   ")
     monkeypatch.setenv("SAU_DESKTOP_HOME", "   ")
-    assert default_home_dir() == (Path.home() / ".sau-desktop").resolve()
+    assert default_home_dir() == (tmp_path / ".sadou").resolve()
+
+    legacy_env = tmp_path / "custom-legacy"
+    monkeypatch.setenv("SAU_DESKTOP_HOME", str(legacy_env))
+    assert default_home_dir() == legacy_env.resolve()
+
+    primary_env = tmp_path / "custom-sadou"
+    monkeypatch.setenv("SADOU_HOME", str(primary_env))
+    assert default_home_dir() == primary_env.resolve()
+
+    monkeypatch.delenv("SADOU_HOME", raising=False)
+    monkeypatch.delenv("SAU_DESKTOP_HOME", raising=False)
+    legacy_dir = tmp_path / ".sau-desktop"
+    legacy_dir.mkdir()
+    assert default_home_dir() == legacy_dir.resolve()
+
+    primary_dir = tmp_path / ".sadou"
+    primary_dir.mkdir()
+    assert default_home_dir() == primary_dir.resolve()

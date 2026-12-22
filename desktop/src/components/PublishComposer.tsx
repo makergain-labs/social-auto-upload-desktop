@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   ArrowRight,
   BookmarkPlus,
-  Check,
   CheckCircle2,
   ChevronDown,
   Clock,
@@ -23,7 +22,6 @@ import {
   Maximize2,
   Minimize2,
   Plus,
-  RotateCcw,
   Save,
   Search,
   Send,
@@ -36,6 +34,14 @@ import {
 import { AddAccountDialog } from "@/components/AddAccountDialog";
 import { AccountAvatar, PlatformIcon, getGroupColor } from "@/components/PlatformIcon";
 import { PlatformStatusBadge } from "@/components/PlatformStatusBadge";
+import { AccountConfigPanel } from "@/components/composer/AccountConfigPanel";
+import { AccountPickerDialog } from "@/components/composer/AccountPickerDialog";
+import { AiProviderConfigCard } from "@/components/composer/AiProviderConfigCard";
+import { PlatformPreviewPanel } from "@/components/composer/PlatformPreviewPanel";
+import {
+  BILIBILI_LEAF_CATEGORY_PRESETS,
+  CategoryCombobox,
+} from "@/components/composer/CategoryCombobox";
 import { CoverToolsDialog } from "@/components/composer/CoverToolsDialog";
 import { PublishTemplatesDialog } from "@/components/composer/PublishTemplatesDialog";
 import { SubmitConfirmDialog } from "@/components/composer/SubmitConfirmDialog";
@@ -71,7 +77,6 @@ import {
   type ArticleTheme,
 } from "@/components/MarkdownPreview";
 import {
-  AccountScheduleOverride,
   readDefaultScheduleIso,
   SchedulePicker,
   type PublishMode,
@@ -89,13 +94,13 @@ import {
   CONTENT_TYPE_LABELS,
   DEFAULT_STATUS_PAGE_URL,
   buildStatusPageUrl,
-  getPlatformDisabledReason,
   isPlatformSelectable,
   PLATFORM_CATALOG,
   PLATFORM_LABELS,
   sauApi,
   type Account,
   type AccountGroup,
+  type AIProvider,
   type ContentType,
   type LocalDraft,
   type MediaFileInfo,
@@ -311,6 +316,8 @@ export function PublishComposer({
   accounts,
   policies,
   templates,
+  providers = [],
+  onRefreshProviders,
   platformStatus,
   telemetryState,
   onTelemetryStateChange,
@@ -327,6 +334,8 @@ export function PublishComposer({
   accounts: Account[];
   policies: Record<string, PlatformPolicyItem>;
   templates: PublishTemplate[];
+  providers?: AIProvider[];
+  onRefreshProviders?: () => void;
   platformStatus?: PlatformLiveStatusResponse | null;
   telemetryState?: TelemetryStateResponse | null;
   onTelemetryStateChange?: (next: TelemetryStateResponse) => void;
@@ -371,7 +380,6 @@ export function PublishComposer({
   const [articleFocusMode, setArticleFocusMode] = useState(false);
   const [draggedNoteIdx, setDraggedNoteIdx] = useState<number | null>(null);
   const [dragOverNoteIdx, setDragOverNoteIdx] = useState<number | null>(null);
-  const [previewSlideIdx, setPreviewSlideIdx] = useState(0);
   const focusTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Platform-specific optional parameters
@@ -411,8 +419,6 @@ export function PublishComposer({
   const [scheduledAt, setScheduledAt] = useState<string | null>(null);
   const [scheduleNotice, setScheduleNotice] = useState<string | null>(null);
   const [aiDeclaration, setAiDeclaration] = useState(false);
-  const [previewAccountId, setPreviewAccountId] = useState<string | null>(null);
-  const [showEffectPreview, setShowEffectPreview] = useState(false);
   const [lastTemplateUndo, setLastTemplateUndo] = useState<{
     name: string;
     contentType: ContentType;
@@ -429,9 +435,21 @@ export function PublishComposer({
   // Accounts & per-account overrides
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
-  const [accountSearch, setAccountSearch] = useState("");
-  const [expandedAccountIds, setExpandedAccountIds] = useState<string[]>([]);
   const [accountOverrides, setAccountOverrides] = useState<Record<string, AccountOverride>>({});
+  const [activeTarget, setActiveTarget] = useState<"__common__" | string>("__common__");
+  const [railFilter, setRailFilter] = useState<"all" | "customized" | "issues">("all");
+  const [railSearch, setRailSearch] = useState("");
+  const [showAccountPicker, setShowAccountPicker] = useState(false);
+  const [showAiConfigDialog, setShowAiConfigDialog] = useState(false);
+  const [optimizing, setOptimizing] = useState(false);
+  const [aiUndoSnapshot, setAiUndoSnapshot] = useState<{
+    title: string;
+    shortTitle: string;
+    description: string;
+    tags: string;
+    category: string;
+    accountOverrides: Record<string, AccountOverride>;
+  } | null>(null);
   const [deselectedNotice, setDeselectedNotice] = useState<{
     names: string[];
     ids: string[];
@@ -495,7 +513,6 @@ export function PublishComposer({
   const articleInputRef = useRef<HTMLInputElement | null>(null);
   const articleAssetInputRef = useRef<HTMLInputElement | null>(null);
   const coverInputRefs = useRef<Partial<Record<CoverRatioKey, HTMLInputElement | null>>>({});
-  const accountCoverInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   // Clear stale preflight, release checking state, and cancel any in-flight validation response
   const invalidatePreflight = useCallback(() => {
@@ -595,7 +612,8 @@ export function PublishComposer({
     setScheduleNotice(null);
     setSelectedIds([]);
     setSelectedGroupIds([]);
-    setExpandedAccountIds([]);
+    setActiveTarget("__common__");
+    setAiUndoSnapshot(null);
     setAccountOverrides((prev) => {
       Object.values(prev).forEach((ov) => {
         if (ov.coverPreviewUrl) URL.revokeObjectURL(ov.coverPreviewUrl);
@@ -885,8 +903,14 @@ export function PublishComposer({
           k,
           {
             title: v.title,
+            shortTitle: v.shortTitle,
             description: v.description,
             tags: v.tags,
+            category: v.category,
+            originality: v.originality,
+            creationStatement: v.creationStatement,
+            channelName: v.channelName,
+            coverSlot: v.coverSlot,
             coverPath: v.coverPath,
             coverName: v.coverName,
             scheduledAt: v.scheduledAt,
@@ -1557,13 +1581,61 @@ export function PublishComposer({
   const supportsChannelParam = selectedPlatforms.some(
     (p) => Boolean(policies[p]?.supports_channel_name),
   );
-  const needsCategory = selectedPlatforms.some((p) => ["bilibili", "dayu", "zhihu"].includes(p));
-  const needsDeclaration = selectedPlatforms.some((p) =>
+  const categoryPlatforms = selectedPlatforms.filter((p) => ["bilibili", "dayu", "zhihu"].includes(p));
+  const declarationPlatforms = selectedPlatforms.filter((p) =>
     ["zhihu", "dayu", "baijiahao", "wechat"].includes(p),
   );
+  const channelPlatforms = selectedPlatforms.filter((p) =>
+    Boolean(policies[p]?.supports_channel_name),
+  );
+  const articlePlatforms = contentType === "article" ? selectedPlatforms : [];
+  const needsCategory = categoryPlatforms.length > 0;
+  const needsDeclaration = declarationPlatforms.length > 0;
+  const paramPlatforms = Array.from(
+    new Set([
+      ...(hasTencent ? ["tencent"] : []),
+      ...categoryPlatforms,
+      ...declarationPlatforms,
+      ...articlePlatforms,
+      ...channelPlatforms,
+      ...(hasYoutube ? ["youtube"] : []),
+    ]),
+  );
+  const resolvePlatformCategories = useCallback(
+    (p: string) => {
+      const serverCats = policies[p]?.categories ?? [];
+      if (p === "bilibili" && !serverCats.includes("财经商业")) {
+        return BILIBILI_LEAF_CATEGORY_PRESETS;
+      }
+      return serverCats;
+    },
+    [policies],
+  );
   const categorySuggestions = useMemo(
-    () => Array.from(new Set(selectedPlatforms.flatMap((p) => policies[p]?.categories ?? []))),
-    [policies, selectedPlatforms],
+    () => Array.from(new Set(categoryPlatforms.flatMap((p) => resolvePlatformCategories(p)))),
+    [categoryPlatforms, resolvePlatformCategories],
+  );
+  const allTemplateCategoryPresets = useMemo(
+    () =>
+      Array.from(
+        new Set(["bilibili", "dayu", "zhihu"].flatMap((p) => resolvePlatformCategories(p))),
+      ),
+    [resolvePlatformCategories],
+  );
+  const renderParamLabel = (title: string, platforms: string[], htmlFor?: string) => (
+    <label
+      htmlFor={htmlFor}
+      className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs font-medium text-foreground"
+    >
+      {platforms.length > 0 && (
+        <span className="inline-flex shrink-0 items-center gap-1">
+          {platforms.map((p) => (
+            <PlatformIcon key={p} platform={p} size="xs" />
+          ))}
+        </span>
+      )}
+      <span>{title}</span>
+    </label>
   );
   const hasAnyExtraParam =
     hasTencent ||
@@ -1573,19 +1645,38 @@ export function PublishComposer({
     needsDeclaration ||
     contentType === "article";
 
-  const selectedReadyCount = selectedIds.filter(
-    (id) => accounts.find((a) => a.id === id)?.health_status === "ok",
-  ).length;
-  const selectedNeedLoginCount = selectedIds.length - selectedReadyCount;
+  const selectedAccounts = useMemo(
+    () =>
+      selectedIds
+        .map((id) => accounts.find((a) => a.id === id))
+        .filter((a): a is Account => Boolean(a)),
+    [accounts, selectedIds],
+  );
 
-  const filteredAccounts = useMemo(() => {
-    const q = accountSearch.trim().toLowerCase();
-    return accounts.filter((acc) => {
-      if (!q) return true;
-      const label = PLATFORM_LABELS[acc.platform] ?? acc.platform;
-      return `${acc.display_name} ${label} ${acc.notes || ""}`.toLowerCase().includes(q);
-    });
-  }, [accountSearch, accounts]);
+  const selectedPlatformCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const acc of selectedAccounts) {
+      counts[acc.platform] = (counts[acc.platform] || 0) + 1;
+    }
+    return counts;
+  }, [selectedAccounts]);
+
+  const activeAiProvider = useMemo(
+    () => providers.find((p) => p.enabled && p.has_api_key) ?? null,
+    [providers],
+  );
+
+  const resolveOverrideCoverPath = useCallback(
+    (ov: AccountOverride | undefined): string | null => {
+      if (!ov) return null;
+      if (ov.coverPath?.trim()) return ov.coverPath.trim();
+      if (ov.coverSlot && ov.coverSlot !== "auto" && ov.coverSlot !== "custom") {
+        return covers[ov.coverSlot]?.path?.trim() || null;
+      }
+      return null;
+    },
+    [covers],
+  );
 
   const customizedAccountIds = useMemo(() => {
     const s = new Set<string>();
@@ -1653,27 +1744,10 @@ export function PublishComposer({
     }
   };
 
-  const toggleAccount = (id: string) => {
-    const acc = accounts.find((a) => a.id === id);
-    if (
-      !acc ||
-      !isPlatformSelectable(acc.platform, policies) ||
-      !supportsContentType(acc.platform, contentType)
-    ) {
-      return;
-    }
-    setSelectedIds((prev) => {
-      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
-      setSelectedGroupIds((gPrev) => pruneSelectedGroups(next, gPrev, contentType));
-      return next;
-    });
-    invalidatePreflight();
-  };
-
-  const selectByGroup = (group: AccountGroup) => {
+  const toggleQuickGroup = (group: AccountGroup) => {
     const excluded = new Set(group.excluded_platforms ?? []);
     const memberIds = new Set(group.account_ids ?? []);
-    const ids = accounts
+    const eligible = accounts
       .filter(
         (a) =>
           memberIds.has(a.id) &&
@@ -1682,26 +1756,199 @@ export function PublishComposer({
           supportsContentType(a.platform, contentType),
       )
       .map((a) => a.id);
-    setSelectedIds((prev) => Array.from(new Set([...prev, ...ids])));
-    setSelectedGroupIds((prev) => Array.from(new Set([...prev, group.id])));
-    if (!tags.trim() && group.default_tags.length > 0) {
-      setTags(group.default_tags.join(", "));
+    if (eligible.length === 0) return;
+    const allSelected = eligible.every((id) => selectedIds.includes(id));
+    if (allSelected) {
+      const nextIds = selectedIds.filter((id) => !eligible.includes(id));
+      setSelectedIds(nextIds);
+      setSelectedGroupIds((prev) => pruneSelectedGroups(nextIds, prev, contentType));
+      if (activeTarget !== "__common__" && !nextIds.includes(activeTarget)) {
+        setActiveTarget("__common__");
+      }
+      setNotice(`已取消勾选「${group.name}」分组（${eligible.length} 个账号）`);
+    } else {
+      const nextIds = Array.from(new Set([...selectedIds, ...eligible]));
+      setSelectedIds(nextIds);
+      setSelectedGroupIds((prev) => Array.from(new Set([...prev, group.id])));
+      if (!tags.trim() && group.default_tags.length > 0) {
+        setTags(group.default_tags.join(", "));
+      }
+      setNotice(`已加入「${group.name}」分组（当前共 ${nextIds.length} 个账号）`);
     }
     invalidatePreflight();
   };
 
-  const selectOnlyLoggedIn = () => {
-    const ids = accounts
-      .filter(
-        (a) =>
-          a.health_status === "ok" &&
-          isPlatformSelectable(a.platform, policies) &&
-          supportsContentType(a.platform, contentType),
-      )
-      .map((a) => a.id);
-    setSelectedIds(ids);
-    setSelectedGroupIds([]);
+  const handleSyncAccountScope = (srcId: string, scope: "platform" | "group") => {
+    const src = accounts.find((a) => a.id === srcId);
+    if (!src) return;
+    const srcOv = accountOverrides[srcId] ?? {};
+    const srcGroupSet = new Set(src.group_ids ?? []);
+    const targets = selectedAccounts.filter((a) => {
+      if (a.id === srcId) return false;
+      if (scope === "platform") return a.platform === src.platform;
+      return (a.group_ids ?? []).some((gid) => srcGroupSet.has(gid));
+    });
+    if (targets.length === 0) {
+      setNotice(scope === "platform" ? "当前没有其他同平台已选账号" : "当前没有其他同分组已选账号");
+      return;
+    }
+    setAccountOverrides((prev) => {
+      const next = { ...prev };
+      for (const t of targets) {
+        const base = next[t.id] ?? {};
+        next[t.id] = {
+          ...base,
+          title: srcOv.title,
+          description: srcOv.description,
+          tags: srcOv.tags,
+          coverSlot: srcOv.coverSlot,
+          coverPath: srcOv.coverPath,
+          coverName: srcOv.coverName,
+          coverPreviewUrl: srcOv.coverPreviewUrl,
+          ...(t.platform === src.platform
+            ? {
+                shortTitle: srcOv.shortTitle,
+                category: srcOv.category,
+                originality: srcOv.originality,
+                creationStatement: srcOv.creationStatement,
+                channelName: srcOv.channelName,
+              }
+            : {}),
+        };
+      }
+      return next;
+    });
     invalidatePreflight();
+    setNotice(
+      `已将「${src.display_name}」的配置一键同步到 ${targets.length} 个${
+        scope === "platform" ? `同平台（${PLATFORM_LABELS[src.platform] ?? src.platform}）` : "同分组"
+      }账号`,
+    );
+  };
+
+  const handleOptimizePublish = async (targetAccountId?: string) => {
+    if (optimizing) return;
+    const targetAcc = targetAccountId ? accounts.find((a) => a.id === targetAccountId) : undefined;
+    const targetPlatforms = targetAcc
+      ? [targetAcc.platform]
+      : Array.from(new Set(selectedAccounts.map((a) => a.platform)));
+    if (targetPlatforms.length === 0 && !title.trim() && !description.trim()) {
+      setError("请先填写标题或选择目标账号后再使用智能优化");
+      return;
+    }
+
+    const baseOv = targetAcc ? accountOverrides[targetAcc.id] : undefined;
+    const reqTitle = baseOv?.title?.trim() || title.trim();
+    const reqShort = baseOv?.shortTitle?.trim() || shortTitle.trim();
+    const reqDesc = baseOv?.description?.trim() || description.trim();
+    const reqTags = baseOv?.tags?.trim() ? parseTagsInput(baseOv.tags) : parseTagsInput(tags);
+    const reqCategory = baseOv?.category?.trim() || category.trim();
+
+    setError(null);
+    setOptimizing(true);
+    setAiUndoSnapshot({
+      title,
+      shortTitle,
+      description,
+      tags,
+      category,
+      accountOverrides: Object.fromEntries(
+        Object.entries(accountOverrides).map(([k, v]) => [k, { ...v }]),
+      ),
+    });
+
+    try {
+      const res = await sauApi.optimizePublish({
+        content_type: contentType,
+        scope: targetAcc ? "account" : "all",
+        mode: "auto",
+        polish_common: !targetAcc,
+        provider_id: activeAiProvider?.id ?? null,
+        title: reqTitle,
+        short_title: reqShort,
+        description: reqDesc,
+        tags: reqTags,
+        category: reqCategory,
+        platforms: targetPlatforms,
+      });
+
+      let appliedCount = 0;
+      if (targetAcc) {
+        const sug = res.by_platform[targetAcc.platform];
+        if (sug) {
+          const patch: Partial<AccountOverride> = {};
+          if (sug.title != null && sug.title.trim()) patch.title = sug.title.trim();
+          if (sug.short_title != null && sug.short_title.trim()) patch.shortTitle = sug.short_title.trim();
+          if (sug.description != null && sug.description.trim()) patch.description = sug.description.trim();
+          if (sug.tags && sug.tags.length > 0) patch.tags = sug.tags.join(", ");
+          if (sug.category != null && sug.category.trim()) patch.category = sug.category.trim();
+          if (Object.keys(patch).length > 0) {
+            updateAccountOverride(targetAcc.id, patch);
+            appliedCount = 1;
+          }
+        }
+      } else {
+        if (res.common) {
+          if (res.common.title?.trim()) setTitle(res.common.title.trim());
+          if (res.common.description?.trim()) setDescription(res.common.description.trim());
+          if (res.common.tags && res.common.tags.length > 0) setTags(res.common.tags.join(", "));
+        }
+        const nextOvPatch: Record<string, Partial<AccountOverride>> = {};
+        for (const acc of selectedAccounts) {
+          const sug = res.by_platform[acc.platform];
+          if (!sug) continue;
+          const patch: Partial<AccountOverride> = {};
+          if (sug.title != null && sug.title.trim()) patch.title = sug.title.trim();
+          if (sug.short_title != null && sug.short_title.trim()) patch.shortTitle = sug.short_title.trim();
+          if (sug.description != null && sug.description.trim()) patch.description = sug.description.trim();
+          if (sug.tags && sug.tags.length > 0) patch.tags = sug.tags.join(", ");
+          if (sug.category != null && sug.category.trim()) patch.category = sug.category.trim();
+          if (Object.keys(patch).length > 0) {
+            nextOvPatch[acc.id] = patch;
+            appliedCount += 1;
+          }
+        }
+        if (Object.keys(nextOvPatch).length > 0) {
+          setAccountOverrides((prev) => {
+            const next = { ...prev };
+            for (const [aid, patch] of Object.entries(nextOvPatch)) {
+              next[aid] = { ...(next[aid] ?? {}), ...patch };
+            }
+            return next;
+          });
+        }
+        invalidatePreflight();
+      }
+
+      const engineTag =
+        res.used_engine === "ai"
+          ? `AI（${res.provider_name || res.model || "模型"}）`
+          : "本地规则引擎";
+      const fbNote = res.fallback_reason ? ` · ${res.fallback_reason}` : "";
+      setNotice(
+        appliedCount > 0
+          ? `已使用 ${engineTag} 智能优化 ${appliedCount} 个账号文案与限制项${fbNote}`
+          : `${engineTag} 检查完成：当前内容已符合所选平台限制${fbNote}`,
+      );
+    } catch (err) {
+      setAiUndoSnapshot(null);
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOptimizing(false);
+    }
+  };
+
+  const handleUndoAiOptimize = () => {
+    if (!aiUndoSnapshot) return;
+    setTitle(aiUndoSnapshot.title);
+    setShortTitle(aiUndoSnapshot.shortTitle);
+    setDescription(aiUndoSnapshot.description);
+    setTags(aiUndoSnapshot.tags);
+    setCategory(aiUndoSnapshot.category);
+    setAccountOverrides(aiUndoSnapshot.accountOverrides);
+    setAiUndoSnapshot(null);
+    invalidatePreflight();
+    setNotice("已撤销上次智能优化");
   };
 
   // Reconcile restored draft account targets once account data is available so deleted or disabled accounts never block preflight.
@@ -1997,12 +2244,6 @@ export function PublishComposer({
     return () => window.removeEventListener("keydown", onKey);
   }, [articleFocusMode]);
 
-  useEffect(() => {
-    setPreviewSlideIdx((prev) =>
-      noteImages.length === 0 ? 0 : Math.min(prev, noteImages.length - 1),
-    );
-  }, [noteImages.length]);
-
   const removeNoteImage = (idx: number) => {
     setNoteImages((prev) => {
       const target = prev[idx];
@@ -2129,9 +2370,15 @@ export function PublishComposer({
       if (!ov) continue;
       const entry: Record<string, unknown> = {};
       if (ov.title?.trim()) entry.title = ov.title.trim();
+      if (ov.shortTitle?.trim()) entry.short_title = ov.shortTitle.trim();
       if (ov.description?.trim()) entry.description = ov.description.trim();
       if (ov.tags?.trim()) entry.tags = parseTagsInput(ov.tags);
-      if (ov.coverPath?.trim()) entry.cover_path = ov.coverPath.trim();
+      if (ov.category?.trim()) entry.category = ov.category.trim();
+      if (ov.originality) entry.originality = ov.originality;
+      if (ov.creationStatement) entry.creation_statement = ov.creationStatement;
+      if (ov.channelName?.trim()) entry.channel_name = ov.channelName.trim();
+      const resolvedCov = resolveOverrideCoverPath(ov);
+      if (resolvedCov) entry.cover_path = resolvedCov;
       if (snapScheduleMode === "scheduled" && ov.scheduledAt) {
         platformScheduledAt[id] = ov.scheduledAt;
         entry.scheduled_at = ov.scheduledAt;
@@ -2249,8 +2496,14 @@ export function PublishComposer({
             id,
             {
               title: sOverrides[id].title,
+              shortTitle: sOverrides[id].shortTitle,
               description: sOverrides[id].description,
               tags: sOverrides[id].tags,
+              category: sOverrides[id].category,
+              originality: sOverrides[id].originality,
+              creationStatement: sOverrides[id].creationStatement,
+              channelName: sOverrides[id].channelName,
+              coverSlot: sOverrides[id].coverSlot,
               coverPath: sOverrides[id].coverPath,
               coverName: sOverrides[id].coverName,
               scheduledAt: sOverrides[id].scheduledAt,
@@ -2274,7 +2527,17 @@ export function PublishComposer({
         const ov = sOverrides[account_id] ?? {};
         const accTags = ov.tags?.trim() ? parseTagsInput(ov.tags) : commonTags;
         const accTitle = ov.title?.trim() || d.title.trim();
+        const accShortTitle = ov.shortTitle?.trim() || d.shortTitle.trim() || null;
         const accDesc = ov.description?.trim() || d.description.trim();
+        const accCategory = ov.category?.trim() || d.category.trim() || null;
+        const accOriginality = ov.originality || d.originality || null;
+        const accStatement = ov.creationStatement || d.creationStatement || null;
+        const accChannel = ov.channelName?.trim() || d.channelName.trim() || null;
+        const accCoverPath =
+          ov.coverPath?.trim() ||
+          (ov.coverSlot && ov.coverSlot !== "auto" && ov.coverSlot !== "custom"
+            ? sCoverMap[ov.coverSlot] || null
+            : null);
         const accSchedule =
           sMode === "scheduled" ? (ov.scheduledAt ?? sScheduledAt) : null;
         const accStrategy =
@@ -2287,18 +2550,18 @@ export function PublishComposer({
           account_id,
           payload: {
             title: accTitle,
-            short_title: d.shortTitle.trim() || null,
+            short_title: accShortTitle,
             description: accDesc,
             digest: d.contentType === "article" ? accDesc || null : null,
             author: d.articleAuthor.trim() || null,
-            cover_path: ov.coverPath?.trim() || null,
+            cover_path: accCoverPath,
             cover_index: d.coverIndex ? Number(d.coverIndex) : null,
             article_assets: d.contentType === "article" ? d.articleAssets.map((a) => a.path) : [],
-            category: d.category.trim() || null,
-            originality: d.originality || null,
+            category: accCategory,
+            originality: accOriginality,
             repost_source: d.repostSource.trim() || null,
-            creation_statement: d.creationStatement || null,
-            channel_name: d.channelName.trim() || null,
+            creation_statement: accStatement,
+            channel_name: accChannel,
             paid_promotion: d.paidPromotion,
             save_draft: false,
             tags: accTags,
@@ -2372,8 +2635,14 @@ export function PublishComposer({
                 id,
                 {
                   title: sOverrides[id].title,
+                  shortTitle: sOverrides[id].shortTitle,
                   description: sOverrides[id].description,
                   tags: sOverrides[id].tags,
+                  category: sOverrides[id].category,
+                  originality: sOverrides[id].originality,
+                  creationStatement: sOverrides[id].creationStatement,
+                  channelName: sOverrides[id].channelName,
+                  coverSlot: sOverrides[id].coverSlot,
                   coverPath: sOverrides[id].coverPath,
                   coverName: sOverrides[id].coverName,
                   scheduledAt: sOverrides[id].scheduledAt,
@@ -2463,6 +2732,62 @@ export function PublishComposer({
     return n > 0 ? `确认发布到 ${n} 个账号` : "立即发布";
   }, [checking, deliveryMode, executionMode, selectedIds.length, submitting]);
 
+  // Keyboard ArrowUp/ArrowDown switcher across common draft + selected accounts
+  const filteredRailAccounts = useMemo(() => {
+    const q = railSearch.trim().toLowerCase();
+    return selectedAccounts.filter((acc) => {
+      if (railFilter === "customized" && !customizedAccountIds.has(acc.id)) return false;
+      if (railFilter === "issues" && !(liveValidation.perAccount[acc.id]?.all.length > 0)) return false;
+      if (!q) return true;
+      const pLabel = PLATFORM_LABELS[acc.platform] ?? acc.platform;
+      return `${acc.display_name} ${pLabel} ${acc.platform}`.toLowerCase().includes(q);
+    });
+  }, [customizedAccountIds, liveValidation.perAccount, railFilter, railSearch, selectedAccounts]);
+
+  const stepActiveAccount = useCallback(
+    (delta: -1 | 1) => {
+      const ids = ["__common__", ...filteredRailAccounts.map((a) => a.id)];
+      if (ids.length <= 1) return;
+      const curIdx = Math.max(0, ids.indexOf(activeTarget));
+      const nextIdx = (curIdx + delta + ids.length) % ids.length;
+      setActiveTarget(ids[nextIdx]);
+    },
+    [activeTarget, filteredRailAccounts],
+  );
+
+  const jumpToNextIssue = useCallback(() => {
+    const issueAccounts = selectedAccounts.filter(
+      (a) => (liveValidation.perAccount[a.id]?.all.length ?? 0) > 0,
+    );
+    if (issueAccounts.length === 0) return;
+    const curIdx = issueAccounts.findIndex((a) => a.id === activeTarget);
+    const next = issueAccounts[(curIdx + 1) % issueAccounts.length];
+    setActiveTarget(next.id);
+  }, [activeTarget, liveValidation.perAccount, selectedAccounts]);
+
+  useEffect(() => {
+    if (activeTarget !== "__common__" && !selectedIds.includes(activeTarget)) {
+      setActiveTarget("__common__");
+    }
+  }, [activeTarget, selectedIds]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (showAccountPicker || showAiConfigDialog || showConfirmDialog || showAddAccount || articleFocusMode) return;
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select") return;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        stepActiveAccount(1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        stepActiveAccount(-1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [articleFocusMode, showAccountPicker, showAddAccount, showAiConfigDialog, showConfirmDialog, stepActiveAccount]);
+
   const initialCoverImageForTool =
     covers["16:9"]?.previewUrl ?? covers["4:3"]?.previewUrl ?? covers["3:4"]?.previewUrl ?? null;
 
@@ -2473,7 +2798,7 @@ export function PublishComposer({
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">新建投稿</h1>
           <p className="mt-1 text-xs text-muted-foreground">
-            左侧编辑通用内容，右侧固定目标账号与发布方式，底部可随时检查并提交。
+            顶部广角选号 · 左侧切换账号（支持 ↑ ↓）· 中间逐号精修与一键优化 · 右侧实时拟真预览。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -2544,7 +2869,39 @@ export function PublishComposer({
             {tpl.name}
           </button>
         ))}
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={optimizing}
+            onClick={() => void handleOptimizePublish()}
+            title={
+              activeAiProvider
+                ? `使用 ${activeAiProvider.name}（${activeAiProvider.model}）智能优化通用与各平台文案`
+                : "未配置 AI Key，将使用本地规则引擎智能精简合规；点右侧齿轮可配置 DeepSeek"
+            }
+          >
+            {optimizing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5 text-[var(--brand)]" />
+            )}
+            一键智能优化
+          </Button>
+          <button
+            type="button"
+            onClick={() => setShowAiConfigDialog(true)}
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+            title="配置 DeepSeek / OpenAI 兼容模型"
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                activeAiProvider ? "bg-emerald-500" : "bg-zinc-400"
+              }`}
+            />
+            {activeAiProvider ? activeAiProvider.name : "配置 AI"}
+          </button>
           <button
             type="button"
             onClick={() => setShowTemplateManager(true)}
@@ -2564,6 +2921,93 @@ export function PublishComposer({
         </div>
       </div>
 
+      {/* Compact Target Account Matrix Bar (广角选号入口 + 分组快捷开关) */}
+      <div className="rounded-xl border border-border bg-card p-3.5 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-foreground">分发目标</span>
+            <Badge variant={selectedIds.length > 0 ? "secondary" : "outline"} className="tabular-nums">
+              已选 {selectedIds.length} / {accounts.length} 个账号
+            </Badge>
+            {Object.entries(selectedPlatformCounts).map(([pk, cnt]) => (
+              <span
+                key={pk}
+                className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle px-1.5 py-0.5 text-[11px] font-medium"
+              >
+                <PlatformIcon platform={pk} size="xs" />
+                <span>{PLATFORM_LABELS[pk] ?? pk}</span>
+                <span className="tabular-nums text-muted-foreground">×{cnt}</span>
+              </span>
+            ))}
+            {liveValidation.affectedAccountCount > 0 && (
+              <button
+                type="button"
+                onClick={jumpToNextIssue}
+                className="inline-flex items-center gap-1 rounded-md border border-rose-300/80 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
+              >
+                <AlertTriangle className="h-3 w-3" />
+                {liveValidation.affectedAccountCount} 个需修复 →
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setShowAddAccount(true)}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              添加账号
+            </Button>
+            <Button type="button" size="sm" onClick={() => setShowAccountPicker(true)}>
+              选择 / 管理账号 ({accounts.length})
+            </Button>
+          </div>
+        </div>
+        {groups.length > 0 && (
+          <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto border-t border-border/60 pt-2.5">
+            <span className="shrink-0 text-[11px] text-muted-foreground">分组快捷开关：</span>
+            {groups.map((g) => {
+              const excl = new Set(g.excluded_platforms ?? []);
+              const mIds = new Set(g.account_ids ?? []);
+              const eligible = accounts.filter(
+                (a) =>
+                  mIds.has(a.id) &&
+                  !excl.has(a.platform) &&
+                  isPlatformSelectable(a.platform, policies) &&
+                  supportsContentType(a.platform, contentType),
+              );
+              const selCnt = eligible.filter((a) => selectedIds.includes(a.id)).length;
+              const allIn = eligible.length > 0 && selCnt === eligible.length;
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => toggleQuickGroup(g)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                    allIn
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : selCnt > 0
+                        ? "border-primary/50 bg-primary/10 text-foreground"
+                        : "border-border bg-surface-subtle text-foreground hover:border-foreground/30"
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: allIn ? "#ffffff" : getGroupColor(g.id) }}
+                  />
+                  <span>{g.name}</span>
+                  <span className={`tabular-nums ${allIn ? "opacity-85" : "text-muted-foreground"}`}>
+                    {selCnt}/{eligible.length}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {notice && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/35 dark:text-emerald-200">
           <span>{notice}</span>
@@ -2577,11 +3021,21 @@ export function PublishComposer({
                 撤销套用模板
               </button>
             )}
+            {aiUndoSnapshot && (
+              <button
+                type="button"
+                onClick={handleUndoAiOptimize}
+                className="rounded border border-emerald-300 bg-card px-2 py-0.5 font-medium text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:text-emerald-200"
+              >
+                撤销智能优化
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
                 setNotice(null);
                 setLastTemplateUndo(null);
+                setAiUndoSnapshot(null);
               }}
               aria-label="关闭提示"
               className="rounded p-0.5 hover:bg-black/5"
@@ -2636,9 +3090,138 @@ export function PublishComposer({
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Left: Content & common metadata */}
-        <Card className="lg:col-span-2">
+      <div className="grid gap-4 lg:grid-cols-[248px_minmax(0,1fr)_316px] xl:grid-cols-[260px_minmax(0,1fr)_336px]">
+        {/* Left rail: Common draft + Selected accounts switcher */}
+        <aside className="flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xs lg:sticky lg:top-2 lg:max-h-[calc(100vh-148px)] lg:self-start">
+          <div className="space-y-2 border-b border-border p-2.5">
+            <button
+              type="button"
+              onClick={() => setActiveTarget("__common__")}
+              className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                activeTarget === "__common__"
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border bg-surface-subtle/60 text-foreground hover:border-foreground/25"
+              }`}
+            >
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
+                ✦
+              </span>
+              <div className="min-w-0">
+                <div className="truncate text-xs font-semibold">通用底稿内容</div>
+                <div className="truncate text-[10px] text-muted-foreground">
+                  {selectedIds.length} 个已选 · {customizedAccountIds.size} 个已改
+                </div>
+              </div>
+            </button>
+
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-surface-subtle/50 p-0.5 text-[11px]">
+              {(
+                [
+                  { key: "all", label: `全部 ${selectedIds.length}` },
+                  { key: "customized", label: `已改 ${customizedAccountIds.size}` },
+                  { key: "issues", label: `需修 ${liveValidation.affectedAccountCount}` },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setRailFilter(f.key)}
+                  className={`rounded-md py-1 font-medium tabular-nums transition-colors ${
+                    railFilter === f.key
+                      ? "bg-card text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={railSearch}
+                onChange={(e) => setRailSearch(e.target.value)}
+                placeholder="筛选已选账号..."
+                className="h-7 pl-7 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="max-h-[260px] flex-1 space-y-1 overflow-y-auto p-2 lg:max-h-none">
+            {selectedAccounts.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-[11px] text-muted-foreground">
+                暂未选择账号
+                <button
+                  type="button"
+                  onClick={() => setShowAccountPicker(true)}
+                  className="mt-2 block w-full font-medium text-[var(--brand)] hover:underline"
+                >
+                  打开选号器 →
+                </button>
+              </div>
+            ) : filteredRailAccounts.length === 0 ? (
+              <div className="py-5 text-center text-[11px] text-muted-foreground">无匹配账号</div>
+            ) : (
+              filteredRailAccounts.map((acc) => {
+                const isActive = activeTarget === acc.id;
+                const isCustom = customizedAccountIds.has(acc.id);
+                const errCount = liveValidation.perAccount[acc.id]?.all.length ?? 0;
+                return (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    onClick={() => setActiveTarget(acc.id)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                      isActive
+                        ? "border-primary bg-primary/10 text-foreground"
+                        : "border-transparent hover:border-border hover:bg-surface-subtle/60"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <div className="relative shrink-0">
+                        <AccountAvatar
+                          account={acc}
+                          size="sm"
+                          showPlatformBadge={false}
+                          showStatusDot={false}
+                        />
+                        <span className="absolute -bottom-0.5 -right-0.5 rounded-sm bg-card p-0.5">
+                          <PlatformIcon platform={acc.platform} size="xs" />
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-medium text-foreground">
+                          {acc.display_name}
+                        </div>
+                        <div className="truncate text-[10px] text-muted-foreground">
+                          {PLATFORM_LABELS[acc.platform] ?? acc.platform}
+                          {acc.health_status !== "ok" ? " · 待登录" : ""}
+                        </div>
+                      </div>
+                    </div>
+                    {errCount > 0 ? (
+                      <Badge variant="danger" className="shrink-0 px-1.5 py-0 text-[10px]">
+                        {errCount}
+                      </Badge>
+                    ) : isCustom ? (
+                      <Badge variant="info" className="shrink-0 px-1.5 py-0 text-[10px]">
+                        已改
+                      </Badge>
+                    ) : null}
+                  </button>
+                );
+              })
+            )}
+          </div>
+          <div className="hidden items-center justify-between border-t border-border/70 bg-surface-subtle/40 px-2.5 py-1.5 text-[10px] text-muted-foreground lg:flex">
+            <span>快捷键切换</span>
+            <span className="font-mono">↑ / ↓</span>
+          </div>
+        </aside>
+
+        {/* Center: Common Content Editor (when __common__ is active) */}
+        <Card className={activeTarget === "__common__" ? "min-w-0" : "hidden"}>
           <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0">
             <div>
               <CardTitle className="flex items-center gap-2">
@@ -3809,7 +4392,7 @@ export function PublishComposer({
                   setTagsWasAutoFilled(false);
                   invalidatePreflight();
                 }}
-                placeholder="AI，效率工具, 创作者"
+                placeholder="例如：AI, 效率工具, 创作者"
                 className={
                   liveValidation.tagsErrors.length > 0
                     ? "border-rose-500 focus-visible:border-rose-500 focus-visible:ring-rose-500/25"
@@ -3848,8 +4431,15 @@ export function PublishComposer({
                   onClick={() => setShowPlatformParams((v) => !v)}
                   className="flex w-full items-center justify-between text-xs font-medium text-foreground"
                 >
-                  <span className="inline-flex items-center gap-2">
+                  <span className="inline-flex flex-wrap items-center gap-2">
                     <span>平台专属参数（按当前所选平台自动匹配，均可选）</span>
+                    {paramPlatforms.length > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        {paramPlatforms.map((p) => (
+                          <PlatformIcon key={p} platform={p} size="xs" />
+                        ))}
+                      </span>
+                    )}
                     {(liveValidation.shortTitleError ||
                       liveValidation.channelNameErrors.length > 0 ||
                       liveValidation.paidPromotionErrors.length > 0) && (
@@ -3873,9 +4463,7 @@ export function PublishComposer({
                       <div className="mt-3 grid gap-3 sm:grid-cols-2">
                         {hasTencent && (
                           <div>
-                            <label htmlFor="param-short-title" className="mb-1 block text-xs font-medium">
-                              视频号短标题（6~16 字符）
-                            </label>
+                            {renderParamLabel("视频号短标题（6~16 字符）", ["tencent"], "param-short-title")}
                             <Input
                               id="param-short-title"
                               value={shortTitle}
@@ -3900,30 +4488,35 @@ export function PublishComposer({
                           </div>
                         )}
                         {needsCategory && (
-                          <div>
-                            <label htmlFor="param-category" className="mb-1 block text-xs font-medium">
-                              分区 / 领域分类
-                            </label>
-                            <Input
+                          <div className="sm:col-span-2">
+                            {renderParamLabel("分区 / 领域分类", categoryPlatforms, "param-category")}
+                            <CategoryCombobox
                               id="param-category"
-                              list="sau-category-presets"
                               value={category}
-                              onChange={(e) => setCategory(e.target.value)}
-                              placeholder="如：科技 / 人工智能 / 数码"
+                              onChange={(next) => {
+                                setCategory(next);
+                                invalidatePreflight();
+                              }}
+                              options={categorySuggestions}
+                              quickPickCount={6}
+                              placeholder="请选择分区 / 分类"
+                              hint={
+                                selectedPlatforms.includes("bilibili")
+                                  ? "从 B 站官方子分区中选择，投稿时自动匹配"
+                                  : "从平台官方分类中选择，投稿时自动匹配"
+                              }
                             />
-                            <datalist id="sau-category-presets">
-                              {categorySuggestions.map((c) => (
-                                <option key={c} value={c} />
-                              ))}
-                            </datalist>
+                            {selectedPlatforms.includes("bilibili") && (
+                              <p className="mt-1 text-[11px] text-muted-foreground">
+                                选好后可点顶部「存为模板」，下次一键复用。
+                              </p>
+                            )}
                           </div>
                         )}
                         {needsDeclaration && (
                           <>
                             <div>
-                              <label htmlFor="param-orig" className="mb-1 block text-xs font-medium">
-                                原创 / 转载
-                              </label>
+                              {renderParamLabel("原创 / 转载", declarationPlatforms, "param-orig")}
                               <Select
                                 id="param-orig"
                                 value={originality}
@@ -3940,9 +4533,7 @@ export function PublishComposer({
                               />
                             </div>
                             <div>
-                              <label htmlFor="param-stmt" className="mb-1 block text-xs font-medium">
-                                创作 / 来源声明
-                              </label>
+                              {renderParamLabel("创作 / 来源声明", declarationPlatforms, "param-stmt")}
                               <Select
                                 id="param-stmt"
                                 value={creationStatement}
@@ -3963,9 +4554,7 @@ export function PublishComposer({
                             </div>
                             {originality === "repost" && (
                               <div className="sm:col-span-2">
-                                <label htmlFor="param-repost" className="mb-1 block text-xs font-medium">
-                                  转载来源说明
-                                </label>
+                                {renderParamLabel("转载来源说明", declarationPlatforms, "param-repost")}
                                 <Input
                                   id="param-repost"
                                   value={repostSource}
@@ -3982,9 +4571,7 @@ export function PublishComposer({
                         {contentType === "article" && (
                           <>
                             <div>
-                              <label htmlFor="param-author" className="mb-1 block text-xs font-medium">
-                                文章作者（选填）
-                              </label>
+                              {renderParamLabel("文章作者（选填）", articlePlatforms, "param-author")}
                               <Input
                                 id="param-author"
                                 value={articleAuthor}
@@ -3996,9 +4583,7 @@ export function PublishComposer({
                               />
                             </div>
                             <div>
-                              <label htmlFor="param-cover-idx" className="mb-1 block text-xs font-medium">
-                                封面图序号（正文第 N 张）
-                              </label>
+                              {renderParamLabel("封面图序号（正文第 N 张）", articlePlatforms, "param-cover-idx")}
                               <Input
                                 id="param-cover-idx"
                                 type="number"
@@ -4015,9 +4600,7 @@ export function PublishComposer({
                         )}
                         {supportsChannelParam && (
                           <div className="sm:col-span-2">
-                            <label htmlFor="param-fb-page" className="mb-1 block text-xs font-medium">
-                              Facebook 专页主体名称（选填）
-                            </label>
+                            {renderParamLabel("Facebook 专页主体名称（选填）", channelPlatforms, "param-fb-page")}
                             <Input
                               id="param-fb-page"
                               value={channelName}
@@ -4049,8 +4632,11 @@ export function PublishComposer({
                           </div>
                         )}
                         {hasYoutube && (
-                          <div className="rounded-md border border-border bg-card px-3 py-2 text-[11px] text-muted-foreground sm:col-span-2">
-                            提示：YouTube 品牌频道切换与付费推广声明暂不支持通过自动化参数设置，请在上传后前往 YouTube Studio 核对。
+                          <div className="flex items-start gap-2 rounded-md border border-border bg-card px-3 py-2 text-[11px] text-muted-foreground sm:col-span-2">
+                            <PlatformIcon platform="youtube" size="xs" className="mt-0.5 shrink-0" />
+                            <span>
+                              提示：YouTube 品牌频道切换与付费推广声明暂不支持通过自动化参数设置，请在上传后前往 YouTube Studio 核对。
+                            </span>
                           </div>
                         )}
                       </div>
@@ -4063,403 +4649,102 @@ export function PublishComposer({
           </CardContent>
         </Card>
 
-        {/* Right sticky column: Target accounts (scrollable) + Publish action */}
-        <div className="space-y-4 lg:sticky lg:top-0 lg:self-start">
+        {/* Center: Per-account configuration panel (when a specific account is focused) */}
+        {activeTarget !== "__common__" && (() => {
+          const activeAcc = selectedAccounts.find((a) => a.id === activeTarget);
+          if (!activeAcc) return null;
+          const activeGroupSet = new Set(activeAcc.group_ids ?? []);
+          const samePlatformCount = selectedAccounts.filter(
+            (a) => a.id !== activeAcc.id && a.platform === activeAcc.platform,
+          ).length;
+          const sameGroupCount = selectedAccounts.filter(
+            (a) => a.id !== activeAcc.id && (a.group_ids ?? []).some((gid) => activeGroupSet.has(gid)),
+          ).length;
+          return (
+            <Card className="min-w-0 overflow-hidden">
+              <AccountConfigPanel
+                account={activeAcc}
+                policy={policies[activeAcc.platform]}
+                contentType={contentType}
+                override={accountOverrides[activeAcc.id] ?? {}}
+                commonTitle={title}
+                commonShortTitle={shortTitle}
+                commonDescription={description}
+                commonTags={tags}
+                commonCategory={category}
+                commonOriginality={originality}
+                commonStatement={creationStatement}
+                commonChannelName={channelName}
+                commonCovers={covers}
+                deliveryMode={deliveryMode}
+                scheduledAt={scheduledAt}
+                accLive={liveValidation.perAccount[activeAcc.id]}
+                samePlatformCount={samePlatformCount}
+                sameGroupCount={sameGroupCount}
+                categoryOptions={resolvePlatformCategories(activeAcc.platform)}
+                platformStatus={platformStatus}
+                optimizing={optimizing}
+                onUpdate={(patch) => updateAccountOverride(activeAcc.id, patch)}
+                onResetAll={() => resetAccountOverride(activeAcc.id)}
+                onSyncScope={(scope) => handleSyncAccountScope(activeAcc.id, scope)}
+                onOptimizeAccount={() => void handleOptimizePublish(activeAcc.id)}
+                onStep={stepActiveAccount}
+                onPickCover={(fallbackClick) =>
+                  void pickZeroCopyMedia(
+                    {
+                      multiple: false,
+                      title: "选择账号专属封面",
+                      extensions: ["jpg", "jpeg", "png", "webp"],
+                      target: "override_cover",
+                      overrideAccountId: activeAcc.id,
+                    },
+                    fallbackClick,
+                  )
+                }
+                onUploadCoverFile={async (file) => {
+                  try {
+                    const info = await sauApi.intakeMediaFile(file);
+                    const url = URL.createObjectURL(file);
+                    updateAccountOverride(activeAcc.id, {
+                      coverPath: info.path,
+                      coverName: info.filename,
+                      coverPreviewUrl: url,
+                      coverSlot: "custom",
+                    });
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err));
+                  }
+                }}
+              />
+            </Card>
+          );
+        })()}
+
+        {/* Right sticky column: Live Platform Preview + Diff Radar + Publish Mode */}
+        <div className="space-y-4 lg:sticky lg:top-2 lg:self-start">
           <Card>
-            <CardHeader className="pb-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <CardTitle className="text-sm">目标账号</CardTitle>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setShowAddAccount(true)}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  添加并登录
-                </Button>
-              </div>
-              <CardDescription className="text-xs">
-                {selectedIds.length === 0
-                  ? "勾选要发布的账号，支持单账号改标题和封面。"
-                  : `已选 ${selectedIds.length} 个 · ${selectedReadyCount} 个已登录 · ${selectedNeedLoginCount} 个待登录`}
-              </CardDescription>
-
-              {accounts.length > 0 && (
-                <div className="space-y-1.5 pt-1.5">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      value={accountSearch}
-                      onChange={(e) => setAccountSearch(e.target.value)}
-                      placeholder="搜索账号或平台..."
-                      className="h-8 pl-8 text-xs"
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    <button
-                      type="button"
-                      onClick={selectOnlyLoggedIn}
-                      className="rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium hover:border-foreground/30"
-                    >
-                      仅选已登录
-                    </button>
-                    {selectedIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedIds([]);
-                          setSelectedGroupIds([]);
-                          invalidatePreflight();
-                        }}
-                        className="rounded-md border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
-                      >
-                        清空
-                      </button>
-                    )}
-                    {groups.map((g) => (
-                      <button
-                        key={g.id}
-                        type="button"
-                        onClick={() => selectByGroup(g)}
-                        className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium hover:border-foreground/30"
-                      >
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: getGroupColor(g.id) }}
-                        />
-                        {g.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </CardHeader>
-
-            <CardContent className="max-h-[340px] space-y-2 overflow-y-auto pb-4 pr-2">
-              {accounts.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-border px-3 py-5 text-center text-xs text-muted-foreground">
-                  还没有账号，点击右上角「添加并登录」即可原地完成，不会丢失当前稿件。
-                </div>
-              ) : (
-                filteredAccounts.map((acc) => {
-                  const selectable = isPlatformSelectable(acc.platform, policies);
-                  const supported = supportsContentType(acc.platform, contentType);
-                  const canSelect = selectable && supported;
-                  const disabledReason = !selectable
-                    ? getPlatformDisabledReason(acc.platform, policies)
-                    : undefined;
-                  const active = canSelect && selectedIds.includes(acc.id);
-                  const expanded = expandedAccountIds.includes(acc.id);
-                  const ov = accountOverrides[acc.id] ?? {};
-                  const hasOv = hasAccountOverrideContent(ov);
-                  const step5 = policies[acc.platform]?.schedule_minute_step === 5;
-                  const schedStrategy = policies[acc.platform]?.supports_platform_schedule
-                    ? "平台提前排期"
-                    : "本机到点执行";
-                  const statusDotClass =
-                    acc.health_status === "ok"
-                      ? "bg-emerald-500"
-                      : acc.health_status === "auth_required"
-                        ? "bg-amber-500"
-                        : "bg-zinc-400";
-                  const statusLabel =
-                    acc.health_status === "ok"
-                      ? "已登录"
-                      : acc.health_status === "auth_required"
-                        ? "需重登"
-                        : "待登录";
-                  const accLive = active && canSelect ? liveValidation.perAccount[acc.id] : undefined;
-                  const hasAccLiveError = Boolean(accLive && accLive.all.length > 0);
-
-                  return (
-                    <div
-                      key={acc.id}
-                      className={`rounded-xl border px-3 py-2.5 text-xs transition-colors ${
-                        !canSelect
-                          ? "border-border/50 bg-muted/40 opacity-55"
-                          : hasAccLiveError
-                            ? "border-rose-400/80 bg-rose-50/40 text-foreground dark:border-rose-800/80 dark:bg-rose-950/20"
-                            : active
-                              ? "border-primary bg-primary/5 text-foreground"
-                              : "border-border bg-card hover:border-foreground/25"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        disabled={!canSelect}
-                        aria-disabled={!canSelect}
-                        title={disabledReason}
-                        onClick={() => toggleAccount(acc.id)}
-                        className="flex w-full items-center justify-between gap-2.5 text-left disabled:cursor-not-allowed"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <AccountAvatar
-                            account={acc}
-                            size="md"
-                            showPlatformBadge={false}
-                            showStatusDot={false}
-                          />
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-foreground">
-                              <span className="truncate">{acc.display_name}</span>
-                              {hasAccLiveError && (
-                                <Badge variant="danger" className="px-1.5 py-0 text-[10px]">
-                                  需修复
-                                </Badge>
-                              )}
-                              {hasOv && (
-                                <Badge variant="info" className="px-1.5 py-0 text-[10px]">
-                                  已单独修改
-                                </Badge>
-                              )}
-                            </div>
-                            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                              <PlatformIcon platform={acc.platform} size="xs" />
-                              <span>{PLATFORM_LABELS[acc.platform] ?? acc.platform}</span>
-                              {platformStatus?.enabled && (
-                                <PlatformStatusBadge
-                                  entry={platformStatus.platforms?.[acc.platform]}
-                                  compact
-                                />
-                              )}
-                              {active && deliveryMode === "scheduled" && (
-                                <span className="truncate">· {schedStrategy}</span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          {!selectable ? (
-                            <Badge variant="warning" className="text-[10px]">
-                              风控停用
-                            </Badge>
-                          ) : supported ? (
-                            <>
-                              <span
-                                className={`inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[10px] ${
-                                  acc.health_status === "ok" || acc.health_status === "auth_required"
-                                    ? "text-foreground"
-                                    : "text-muted-foreground"
-                                }`}
-                              >
-                                <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
-                                <span>{statusLabel}</span>
-                              </span>
-                              {active && <Check className="h-3.5 w-3.5 text-primary" />}
-                            </>
-                          ) : (
-                            <Badge variant="outline" className="text-[10px]">
-                              不支持{CONTENT_TYPE_LABELS[contentType]}
-                            </Badge>
-                          )}
-                        </div>
-                      </button>
-
-                      {active && canSelect && (
-                        <div className="mt-2 border-t border-border/60 pt-2">
-                          {hasAccLiveError && accLive && (
-                            <div className="mb-2 space-y-0.5 rounded-md bg-rose-50 px-2 py-1.5 text-[11px] text-rose-600 dark:bg-rose-950/40 dark:text-rose-400">
-                              {accLive.all.map((err, i) => (
-                                <div key={i} className="flex items-start gap-1">
-                                  <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                                  <span>{err}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          <div className="flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedAccountIds((prev) =>
-                                  prev.includes(acc.id)
-                                    ? prev.filter((x) => x !== acc.id)
-                                    : [...prev, acc.id],
-                                )
-                              }
-                              className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                            >
-                              <SlidersHorizontal className="h-3 w-3" />
-                              {expanded ? "收起单独设置" : "单独调整标题 / 封面"}
-                            </button>
-                            {hasOv && (
-                              <button
-                                type="button"
-                                onClick={() => resetAccountOverride(acc.id)}
-                                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-                              >
-                                <RotateCcw className="h-3 w-3" />
-                                恢复通用
-                              </button>
-                            )}
-                          </div>
-
-                          {expanded && (
-                            <div className="mt-2.5 space-y-2.5">
-                              <div>
-                                <label className="mb-1 block text-[11px] text-muted-foreground">
-                                  此账号标题（留空则用通用标题）
-                                </label>
-                                <Input
-                                  value={ov.title ?? ""}
-                                  aria-invalid={Boolean(ov.title?.trim() && accLive?.title.length) || undefined}
-                                  onChange={(e) => updateAccountOverride(acc.id, { title: e.target.value })}
-                                  placeholder={title || "跟随通用标题"}
-                                  className={`h-8 text-xs ${
-                                    ov.title?.trim() && accLive?.title.length
-                                      ? "border-rose-500 focus-visible:border-rose-500 focus-visible:ring-rose-500/25"
-                                      : ""
-                                  }`}
-                                />
-                                {ov.title?.trim() && accLive && accLive.title.length > 0 && (
-                                  <div className="mt-1 space-y-0.5">
-                                    {accLive.title.map((err, i) => (
-                                      <div key={i} className="text-[10px] text-rose-600 dark:text-rose-400">
-                                        • {err}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                              <div>
-                                <label className="mb-1 block text-[11px] text-muted-foreground">
-                                  此账号简介（留空则用通用简介）
-                                </label>
-                                <Textarea
-                                  rows={2}
-                                  value={ov.description ?? ""}
-                                  aria-invalid={Boolean(ov.description?.trim() && accLive?.description.length) || undefined}
-                                  onChange={(e) =>
-                                    updateAccountOverride(acc.id, { description: e.target.value })
-                                  }
-                                  placeholder={description || "跟随通用简介"}
-                                  className={`text-xs ${
-                                    ov.description?.trim() && accLive?.description.length
-                                      ? "border-rose-500 focus-visible:border-rose-500 focus-visible:ring-rose-500/25"
-                                      : ""
-                                  }`}
-                                />
-                                {ov.description?.trim() && accLive && accLive.description.length > 0 && (
-                                  <div className="mt-1 space-y-0.5">
-                                    {accLive.description.map((err, i) => (
-                                      <div key={i} className="text-[10px] text-rose-600 dark:text-rose-400">
-                                        • {err}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                              <div>
-                                <label className="mb-1 block text-[11px] text-muted-foreground">
-                                  此账号标签（留空则用通用标签）
-                                </label>
-                                <Input
-                                  value={ov.tags ?? ""}
-                                  aria-invalid={Boolean(ov.tags?.trim() && accLive?.tags.length) || undefined}
-                                  onChange={(e) => updateAccountOverride(acc.id, { tags: e.target.value })}
-                                  placeholder={tags || "跟随通用标签"}
-                                  className={`h-8 text-xs ${
-                                    ov.tags?.trim() && accLive?.tags.length
-                                      ? "border-rose-500 focus-visible:border-rose-500 focus-visible:ring-rose-500/25"
-                                      : ""
-                                  }`}
-                                />
-                                {ov.tags?.trim() && accLive && accLive.tags.length > 0 && (
-                                  <div className="mt-1 space-y-0.5">
-                                    {accLive.tags.map((err, i) => (
-                                      <div key={i} className="text-[10px] text-rose-600 dark:text-rose-400">
-                                        • {err}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                              {contentType !== "image_note" && (
-                                <div className="space-y-1">
-                                  <div className="text-[11px] text-muted-foreground">此账号专属封面</div>
-                                  <input
-                                    ref={(el) => {
-                                      accountCoverInputRefs.current[acc.id] = el;
-                                    }}
-                                    type="file"
-                                    accept="image/*"
-                                    className="hidden"
-                                    onChange={async (e) => {
-                                      const file = e.target.files?.[0];
-                                      e.target.value = "";
-                                      if (!file) return;
-                                      try {
-                                        const info = await sauApi.intakeMediaFile(file);
-                                        const url = URL.createObjectURL(file);
-                                        updateAccountOverride(acc.id, {
-                                          coverPath: info.path,
-                                          coverName: info.filename,
-                                          coverPreviewUrl: url,
-                                        });
-                                      } catch (err) {
-                                        setError(err instanceof Error ? err.message : String(err));
-                                      }
-                                    }}
-                                  />
-                                  <div className="flex items-center gap-2">
-                                    <Button
-                                      type="button"
-                                      variant="outline"
-                                      size="sm"
-                                      onClick={() =>
-                                        void pickZeroCopyMedia(
-                                          {
-                                            multiple: false,
-                                            title: "选择账号专属封面",
-                                            extensions: ["jpg", "jpeg", "png", "webp"],
-                                            target: "override_cover",
-                                            overrideAccountId: acc.id,
-                                          },
-                                          () => accountCoverInputRefs.current[acc.id]?.click(),
-                                        )
-                                      }
-                                    >
-                                      <ImagePlus className="h-3 w-3" />
-                                      {ov.coverName ? `更换（${ov.coverName}）` : "单独替换封面"}
-                                    </Button>
-                                    {ov.coverPath && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          updateAccountOverride(acc.id, {
-                                            coverPath: undefined,
-                                            coverName: undefined,
-                                            coverPreviewUrl: undefined,
-                                          })
-                                        }
-                                        className="text-[11px] text-muted-foreground hover:text-foreground"
-                                      >
-                                        清除
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          {deliveryMode === "scheduled" && (
-                            <AccountScheduleOverride
-                              common={scheduledAt}
-                              override={ov.scheduledAt}
-                              step5={step5}
-                              onChange={(nextIso) =>
-                                updateAccountOverride(acc.id, { scheduledAt: nextIso })
-                              }
-                            />
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
+            <CardContent className="p-3.5">
+              <PlatformPreviewPanel
+                activeTarget={activeTarget}
+                selectedAccounts={selectedAccounts}
+                policies={policies}
+                contentType={contentType}
+                title={title}
+                shortTitle={shortTitle}
+                description={description}
+                tags={tags}
+                category={category}
+                articleBody={articleBody}
+                articleTheme={articleTheme}
+                noteImages={noteImages}
+                covers={covers}
+                coverPreviewByPath={coverPreviewByPath}
+                accountOverrides={accountOverrides}
+                perAccountValidation={liveValidation.perAccount}
+                executionMode={executionMode}
+                aiDeclaration={aiDeclaration}
+                onSelectAccount={(id) => setActiveTarget(id)}
+              />
             </CardContent>
           </Card>
 
@@ -4593,239 +4878,6 @@ export function PublishComposer({
             </CardContent>
           </Card>
 
-          {/* Platform Effect Preview */}
-          {selectedIds.length > 0 && (
-            <Card>
-              <CardHeader className="pb-2">
-                <button
-                  type="button"
-                  onClick={() => setShowEffectPreview((v) => !v)}
-                  className="flex w-full items-center justify-between text-left"
-                >
-                  <CardTitle className="text-xs">平台效果预览</CardTitle>
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 text-muted-foreground transition-transform ${showEffectPreview ? "rotate-180" : ""}`}
-                  />
-                </button>
-              </CardHeader>
-              {showEffectPreview && (() => {
-                const effId =
-                  previewAccountId && selectedIds.includes(previewAccountId)
-                    ? previewAccountId
-                    : selectedIds[0];
-                const acc = accounts.find((a) => a.id === effId);
-                if (!acc) return null;
-                const ov = accountOverrides[effId] ?? {};
-                const effTitle = ov.title?.trim() || title.trim() || "（未填写标题）";
-                const effDesc = ov.description?.trim() || description.trim();
-                const effTags = ov.tags?.trim() ? parseTagsInput(ov.tags) : parseTagsInput(tags);
-                const pol = policies[acc.platform];
-                const maxTitle = pol?.title_max_chars;
-                const aiSupported = (pol?.ai_declaration_content_types ?? []).includes(contentType);
-                const effCoverUrl =
-                  ov.coverPreviewUrl ||
-                  (ov.coverPath ? coverPreviewByPath[ov.coverPath] : undefined) ||
-                  covers["4:3"]?.previewUrl ||
-                  covers["3:4"]?.previewUrl ||
-                  covers["16:9"]?.previewUrl ||
-                  undefined;
-                return (
-                  <CardContent className="space-y-2.5 pt-0 text-xs">
-                    <div className="flex flex-wrap gap-1">
-                      {selectedIds.map((id) => {
-                        const a = accounts.find((x) => x.id === id);
-                        if (!a) return null;
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            onClick={() => setPreviewAccountId(id)}
-                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] ${
-                              id === effId
-                                ? "border-primary bg-primary/10 font-medium text-foreground"
-                                : "border-border text-muted-foreground hover:text-foreground"
-                            }`}
-                          >
-                            <PlatformIcon platform={a.platform} size="xs" />
-                            <span>{a.display_name}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="space-y-2 rounded-lg border border-border bg-surface-subtle/50 p-2.5">
-                      {contentType === "image_note" ? (
-                        (() => {
-                          const activeSlide = noteImages[previewSlideIdx] ?? noteImages[0];
-                          const isXhs = acc.platform === "xiaohongshu";
-                          const isDy = acc.platform === "douyin";
-                          const isGrid = !isXhs && !isDy && noteImages.length > 1;
-                          return (
-                            <div className="space-y-2">
-                              {isGrid ? (
-                                <div className="grid grid-cols-3 gap-1">
-                                  {noteImages.slice(0, 9).map((im, i) => (
-                                    <div key={`${im.path}-grid-${i}`} className="aspect-square overflow-hidden rounded bg-muted">
-                                      {im.previewUrl && (
-                                        <img src={im.previewUrl} alt={im.name} className="h-full w-full object-cover" />
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : activeSlide ? (
-                                <div className={`relative overflow-hidden rounded-lg border border-border bg-muted ${isXhs ? "aspect-[3/4]" : "aspect-[4/5]"}`}>
-                                  {activeSlide.previewUrl && (
-                                    <img
-                                      src={activeSlide.previewUrl}
-                                      alt={activeSlide.name}
-                                      className="h-full w-full object-cover"
-                                    />
-                                  )}
-                                  {noteImages.length > 1 && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        aria-label="上一张预览"
-                                        onClick={() =>
-                                          setPreviewSlideIdx((i) => (i - 1 + noteImages.length) % noteImages.length)
-                                        }
-                                        className="absolute left-1.5 top-1/2 -translate-y-1/2 rounded-full bg-black/55 p-1 text-white hover:bg-black/75"
-                                      >
-                                        <ArrowLeft className="h-3 w-3" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        aria-label="下一张预览"
-                                        onClick={() =>
-                                          setPreviewSlideIdx((i) => (i + 1) % noteImages.length)
-                                        }
-                                        className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full bg-black/55 p-1 text-white hover:bg-black/75"
-                                      >
-                                        <ArrowRight className="h-3 w-3" />
-                                      </button>
-                                      <div className="absolute bottom-2 left-1/2 flex -translate-x-1/2 gap-1">
-                                        {noteImages.map((_, i) => (
-                                          <span
-                                            key={i}
-                                            className={`h-1.5 rounded-full transition-all ${
-                                              i === previewSlideIdx ? "w-3 bg-white" : "w-1.5 bg-white/55"
-                                            }`}
-                                          />
-                                        ))}
-                                      </div>
-                                    </>
-                                  )}
-                                  {isDy && (
-                                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-2.5 text-white">
-                                      <div className="text-[11px] font-semibold">@{acc.display_name}</div>
-                                      <div className="line-clamp-2 text-[10px] opacity-90">{effTitle}</div>
-                                    </div>
-                                  )}
-                                </div>
-                              ) : effCoverUrl ? (
-                                <img
-                                  src={effCoverUrl}
-                                  alt="预览封面"
-                                  className="h-24 w-full rounded border border-border object-cover"
-                                />
-                              ) : null}
-                              {!isDy && (
-                                <>
-                                  <div className="font-medium text-foreground">{effTitle}</div>
-                                  {effDesc && (
-                                    <p className="line-clamp-3 whitespace-pre-wrap text-[11px] text-muted-foreground">{effDesc}</p>
-                                  )}
-                                </>
-                              )}
-                            </div>
-                          );
-                        })()
-                      ) : contentType === "article" ? (
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between border-b border-border/60 pb-1.5 text-[10px] text-muted-foreground">
-                            <span className="font-medium text-foreground">
-                              {acc.platform === "wechat"
-                                ? "微信公众号文章样式"
-                                : acc.platform === "zhihu"
-                                  ? "知乎专栏样式"
-                                  : acc.platform === "xueqiu"
-                                    ? "雪球长文样式"
-                                    : `${PLATFORM_LABELS[acc.platform] ?? acc.platform}文章样式`}
-                            </span>
-                            <span>主题：{articleTheme}</span>
-                          </div>
-                          {effCoverUrl && (
-                            <img
-                              src={effCoverUrl}
-                              alt="文章头图预览"
-                              className="h-20 w-full rounded border border-border object-cover"
-                            />
-                          )}
-                          <div className="font-semibold text-foreground">{effTitle}</div>
-                          <div className="max-h-56 overflow-y-auto rounded border border-border/60 bg-background p-2">
-                            <MarkdownPreview
-                              content={articleBody || "（正文为空）"}
-                              theme={articleTheme}
-                            />
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          {effCoverUrl && (
-                            <img
-                              src={effCoverUrl}
-                              alt="预览封面"
-                              className="h-24 w-full rounded border border-border object-cover"
-                            />
-                          )}
-                          <div className="font-medium text-foreground">{effTitle}</div>
-                          {maxTitle && (
-                            <div className={`text-[10px] ${effTitle.length > maxTitle ? "text-rose-600" : "text-muted-foreground"}`}>
-                              标题长度：{effTitle.length} / {maxTitle}
-                            </div>
-                          )}
-                          {effDesc && (
-                            <p className="line-clamp-3 text-[11px] text-muted-foreground">{effDesc}</p>
-                          )}
-                        </>
-                      )}
-                      {contentType !== "video" && maxTitle && (
-                        <div className={`text-[10px] ${effTitle.length > maxTitle ? "text-rose-600" : "text-muted-foreground"}`}>
-                          标题长度：{effTitle.length} / {maxTitle}
-                        </div>
-                      )}
-                      {effTags.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
-                          {effTags.map((t) => (
-                            <span key={t} className="text-[10px] text-sky-700 dark:text-sky-300">
-                              #{t}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      <div className="flex flex-wrap gap-1 border-t border-border/60 pt-1.5">
-                        {executionMode === "dry_run" && (
-                          <Badge variant="secondary" className="text-[10px]">
-                            模拟演练
-                          </Badge>
-                        )}
-                        {aiDeclaration && (
-                          <Badge variant={aiSupported ? "secondary" : "warning"} className="text-[10px]">
-                            {aiSupported ? "AI 声明自动" : "AI 声明不支持"}
-                          </Badge>
-                        )}
-                        {ov.coverPath && (
-                          <Badge variant="info" className="text-[10px]">
-                            账号专属封面
-                          </Badge>
-                        )}
-                      </div>
-                    </div>
-                  </CardContent>
-                );
-              })()}
-            </Card>
-          )}
-
           {/* Inline preflight summary */}
           {preflight && (
             <Card>
@@ -4881,13 +4933,6 @@ export function PublishComposer({
           )}
 
           {platformStatus?.enabled && (() => {
-            const selectedPlatforms = Array.from(
-              new Set(
-                selectedIds
-                  .map((id) => accounts.find((a) => a.id === id)?.platform)
-                  .filter((p): p is string => Boolean(p)),
-              ),
-            );
             const flagged = selectedPlatforms
               .map((p) => platformStatus.platforms?.[p])
               .filter(
@@ -4948,16 +4993,18 @@ export function PublishComposer({
             {liveValidation.affectedAccountCount > 0 ? (
               <>
                 <span>·</span>
-                <span
+                <button
+                  type="button"
+                  onClick={jumpToNextIssue}
                   title={liveValidation.allErrors.join("；")}
-                  className="inline-flex max-w-[360px] items-center gap-1 truncate text-rose-600 dark:text-rose-400"
+                  className="inline-flex max-w-[360px] items-center gap-1 truncate text-rose-600 hover:underline dark:text-rose-400"
                 >
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">
                     有 {liveValidation.affectedAccountCount} 个账号需修复
                     {liveValidation.allErrors[0] ? ` · ${liveValidation.allErrors[0]}` : ""}
                   </span>
-                </span>
+                </button>
               </>
             ) : (
               preflight && (
@@ -5190,6 +5237,43 @@ export function PublishComposer({
         </div>
       )}
 
+      <AccountPickerDialog
+        open={showAccountPicker}
+        onClose={() => setShowAccountPicker(false)}
+        accounts={accounts}
+        groups={groups}
+        policies={policies}
+        contentType={contentType}
+        selectedIds={selectedIds}
+        supportsContentType={supportsContentType}
+        onOpenAddAccount={() => setShowAddAccount(true)}
+        onCommit={(nextIds) => {
+          setSelectedIds(nextIds);
+          setSelectedGroupIds((prev) => pruneSelectedGroups(nextIds, prev, contentType));
+          if (activeTarget !== "__common__" && !nextIds.includes(activeTarget)) {
+            setActiveTarget("__common__");
+          }
+          invalidatePreflight();
+        }}
+      />
+
+      <Dialog
+        open={showAiConfigDialog}
+        onClose={() => setShowAiConfigDialog(false)}
+        title="配置 AI 智能优化模型（OpenAI 兼容协议）"
+        description="默认适配 DeepSeek，也支持任意兼容 /chat/completions 的 Base URL 与 API Key；未配置时自动使用本地规则引擎精简。"
+        maxWidthClass="max-w-xl"
+      >
+        <AiProviderConfigCard
+          compact
+          providers={providers}
+          onSaved={() => {
+            onRefreshProviders?.();
+            setNotice("已保存 AI 模型配置");
+          }}
+        />
+      </Dialog>
+
       <AddAccountDialog
         open={showAddAccount}
         onClose={() => setShowAddAccount(false)}
@@ -5313,6 +5397,7 @@ export function PublishComposer({
         templates={templates}
         groups={groups}
         defaultContentType={contentType}
+        categoryPresets={allTemplateCategoryPresets}
         onRefreshTemplates={onRefreshTemplates}
         onApply={(tpl) => applyTemplate(tpl)}
         applyLabel="一键套用"

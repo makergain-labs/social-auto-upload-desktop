@@ -6,9 +6,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.security import generate_token
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.security import generate_token
 
 
 def test_media_intake_inspect_and_cors_header(tmp_path: Path) -> None:

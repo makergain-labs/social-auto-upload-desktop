@@ -252,7 +252,7 @@ export interface LoginSessionInfo {
   updated_at: string;
   expires_at?: string | null;
   timeout_seconds: number;
-  login_mode?: "standard" | "clean_native";
+  login_mode?: "standard" | "clean_native" | "in_app_qr" | "terminal_fallback";
   qr_data_url?: string | null;
   qr_updated_at?: string | null;
   error_code?: string | null;
@@ -276,17 +276,26 @@ export function getLoginSessionHeadline(
 ): string {
   switch (session.status) {
     case "starting":
-      return session.platform === "bilibili" ? "正在启动 B 站登录终端..." : "正在启动登录浏览器...";
+      if (session.platform === "bilibili") {
+        return session.login_mode === "terminal_fallback"
+          ? "正在打开 B 站终端登录..."
+          : "正在获取 B 站登录二维码...";
+      }
+      return "正在打开登录窗口...";
     case "closing":
-      return "正在关闭登录浏览器...";
+      return "正在关闭登录窗口...";
     case "verifying":
-      return "已检测到登录，正在保存并核验...";
+      return "已登录，正在保存...";
     case "cancelling":
       return "正在取消登录...";
     default:
-      if (session.login_mode === "clean_native") return "等待在原生浏览器中登录";
-      if (session.platform === "bilibili") return "等待 B 站扫码登录中";
-      return "等待扫码 / 网页登录中";
+      if (session.login_mode === "clean_native") return "请在打开的浏览器中登录";
+      if (session.platform === "bilibili") {
+        return session.login_mode === "terminal_fallback"
+          ? "请在终端完成 B 站登录"
+          : "请用 B 站 App 扫码登录";
+      }
+      return "请扫码或在窗口中登录";
   }
 }
 
@@ -294,26 +303,81 @@ export function getLoginSessionGuidance(
   session: Pick<LoginSessionInfo, "status" | "login_mode" | "platform" | "can_complete">,
 ): string {
   if (session.status === "cancelling") {
-    return "正在结束本次登录并关闭相关窗口，请稍候。";
+    return "正在关闭相关窗口，请稍候。";
   }
-  if (session.login_mode === "clean_native") {
-    if (session.status === "closing" || session.status === "verifying") {
-      return "正在退出原生浏览器并核验登录态，请稍候，无需其他操作。";
-    }
-    return session.can_complete
-      ? "在原生浏览器完成登录后，请点下方「我已完成登录，立即核验」（系统会自动关闭浏览器并保存登录态），也可手动关闭浏览器窗口触发自动核验。"
-      : "在原生浏览器完成登录后，请手动关闭浏览器窗口，关闭后系统会自动核验并保存登录态。";
-  }
-  if (session.platform === "bilibili") {
-    if (session.status === "verifying") {
-      return "系统正在保存并核验 B 站登录态，请稍候，无需手动操作。";
-    }
-    return "使用 B 站 App 扫码确认后，系统会自动识别并保存登录态，完成前请勿关闭登录终端。";
+  if (session.status === "closing") {
+    return "请稍候，马上保存登录信息。";
   }
   if (session.status === "verifying") {
-    return "系统正在自动保存登录态并关闭浏览器窗口，请稍候，无需手动操作。";
+    return "请稍候，无需其他操作。";
   }
-  return "完成扫码或账号登录后请稍候几秒，系统会自动识别、保存登录态并自动关闭浏览器窗口，期间请勿手动关闭浏览器。";
+  if (session.login_mode === "clean_native") {
+    return "为降低风控，此平台使用独立浏览器登录。";
+  }
+  if (session.platform === "bilibili") {
+    return session.login_mode === "terminal_fallback"
+      ? "请在弹出的终端中选择扫码或其他登录方式，完成后会自动保存。"
+      : "直接用 B 站 App 扫描下方二维码，过期会自动刷新，确认后自动保存。";
+  }
+  return "登录成功后稍等几秒，系统会自动保存并关闭窗口。";
+}
+
+export function getLoginSessionCaution(
+  session: Pick<LoginSessionInfo, "status" | "login_mode" | "platform" | "can_complete">,
+): string | null {
+  if (session.status !== "starting" && session.status !== "waiting_human") {
+    return null;
+  }
+  if (session.login_mode === "clean_native") {
+    return session.can_complete
+      ? "登录完成后，请点「我已登录」或手动关闭浏览器窗口"
+      : "登录完成后，请手动关闭浏览器窗口以保存登录";
+  }
+  if (session.platform === "bilibili") {
+    return session.login_mode === "terminal_fallback" ? "登录完成前，请勿关闭登录终端" : null;
+  }
+  return "登录完成前，请勿手动关闭登录窗口";
+}
+
+const ROUTINE_WAITING_HUMAN_PATTERNS: RegExp[] = [
+  /^已启动\s*B\s*站.*登录终端/,
+  /二维码已就绪/,
+  /^正在打开.+登录窗口/,
+  /^请在(?:弹出的|打开的)?.*(?:登录|浏览器)窗口.*完成(?:扫码|微信扫码|账号登录|登录)/,
+];
+
+const SIMPLIFIED_DETAIL_RULES: Array<[RegExp, string]> = [
+  [/二维码已失效且自动刷新提取失败/, "二维码已失效，请点「唤起登录窗口」在浏览器中扫码"],
+  [/未检测到微博二维码元素/, "未获取到二维码，请点「唤起登录窗口」在浏览器中扫码"],
+  [/未能读取最新小红书二维码/, "未能更新二维码，请点「唤起登录窗口」在浏览器中扫码"],
+  [/B 站二维码尺寸超出内联显示上限/, "请查看弹出的图片窗口扫码"],
+  [/B 站二维码已移除，正在等待重新生成/, "二维码正在重新生成，请稍候..."],
+];
+
+export function getLoginSessionDetail(
+  session: Pick<LoginSessionInfo, "status" | "login_mode" | "platform" | "message">,
+): string | null {
+  if (session.status !== "waiting_human") return null;
+  if (session.login_mode === "clean_native") return null;
+  const message = session.message?.trim();
+  if (!message) return null;
+  if (ROUTINE_WAITING_HUMAN_PATTERNS.some((pattern) => pattern.test(message))) {
+    return null;
+  }
+  for (const [pattern, replacement] of SIMPLIFIED_DETAIL_RULES) {
+    if (pattern.test(message)) {
+      return replacement;
+    }
+  }
+  const normalize = (text: string) => text.replace(/[\s。…!！.,，]+$/g, "").trim();
+  const normalized = normalize(message);
+  if (
+    normalized === normalize(getLoginSessionHeadline(session)) ||
+    normalized === normalize(getLoginSessionGuidance(session))
+  ) {
+    return null;
+  }
+  return message;
 }
 
 export function mergeLoginSession(
@@ -564,7 +628,61 @@ export interface AIProvider {
   base_url: string;
   model: string;
   keychain_ref: string;
+  has_api_key?: boolean;
+  api_key_masked?: string | null;
   enabled: boolean;
+}
+
+export interface AIProviderUpsertInput {
+  id?: string;
+  name: string;
+  kind: string;
+  base_url?: string;
+  model?: string;
+  keychain_ref?: string;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+  enabled?: boolean;
+}
+
+export interface AIProviderTestResponse {
+  ok: boolean;
+  message: string;
+  latency_ms?: number | null;
+  model: string;
+}
+
+export interface AIOptimizePublishRequest {
+  content_type: ContentType;
+  scope: "all" | "account";
+  mode?: "auto" | "ai" | "rule";
+  polish_common?: boolean;
+  provider_id?: string | null;
+  title: string;
+  short_title?: string;
+  description: string;
+  tags: string[];
+  category?: string;
+  platforms: string[];
+}
+
+export interface AIOptimizePlatformSuggestion {
+  title?: string | null;
+  short_title?: string | null;
+  description?: string | null;
+  tags?: string[] | null;
+  category?: string | null;
+  reason?: string;
+  changes?: string[];
+}
+
+export interface AIOptimizePublishResponse {
+  used_engine: "ai" | "rule";
+  provider_name?: string | null;
+  model?: string | null;
+  fallback_reason?: string | null;
+  common?: AIOptimizePlatformSuggestion | null;
+  by_platform: Record<string, AIOptimizePlatformSuggestion>;
 }
 
 export interface EngineManifest {
@@ -1110,7 +1228,7 @@ export const sauApi = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "sau-desktop-logs.zip";
+    a.download = "sadou-logs.zip";
     a.click();
     URL.revokeObjectURL(url);
   },
@@ -1141,10 +1259,17 @@ export const sauApi = {
       `/api/v1/accounts/${id}/login`,
       { method: "POST" },
     ),
-  startAccountLogin: (id: string, timeoutSeconds = 1200) =>
+  startAccountLogin: (
+    id: string,
+    timeoutSeconds = 1200,
+    loginMode?: "auto" | "terminal_fallback",
+  ) =>
     apiRequest<LoginSessionInfo>(`/api/v1/accounts/${id}/login/start`, {
       method: "POST",
-      body: JSON.stringify({ timeout_seconds: timeoutSeconds }),
+      body: JSON.stringify({
+        timeout_seconds: timeoutSeconds,
+        ...(loginMode ? { login_mode: loginMode } : {}),
+      }),
     }),
   getAccountLoginStatus: (id: string) =>
     apiRequest<LoginSessionInfo>(`/api/v1/accounts/${id}/login/status`),
@@ -1415,8 +1540,22 @@ export const sauApi = {
       method: "DELETE",
     }),
   listAIProviders: () => apiRequest<AIProvider[]>("/api/v1/ai-providers"),
-  upsertAIProvider: (body: Partial<AIProvider> & { name: string; kind: string }) =>
+  upsertAIProvider: (body: AIProviderUpsertInput) =>
     apiRequest<AIProvider>("/api/v1/ai-providers", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteAIProvider: (providerId: string) =>
+    apiRequest<{ ok: boolean; id: string }>(`/api/v1/ai-providers/${encodeURIComponent(providerId)}`, {
+      method: "DELETE",
+    }),
+  testAIProvider: (body: { provider_id?: string; base_url?: string; model?: string; api_key?: string }) =>
+    apiRequest<AIProviderTestResponse>("/api/v1/ai-providers/test", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  optimizePublish: (body: AIOptimizePublishRequest) =>
+    apiRequest<AIOptimizePublishResponse>("/api/v1/ai/optimize-publish", {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -1775,6 +1914,7 @@ export interface PlatformPolicyItem {
   supports_draft?: boolean;
   draft_content_types?: ContentType[];
   ai_declaration_content_types?: ContentType[];
+  ai_declaration_support?: "supported" | "unsupported" | "unknown";
   supports_channel_name?: boolean;
   supports_paid_promotion?: boolean;
   supports_publish_draft?: boolean;

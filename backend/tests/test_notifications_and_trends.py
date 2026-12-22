@@ -5,10 +5,10 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.notifier import Notifier, detect_webhook_kind
-from sau_desktop.security import generate_token
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.notifier import Notifier, detect_webhook_kind
+from sadou.security import generate_token
 
 
 def test_detect_webhook_kind_zero_ak_sk_services() -> None:
@@ -39,7 +39,7 @@ def test_multi_webhook_dispatch_and_single_master_behavior(tmp_path: Path, monke
         captured.append((req.full_url, json.loads(req.data.decode("utf-8"))))
         return _FakeResp()
 
-    monkeypatch.setattr("sau_desktop.notifier.urllib.request.urlopen", _fake_urlopen)
+    monkeypatch.setattr("sadou.notifier.urllib.request.urlopen", _fake_urlopen)
 
     settings = Settings(home_dir=tmp_path / "sau", port=17870)
     token = generate_token()

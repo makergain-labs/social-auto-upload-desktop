@@ -23,6 +23,7 @@
   --secondary-foreground: oklch(0.21 0.025 268);
   --muted: oklch(0.962 0.005 260);
   --muted-foreground: oklch(0.51 0.015 264);
+  --placeholder: oklch(0.80 0.006 264);
   --accent: oklch(0.955 0.01 265);
   --accent-foreground: oklch(0.19 0.02 268);
   --destructive: oklch(0.577 0.245 27.325);
@@ -48,6 +49,7 @@
   --secondary-foreground: oklch(0.965 0.005 260);
   --muted: oklch(0.22 0.02 268);
   --muted-foreground: oklch(0.69 0.015 264);
+  --placeholder: oklch(0.47 0.014 266);
   --accent: oklch(0.24 0.025 268);
   --accent-foreground: oklch(0.97 0.005 260);
   --destructive: oklch(0.65 0.22 25);
@@ -74,6 +76,7 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-placeholder: var(--placeholder);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -102,6 +105,10 @@
   }
   button {
     cursor: pointer;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--placeholder);
   }
 }
 

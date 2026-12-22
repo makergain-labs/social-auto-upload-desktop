@@ -11,18 +11,18 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from sau_desktop.adapters.base import EventCallback, RunnerResult
-from sau_desktop.app import create_app
-from sau_desktop.browser import check_chrome_profile_compatibility, read_chromium_singleton_pid
-from sau_desktop.config import Settings
-from sau_desktop.protocol import (
+from sadou.adapters.base import EventCallback, RunnerResult
+from sadou.app import create_app
+from sadou.browser import check_chrome_profile_compatibility, read_chromium_singleton_pid
+from sadou.config import Settings
+from sadou.protocol import (
     RunnerRequest,
     make_receipt_event,
     make_waiting_human_event,
 )
-from sau_desktop.security import generate_token
-from sau_desktop.service import ControlPlaneService
-from sau_desktop.upstream_bridge import VENDORED_SAU_DIR
+from sadou.security import generate_token
+from sadou.service import ControlPlaneService
+from sadou.upstream_bridge import VENDORED_SAU_DIR
 
 
 def _load_browser_hook(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -155,7 +155,7 @@ def test_resolve_login_wait_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
 
 def test_clear_account_session_removes_browser_profile_dir(tmp_path: Path) -> None:
-    from sau_desktop.db import Database
+    from sadou.db import Database
 
     settings = Settings(home_dir=tmp_path / "sau", port=17899)
     db = Database(settings.db_path)
@@ -328,8 +328,8 @@ def test_login_qrcode_emits_inline_data_url_and_deduplicates(
 def test_clean_native_login_and_qr_transcript_redaction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from sau_desktop.browser import BrowserInfo
-    from sau_desktop.login_sessions import _format_transcript
+    from sadou.browser import BrowserInfo
+    from sadou.login_sessions import _format_transcript
 
     # Raw base64 QR data URL must never leak into persisted log transcripts.
     transcript = _format_transcript(
@@ -403,7 +403,7 @@ def test_clean_native_login_and_qr_transcript_redaction(
             return RunnerResult(exit_code=0, saw_receipt=True, saw_error=False)
 
     monkeypatch.setattr(
-        "sau_desktop.login_sessions.detect_preferred_browser",
+        "sadou.login_sessions.detect_preferred_browser",
         lambda: BrowserInfo(kind="chrome", name="Google Chrome", executable_path="/fake/chrome"),
     )
 
@@ -472,7 +472,7 @@ def test_clean_native_login_and_qr_transcript_redaction(
 
 
 def test_a1_unique_profile_dirs_no_case_collision_or_delete_reuse(tmp_path: Path) -> None:
-    from sau_desktop.db import Database
+    from sadou.db import Database
 
     settings = Settings(home_dir=tmp_path / "sau", port=17901)
     db = Database(settings.db_path)
@@ -554,8 +554,8 @@ def test_a3_terminal_qr_suppressed_and_auth_screenshots_excluded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     from datetime import datetime, timezone
-    from sau_desktop.db import Database
-    from sau_desktop.logging_store import export_logs_zip
+    from sadou.db import Database
+    from sadou.logging_store import export_logs_zip
 
     monkeypatch.setenv("SAU_DESKTOP_EVENTS", "1")
     if str(VENDORED_SAU_DIR) not in sys.path:
@@ -643,8 +643,8 @@ def test_a3_terminal_qr_suppressed_and_auth_screenshots_excluded(
 
 
 def test_b1_b2_auth_proxy_rejected_and_strict_clean_login_verify(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from sau_desktop.login_sessions import validate_clean_native_proxy
-    from sau_desktop.sau_runner import _evaluate_clean_login_auth
+    from sadou.login_sessions import validate_clean_native_proxy
+    from sadou.sau_runner import _evaluate_clean_login_auth
 
     with pytest.raises(ValueError, match="用户名/密码"):
         validate_clean_native_proxy("http://user:pass@127.0.0.1:7890")
@@ -707,7 +707,7 @@ def test_b1_b2_auth_proxy_rejected_and_strict_clean_login_verify(tmp_path: Path,
 
 
 def test_b2_identity_uid_change_pauses_jobs_instead_of_overwriting(tmp_path: Path) -> None:
-    from sau_desktop.db import Database
+    from sadou.db import Database
 
     settings = Settings(home_dir=tmp_path / "sau", port=17904)
     db = Database(settings.db_path)
@@ -748,7 +748,7 @@ def test_b2_identity_uid_change_pauses_jobs_instead_of_overwriting(tmp_path: Pat
 
 def test_b4_sau_adapter_streams_large_qr_events_without_64k_crash(tmp_path: Path) -> None:
     import base64
-    from sau_desktop.adapters.sau_adapter import SauAdapter
+    from sadou.adapters.sau_adapter import SauAdapter
 
     script = tmp_path / "emit_qr.py"
     script.write_text(
@@ -858,10 +858,10 @@ def test_b6_secondary_context_is_isolated_ephemeral_and_migration_marker(
 
 
 def test_round1_blocker01_shared_profile_blocked_at_every_gate(tmp_path: Path) -> None:
-    from sau_desktop.db import Database
-    from sau_desktop.events import EventBus
-    from sau_desktop.login_sessions import LoginSessionManager
-    from sau_desktop.adapters.sau_adapter import SauAdapter
+    from sadou.db import Database
+    from sadou.events import EventBus
+    from sadou.login_sessions import LoginSessionManager
+    from sadou.adapters.sau_adapter import SauAdapter
 
     settings = Settings(home_dir=tmp_path / "sau", port=17910)
     db = Database(settings.db_path)
@@ -916,9 +916,9 @@ def test_round1_blocker01_shared_profile_blocked_at_every_gate(tmp_path: Path) -
 
 
 def test_round1_blocker02_login_freezes_account_and_pauses_jobs_until_verified(tmp_path: Path) -> None:
-    from sau_desktop.db import Database
-    from sau_desktop.events import EventBus
-    from sau_desktop.login_sessions import LoginSessionManager
+    from sadou.db import Database
+    from sadou.events import EventBus
+    from sadou.login_sessions import LoginSessionManager
 
     settings = Settings(home_dir=tmp_path / "sau", port=17911)
     db = Database(settings.db_path)
@@ -991,7 +991,7 @@ def test_round1_blocker02_login_freezes_account_and_pauses_jobs_until_verified(t
 
 
 def test_round1_blocker03_missing_uid_and_silent_overwrite_blocked(tmp_path: Path) -> None:
-    from sau_desktop.db import Database
+    from sadou.db import Database
 
     settings = Settings(home_dir=tmp_path / "sau", port=17912)
     db = Database(settings.db_path)
@@ -1036,18 +1036,18 @@ def test_round1_high07_09_11_13_15_and_medium_regressions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import base64
-    from sau_desktop.account_locks import AccountLockManager
-    from sau_desktop.browser import BrowserInfo
-    from sau_desktop.db import Database
-    from sau_desktop.events import EventBus
-    from sau_desktop.login_sessions import (
+    from sadou.account_locks import AccountLockManager
+    from sadou.browser import BrowserInfo
+    from sadou.db import Database
+    from sadou.events import EventBus
+    from sadou.login_sessions import (
         LoginSessionManager,
         _terminate_native_chrome,
         validate_clean_native_proxy,
     )
-    from sau_desktop.protocol import make_error_event, parse_runner_event
-    from sau_desktop.sau_runner import _parse_proxy_for_playwright
-    from sau_desktop.upstream_bridge import _build_env
+    from sadou.protocol import make_error_event, parse_runner_event
+    from sadou.sau_runner import _parse_proxy_for_playwright
+    from sadou.upstream_bridge import _build_env
 
     # IPv6 proxy formatting (HIGH 15 / MEDIUM 24)
     assert validate_clean_native_proxy("http://[::1]:7890") == "http://[::1]:7890"
@@ -1080,12 +1080,12 @@ def test_round1_high07_09_11_13_15_and_medium_regressions(
         locks = AccountLockManager()
         yt = svc.create_account(platform="youtube", display_name="YT权限")
         monkeypatch.setattr(
-            "sau_desktop.login_sessions.detect_preferred_browser",
+            "sadou.login_sessions.detect_preferred_browser",
             lambda: BrowserInfo(kind="chrome", name="Google Chrome", executable_path="/fake/chrome"),
         )
         mgr = LoginSessionManager(service=svc, adapter=_FakeAsyncLoginAdapter(), event_bus=EventBus(), account_locks=locks)
         monkeypatch.setattr(
-            "sau_desktop.login_sessions.build_clean_native_chrome_args",
+            "sadou.login_sessions.build_clean_native_chrome_args",
             lambda *a, **kw: (_ for _ in ()).throw(PermissionError("denied")),
         )
 
@@ -1101,7 +1101,7 @@ def test_round1_high07_09_11_13_15_and_medium_regressions(
 
         # Restore build args and verify receipt followed by error yields failed (MEDIUM 21)
         monkeypatch.setattr(
-            "sau_desktop.login_sessions.build_clean_native_chrome_args",
+            "sadou.login_sessions.build_clean_native_chrome_args",
             lambda exe, bp, url, proxy_url=None: [exe, f"--user-data-dir={bp}", url],
         )
         # Re-test receipt followed by error yields failed (MEDIUM 21)
@@ -1204,11 +1204,11 @@ def test_round2_blockers_b01_to_b05_and_high_regressions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import hashlib
-    from sau_desktop.db import Database
-    from sau_desktop.events import EventBus
-    from sau_desktop.login_sessions import LoginSessionManager
-    from sau_desktop.logging_store import export_logs_zip
-    from sau_desktop.upstream_bridge import _build_env
+    from sadou.db import Database
+    from sadou.events import EventBus
+    from sadou.login_sessions import LoginSessionManager
+    from sadou.logging_store import export_logs_zip
+    from sadou.upstream_bridge import _build_env
     from datetime import datetime, timezone
     import io, zipfile
 
@@ -1272,7 +1272,7 @@ def test_round2_blockers_b01_to_b05_and_high_regressions(
             }),
             encoding="utf-8",
         )
-        from sau_desktop.service import _extract_identity_from_profile
+        from sadou.service import _extract_identity_from_profile
         assert _extract_identity_from_profile("instagram", Path(ig["profile_dir"]))["platform_uid"] == "IG_LIVE_B"
 
         # B03: concurrent manual rebind during login rejects auto-resume
@@ -1379,7 +1379,7 @@ def test_round2_blockers_b01_to_b05_and_high_regressions(
         assert "YT_PROXY" not in clean_env
 
         # N01: Windows manual-close clean-native login waits for natural proc exit
-        from sau_desktop.browser import BrowserInfo
+        from sadou.browser import BrowserInfo
         import os as _real_os
 
         class _FakeNtOS:
@@ -1388,13 +1388,13 @@ def test_round2_blockers_b01_to_b05_and_high_regressions(
             def __getattr__(self, key: str):
                 return getattr(_real_os, key)
 
-        monkeypatch.setattr("sau_desktop.login_sessions.os", _FakeNtOS())
+        monkeypatch.setattr("sadou.login_sessions.os", _FakeNtOS())
         monkeypatch.setattr(
-            "sau_desktop.login_sessions.detect_preferred_browser",
+            "sadou.login_sessions.detect_preferred_browser",
             lambda: BrowserInfo(kind="chrome", name="Google Chrome", executable_path="C:/chrome.exe"),
         )
         monkeypatch.setattr(
-            "sau_desktop.login_sessions.build_clean_native_chrome_args",
+            "sadou.login_sessions.build_clean_native_chrome_args",
             lambda exe, bp, url, proxy_url=None: [exe, f"--user-data-dir={bp}", url],
         )
 
@@ -1442,15 +1442,15 @@ def test_round2_blockers_b01_to_b05_and_high_regressions(
 
 def test_round3_release_gate_regressions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from fastapi.testclient import TestClient
-    from sau_desktop.account_locks import AccountLockManager
-    from sau_desktop.adapters.base import EngineAdapter, RunnerResult
-    from sau_desktop.app import create_app
-    from sau_desktop.db import Database
-    from sau_desktop.events import EventBus
-    from sau_desktop.login_sessions import LoginSessionManager
-    from sau_desktop.protocol import make_receipt_event
-    from sau_desktop.scheduler import JobScheduler
-    from sau_desktop.security import generate_token
+    from sadou.account_locks import AccountLockManager
+    from sadou.adapters.base import EngineAdapter, RunnerResult
+    from sadou.app import create_app
+    from sadou.db import Database
+    from sadou.events import EventBus
+    from sadou.login_sessions import LoginSessionManager
+    from sadou.protocol import make_receipt_event
+    from sadou.scheduler import JobScheduler
+    from sadou.security import generate_token
 
     if str(VENDORED_SAU_DIR) not in sys.path:
         sys.path.insert(0, str(VENDORED_SAU_DIR))
@@ -1530,7 +1530,7 @@ def test_round3_release_gate_regressions(tmp_path: Path, monkeypatch: pytest.Mon
         assert not creds.get("oauth2_access_token")
 
         # 5. R3-H05 / R3-M02: _reap_retained_lease keeps lease while alive/locked, releases once clear.
-        from sau_desktop.account_locks import AccountBusyError
+        from sadou.account_locks import AccountBusyError
 
         locks = AccountLockManager()
         lease = locks.try_acquire(
@@ -1543,8 +1543,8 @@ def test_round3_release_gate_regressions(tmp_path: Path, monkeypatch: pytest.Mon
         mgr = LoginSessionManager(service=svc, adapter=None, event_bus=EventBus(), account_locks=locks)
         bp = Path(x_acc["profile_dir"]) / "browser_profile"
         mgr._retained_leases[x_acc["id"]] = (999999, bp, lease)
-        monkeypatch.setattr("sau_desktop.login_sessions._is_pgid_alive", lambda _pgid: True)
-        monkeypatch.setattr("sau_desktop.login_sessions.is_chromium_profile_locked", lambda _p: False)
+        monkeypatch.setattr("sadou.login_sessions._is_pgid_alive", lambda _pgid: True)
+        monkeypatch.setattr("sadou.login_sessions.is_chromium_profile_locked", lambda _p: False)
         assert mgr._reap_retained_lease(x_acc["id"]) is False
         assert x_acc["id"] in mgr._retained_leases
         with pytest.raises(AccountBusyError):
@@ -1555,10 +1555,10 @@ def test_round3_release_gate_regressions(tmp_path: Path, monkeypatch: pytest.Mon
                 owner_id="pub_r4",
                 label="r4 pub",
             )
-        monkeypatch.setattr("sau_desktop.login_sessions._is_pgid_alive", lambda _pgid: False)
-        monkeypatch.setattr("sau_desktop.login_sessions.is_chromium_profile_locked", lambda _p: True)
+        monkeypatch.setattr("sadou.login_sessions._is_pgid_alive", lambda _pgid: False)
+        monkeypatch.setattr("sadou.login_sessions.is_chromium_profile_locked", lambda _p: True)
         assert mgr._reap_retained_lease(x_acc["id"]) is False
-        monkeypatch.setattr("sau_desktop.login_sessions.is_chromium_profile_locked", lambda _p: False)
+        monkeypatch.setattr("sadou.login_sessions.is_chromium_profile_locked", lambda _p: False)
         assert mgr._reap_retained_lease(x_acc["id"]) is True
         assert x_acc["id"] not in mgr._retained_leases
         reacquired = locks.try_acquire(
@@ -1573,7 +1573,7 @@ def test_round3_release_gate_regressions(tmp_path: Path, monkeypatch: pytest.Mon
         # 6. R3-M09: Bilibili invalid PNG (fake header+trailer, no valid CRC/IHDR/IDAT/IEND) is rejected.
         import struct
         import zlib
-        from sau_desktop.sau_runner import _is_valid_png_bytes
+        from sadou.sau_runner import _is_valid_png_bytes
 
         fake_png = b"\x89PNG\r\n\x1a\n" + (b"FAKE" * 16) + b"\x00\x00\x00\x00IEND\xaeB`\x82"
         assert _is_valid_png_bytes(fake_png) is False
@@ -1595,7 +1595,7 @@ def test_round3_release_gate_regressions(tmp_path: Path, monkeypatch: pytest.Mon
         db.close()
 
     # 7. R3-H11: scheduler must NOT commit SUCCESS when receipt is followed by exit_code=1 / saw_error=True.
-    from sau_desktop.state_machine import JobStatus
+    from sadou.state_machine import JobStatus
 
     db2 = Database(tmp_path / "r4_sched.db")
     db2.init_schema()
@@ -1644,10 +1644,10 @@ def test_round3_release_gate_regressions(tmp_path: Path, monkeypatch: pytest.Mon
 
 def test_kuaishou_error_classification_schedule_and_ai_declaration(tmp_path: Path) -> None:
     from datetime import datetime, timedelta, timezone
-    from sau_desktop.policies import validate_publish_payload
-    from sau_desktop.protocol import RunnerRequest
-    from sau_desktop.sau_runner import _classify_upstream_error
-    from sau_desktop.upstream_bridge import build_upstream_command
+    from sadou.policies import validate_publish_payload
+    from sadou.protocol import RunnerRequest
+    from sadou.sau_runner import _classify_upstream_error
+    from sadou.upstream_bridge import build_upstream_command
 
     # 1. Benign "cookie 有效" INFO/SUCCESS lines must NOT turn a ValueError into auth_required.
     lines = [
@@ -1723,15 +1723,15 @@ def test_manual_browser_open_all_platforms_and_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from fastapi.testclient import TestClient
-    from sau_desktop.account_locks import AccountBusyError, AccountLockManager
-    from sau_desktop.app import create_app
-    from sau_desktop.browser import BrowserInfo
-    from sau_desktop.browser_sessions import PLATFORM_CREATOR_URLS, ManualBrowserSessionManager
-    from sau_desktop.db import Database
-    from sau_desktop.events import EventBus
-    from sau_desktop.policies import PLATFORM_POLICIES
-    from sau_desktop.sau_runner import _load_cookies_for_profile_seed
-    from sau_desktop.security import generate_token
+    from sadou.account_locks import AccountBusyError, AccountLockManager
+    from sadou.app import create_app
+    from sadou.browser import BrowserInfo
+    from sadou.browser_sessions import PLATFORM_CREATOR_URLS, ManualBrowserSessionManager
+    from sadou.db import Database
+    from sadou.events import EventBus
+    from sadou.policies import PLATFORM_POLICIES
+    from sadou.sau_runner import _load_cookies_for_profile_seed
+    from sadou.security import generate_token
 
     # 1. All 21 platforms have a valid creator URL.
     assert set(PLATFORM_POLICIES.keys()).issubset(set(PLATFORM_CREATOR_URLS.keys()))
@@ -1779,11 +1779,11 @@ def test_manual_browser_open_all_platforms_and_lock(
         mgr = ManualBrowserSessionManager(service=svc, account_locks=locks, event_bus=EventBus())
 
         monkeypatch.setattr(
-            "sau_desktop.browser_sessions.detect_preferred_browser",
+            "sadou.browser_sessions.detect_preferred_browser",
             lambda: BrowserInfo(kind="chrome", name="Google Chrome", executable_path="/bin/echo"),
         )
-        monkeypatch.setattr("sau_desktop.browser_sessions._is_pgid_alive", lambda _pgid: False)
-        monkeypatch.setattr("sau_desktop.browser_sessions.is_chromium_profile_locked", lambda _p: False)
+        monkeypatch.setattr("sadou.browser_sessions._is_pgid_alive", lambda _pgid: False)
+        monkeypatch.setattr("sadou.browser_sessions.is_chromium_profile_locked", lambda _p: False)
 
         class _FakeProc:
             pid = 55555
@@ -1914,11 +1914,11 @@ def test_manual_browser_open_all_platforms_and_lock(
         )
         assert bad.status_code == 400
         monkeypatch.setattr(
-            "sau_desktop.browser_sessions.detect_preferred_browser",
+            "sadou.browser_sessions.detect_preferred_browser",
             lambda: BrowserInfo(kind="chrome", name="Google Chrome", executable_path="/bin/echo"),
         )
-        monkeypatch.setattr("sau_desktop.browser_sessions._is_pgid_alive", lambda _pgid: False)
-        monkeypatch.setattr("sau_desktop.browser_sessions.is_chromium_profile_locked", lambda _p: False)
+        monkeypatch.setattr("sadou.browser_sessions._is_pgid_alive", lambda _pgid: False)
+        monkeypatch.setattr("sadou.browser_sessions.is_chromium_profile_locked", lambda _p: False)
 
         class _DoneProc:
             pid = 66666
@@ -1939,9 +1939,9 @@ def test_manual_browser_open_all_platforms_and_lock(
 
 def test_retry_schedule_validation_immediate_switch_and_progress_inference(tmp_path: Path) -> None:
     from datetime import datetime, timedelta, timezone
-    from sau_desktop.db import Database
-    from sau_desktop.sau_runner import _infer_progress_from_log_line
-    from sau_desktop.state_machine import JobStatus
+    from sadou.db import Database
+    from sadou.sau_runner import _infer_progress_from_log_line
+    from sadou.state_machine import JobStatus
 
     db = Database(tmp_path / "retry_sched.db")
     db.init_schema()
@@ -2004,12 +2004,12 @@ def test_chmod_private_preserves_dir_execute_and_managed_startup_error(
 ) -> None:
     import io
     import os
-    from sau_desktop.account_locks import AccountLockManager
-    from sau_desktop.browser import BrowserInfo
-    from sau_desktop.browser_sessions import ManualBrowserSessionManager
-    from sau_desktop.db import Database
-    from sau_desktop.events import EventBus
-    from sau_desktop.sau_runner import _chmod_private
+    from sadou.account_locks import AccountLockManager
+    from sadou.browser import BrowserInfo
+    from sadou.browser_sessions import ManualBrowserSessionManager
+    from sadou.db import Database
+    from sadou.events import EventBus
+    from sadou.sau_runner import _chmod_private
 
     d = tmp_path / "bp_dir"
     d.mkdir()
@@ -2036,7 +2036,7 @@ def test_chmod_private_preserves_dir_execute_and_managed_startup_error(
         locks = AccountLockManager()
         mgr = ManualBrowserSessionManager(service=svc, account_locks=locks, event_bus=EventBus())
         monkeypatch.setattr(
-            "sau_desktop.browser_sessions.detect_preferred_browser",
+            "sadou.browser_sessions.detect_preferred_browser",
             lambda: BrowserInfo(kind="chrome", name="Google Chrome", executable_path="/bin/echo"),
         )
 
@@ -2069,7 +2069,7 @@ def test_chmod_private_preserves_dir_execute_and_managed_startup_error(
 
 
 def test_normalize_cookies_for_persistent_seed() -> None:
-    from sau_desktop.sau_runner import _normalize_cookies_for_persistent_seed
+    from sadou.sau_runner import _normalize_cookies_for_persistent_seed
 
     now = 1_800_000_000.0
     ttl = 24 * 3600
@@ -2098,11 +2098,11 @@ def test_manual_browser_open_rejects_locked_profile_and_seed_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import os
-    from sau_desktop.account_locks import AccountLockManager
-    from sau_desktop.browser import BrowserInfo
-    from sau_desktop.browser_sessions import ManualBrowserSessionManager
-    from sau_desktop.db import Database
-    from sau_desktop.events import EventBus
+    from sadou.account_locks import AccountLockManager
+    from sadou.browser import BrowserInfo
+    from sadou.browser_sessions import ManualBrowserSessionManager
+    from sadou.db import Database
+    from sadou.events import EventBus
 
     db = Database(tmp_path / "mb_guards.db")
     db.init_schema()
@@ -2112,10 +2112,10 @@ def test_manual_browser_open_rejects_locked_profile_and_seed_failure(
         mgr = ManualBrowserSessionManager(service=svc, account_locks=locks, event_bus=EventBus())
 
         monkeypatch.setattr(
-            "sau_desktop.browser_sessions.detect_preferred_browser",
+            "sadou.browser_sessions.detect_preferred_browser",
             lambda: BrowserInfo(kind="chrome", name="Google Chrome", executable_path="/bin/echo"),
         )
-        monkeypatch.setattr("sau_desktop.browser_sessions._is_pgid_alive", lambda _pgid: False)
+        monkeypatch.setattr("sadou.browser_sessions._is_pgid_alive", lambda _pgid: False)
 
         spawn_calls: list[list[str]] = []
         monkeypatch.setattr(
@@ -2126,7 +2126,7 @@ def test_manual_browser_open_rejects_locked_profile_and_seed_failure(
 
         # 1. Locked browser_profile raises RuntimeError and releases the lock (POSIX only check).
         locked_acc = svc.create_account(platform="kuaishou", display_name="KSLocked")
-        monkeypatch.setattr("sau_desktop.browser_sessions.is_chromium_profile_locked", lambda _p: True)
+        monkeypatch.setattr("sadou.browser_sessions.is_chromium_profile_locked", lambda _p: True)
 
         async def _test_locked() -> None:
             if os.name == "nt":
@@ -2153,7 +2153,7 @@ def test_manual_browser_open_rejects_locked_profile_and_seed_failure(
             json.dumps({"cookies": [{"name": "sid", "value": "v", "domain": ".douyin.com"}]}),
             encoding="utf-8",
         )
-        monkeypatch.setattr("sau_desktop.browser_sessions.is_chromium_profile_locked", lambda _p: False)
+        monkeypatch.setattr("sadou.browser_sessions.is_chromium_profile_locked", lambda _p: False)
 
         async def _fake_seed_fail(**_kw):
             return False

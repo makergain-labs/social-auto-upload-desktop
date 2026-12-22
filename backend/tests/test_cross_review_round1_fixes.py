@@ -12,16 +12,16 @@ from typing import Any
 
 import pytest
 
-from sau_desktop.client import DaemonClient
-from sau_desktop.config import Settings
-from sau_desktop.db import Database
-from sau_desktop.events import EventBus
-from sau_desktop.policies import resolve_schedule_strategy, validate_publish_payload
-from sau_desktop.service import ControlPlaneService, find_missing_batch_media
-from sau_desktop.state_machine import JobStatus
-from sau_desktop.telemetry import TelemetryManager, sanitize_crash_summary
-from sau_desktop.updater import BuildInfo, UpdateManager
-from sau_desktop.upstream_bridge import VENDORED_SAU_DIR
+from sadou.client import DaemonClient
+from sadou.config import Settings
+from sadou.db import Database
+from sadou.events import EventBus
+from sadou.policies import resolve_schedule_strategy, validate_publish_payload
+from sadou.service import ControlPlaneService, find_missing_batch_media
+from sadou.state_machine import JobStatus
+from sadou.telemetry import TelemetryManager, sanitize_crash_summary
+from sadou.updater import BuildInfo, UpdateManager
+from sadou.upstream_bridge import VENDORED_SAU_DIR
 
 
 def _ensure_vendor(monkeypatch: pytest.MonkeyPatch) -> None:

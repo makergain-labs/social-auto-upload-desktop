@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Audit macOS .app bundle Mach-O architecture, driver compatibility, identity, and secrets.
-
-Adapted from Awesome-short-video-maker's battle-tested release audit.
-"""
+"""Audit macOS .app bundle Mach-O architecture, driver compatibility, identity, and secrets."""
 
 from __future__ import annotations
 
@@ -37,7 +34,7 @@ FORBIDDEN_FILENAMES = {
     "private_key.pem",
 }
 FORBIDDEN_SUFFIXES = (".p12", ".cer", ".mobileprovision")
-DEFAULT_BUNDLE_ID = "com.makergain.saudesktop"
+DEFAULT_BUNDLE_ID = "com.makergain.sadou"
 DEFAULT_APP_NAME = "撒豆自动投稿"
 VERSION_RE = re.compile(r"^\d+(?:\.\d+)*$")
 

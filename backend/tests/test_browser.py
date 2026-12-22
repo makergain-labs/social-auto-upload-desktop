@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from sau_desktop.browser import (
+from sadou.browser import (
     BROWSER_INSTALL_LINKS,
     detect_browsers,
     detect_preferred_browser,

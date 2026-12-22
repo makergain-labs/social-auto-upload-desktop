@@ -17,7 +17,7 @@ import {
 function isJobDryRun(job: PublishJob): boolean {
   if (Boolean(job.payload?.dry_run)) return true;
   if (job.work_id?.startsWith("dryrun_")) return true;
-  if (job.work_url?.includes("dry-run.sau-desktop.local")) return true;
+  if (job.work_url?.includes("dry-run.sadou.local") || job.work_url?.includes("dry-run.sau-desktop.local")) return true;
   return false;
 }
 

@@ -12,8 +12,8 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
+from sadou.app import create_app
+from sadou.config import Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SIM_RUNNER = REPO_ROOT / "scripts" / "sim_runner.py"

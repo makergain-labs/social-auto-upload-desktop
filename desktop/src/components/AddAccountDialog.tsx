@@ -7,6 +7,8 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   CONTENT_TYPE_LABELS,
+  getLoginSessionCaution,
+  getLoginSessionDetail,
   getLoginSessionGuidance,
   getLoginSessionHeadline,
   getPlatformDisabledReason,
@@ -90,6 +92,7 @@ export function AddAccountDialog({
   const [createdAccount, setCreatedAccount] = useState<Account | null>(null);
   const [activeSession, setActiveSession] = useState<LoginSessionInfo | null>(null);
   const [completingLogin, setCompletingLogin] = useState(false);
+  const [switchingFallback, setSwitchingFallback] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const topAlertRef = useRef<HTMLDivElement | null>(null);
   const lastSavedProxyRef = useRef<string>("");
@@ -230,7 +233,7 @@ export function AddAccountDialog({
           setBusy("idle");
           setActiveSession(null);
         } else {
-          setStatusText(next.message || "请在弹出的浏览器窗口中完成登录，成功后系统会自动保存并关闭窗口...");
+          setStatusText(next.message || "正在等待登录，完成后会自动保存...");
         }
       } catch {
         // transient polling error; retry on next tick
@@ -260,6 +263,7 @@ export function AddAccountDialog({
     setCreatedAccount(null);
     setActiveSession(null);
     setCompletingLogin(false);
+    setSwitchingFallback(false);
     setBusy("idle");
     lastSavedProxyRef.current = "";
     lastSavedNotesRef.current = "";
@@ -271,7 +275,10 @@ export function AddAccountDialog({
     onClose();
   };
 
-  const submitCreate = async (launchLogin: boolean) => {
+  const submitCreate = async (
+    launchLogin: boolean,
+    bilibiliLoginMode?: "auto" | "terminal_fallback",
+  ) => {
     setError(null);
     setStatusText(null);
     if (!selectedSelectable) {
@@ -373,9 +380,19 @@ export function AddAccountDialog({
       }
       setBusy("logging_in");
       setCreatedAccount(target);
-      setStatusText(`正在为「${target.display_name}」启动独立浏览器登录会话，请稍候...`);
+      setStatusText(
+        platform === "bilibili"
+          ? bilibiliLoginMode === "terminal_fallback"
+            ? "正在打开 B 站终端登录，请稍候..."
+            : "正在获取 B 站登录二维码，请稍候..."
+          : "正在打开登录窗口，请稍候...",
+      );
       try {
-        const session = await sauApi.startAccountLogin(target.id);
+        const session = await sauApi.startAccountLogin(
+          target.id,
+          undefined,
+          platform === "bilibili" ? bilibiliLoginMode : undefined,
+        );
         onLoginSessionUpdate?.(session);
         setActiveSession((prev) => mergeLoginSession(prev ?? undefined, session));
         setNowMs(Date.now());
@@ -394,7 +411,7 @@ export function AddAccountDialog({
           setBusy("idle");
           return;
         }
-        setStatusText(session.message || "请在弹出的独立浏览器窗口中完成登录，成功后系统会自动保存并关闭窗口...");
+        setStatusText(session.message || "正在等待登录，完成后会自动保存...");
         onCreated(target, undefined, undefined);
       } catch (loginErr) {
         const failMsg = loginErr instanceof Error ? loginErr.message : String(loginErr);
@@ -411,12 +428,15 @@ export function AddAccountDialog({
     }
   };
 
+  const activeSessionDetail = activeSession ? getLoginSessionDetail(activeSession) : null;
+  const activeSessionCaution = activeSession ? getLoginSessionCaution(activeSession) : null;
+
   return (
     <Dialog
       open={open}
       onClose={handleClose}
       title="添加并登录账号"
-      description="选择平台即可开始登录（账号名称可留空），系统会为每个账号创建独立的本地登录空间，安全隔离不串号。"
+      description="选择平台即可开始登录，各账号本地独立保存，安全不串号。"
       maxWidthClass="max-w-[52rem]"
     >
       <div className="space-y-3.5">
@@ -458,14 +478,18 @@ export function AddAccountDialog({
                     <span>{getLoginSessionHeadline(activeSession)}</span>
                     {activeSession.login_mode === "clean_native" && (
                       <span className="rounded bg-emerald-200/70 px-1.5 py-0 text-[10px] font-medium text-emerald-900 dark:bg-emerald-900/70 dark:text-emerald-200">
-                        无 CDP 纯净原生登录
+                        防风控模式
                       </span>
                     )}
                   </div>
-                  {!(activeSession.login_mode === "clean_native" && activeSession.status === "waiting_human") &&
-                    activeSession.message && (
-                      <div className="leading-relaxed opacity-90">{activeSession.message}</div>
-                    )}
+                  <div className="text-[11px] leading-relaxed text-emerald-900/85 dark:text-emerald-100/85">
+                    {getLoginSessionGuidance(activeSession)}
+                  </div>
+                  {activeSessionDetail && (
+                    <div className="text-[11px] font-medium leading-relaxed text-emerald-950 dark:text-emerald-50">
+                      {activeSessionDetail}
+                    </div>
+                  )}
                 </div>
               </div>
               {formatRemaining(activeSession.expires_at, nowMs) && (
@@ -474,9 +498,12 @@ export function AddAccountDialog({
                 </span>
               )}
             </div>
-            <div className="rounded-lg border border-emerald-200/80 bg-emerald-100/55 px-2.5 py-1.5 text-[11px] leading-relaxed text-emerald-950 dark:border-emerald-800/70 dark:bg-emerald-900/35 dark:text-emerald-100">
-              {getLoginSessionGuidance(activeSession)}
-            </div>
+            {activeSessionCaution && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-300/90 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold leading-relaxed text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-200">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>{activeSessionCaution}</span>
+              </div>
+            )}
             {activeSession.qr_data_url && (
               <div className="flex flex-col items-center gap-2 rounded-lg border border-emerald-200/80 bg-white/90 p-3 dark:border-emerald-900/60 dark:bg-background/80">
                 <img
@@ -485,7 +512,9 @@ export function AddAccountDialog({
                   className="h-44 w-44 rounded-lg border border-border bg-white p-2 object-contain"
                 />
                 <span className="text-center text-[11px] text-muted-foreground">
-                  请直接用手机 App 扫码（部分平台支持自动刷新）；如失效或遇滑块/短信验证请点「唤起登录窗口」
+                  {activeSession.login_mode === "in_app_qr"
+                    ? "直接用 B 站 App 扫码（过期自动刷新）；如遇风控或需短信/密码登录，可点「备用终端登录」"
+                    : "直接用手机扫码；如失效或需验证码，请点「唤起登录窗口」"}
                 </span>
               </div>
             )}
@@ -505,7 +534,7 @@ export function AddAccountDialog({
                       );
                       onLoginSessionUpdate?.(next);
                       setActiveSession((prev) => mergeLoginSession(prev ?? undefined, next));
-                      setStatusText(next.message || "正在关闭原生登录窗口并核验登录态...");
+                      setStatusText(next.message || "正在保存登录信息...");
                     } catch (err) {
                       setError(err instanceof Error ? err.message : String(err));
                     } finally {
@@ -518,29 +547,77 @@ export function AddAccountDialog({
                   ) : (
                     <Check className="h-3 w-3" />
                   )}
-                  我已完成登录，立即核验
+                  我已登录
                 </Button>
               )}
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={activeSession.status === "closing" || activeSession.status === "cancelling"}
-                className="h-7 bg-background/80 px-2.5 text-[11px]"
-                onClick={async () => {
-                  try {
-                    const res = await sauApi.focusAccountLogin(createdAccount.id);
-                    if (!res.focused && res.message) {
-                      setStatusText(res.message);
+              {activeSession.can_focus && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={activeSession.status === "closing" || activeSession.status === "cancelling"}
+                  className="h-7 bg-background/80 px-2.5 text-[11px]"
+                  onClick={async () => {
+                    try {
+                      const res = await sauApi.focusAccountLogin(createdAccount.id);
+                      if (!res.focused && res.message) {
+                        setStatusText(res.message);
+                      }
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : String(err));
                     }
-                  } catch (err) {
-                    setError(err instanceof Error ? err.message : String(err));
+                  }}
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  唤起登录窗口
+                </Button>
+              )}
+              {activeSession.platform === "bilibili" && activeSession.login_mode === "in_app_qr" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={
+                    switchingFallback ||
+                    activeSession.status === "verifying" ||
+                    activeSession.status === "cancelling"
                   }
-                }}
-              >
-                <ExternalLink className="h-3 w-3" />
-                唤起登录窗口
-              </Button>
+                  className="h-7 bg-background/80 px-2.5 text-[11px]"
+                  onClick={async () => {
+                    setSwitchingFallback(true);
+                    setError(null);
+                    try {
+                      const cancelled = await sauApi.cancelAccountLogin(
+                        createdAccount.id,
+                        activeSession.session_id,
+                      );
+                      onLoginSessionUpdate?.(cancelled);
+                      if (isActiveLoginStatus(cancelled.status)) {
+                        setActiveSession(cancelled);
+                        setError("当前扫码会话仍在退出中，请稍候再试");
+                        return;
+                      }
+                      const next = await sauApi.startAccountLogin(
+                        createdAccount.id,
+                        undefined,
+                        "terminal_fallback",
+                      );
+                      onLoginSessionUpdate?.(next);
+                      setActiveSession((prev) => mergeLoginSession(prev ?? undefined, next));
+                      setNowMs(Date.now());
+                      setStatusText(next.message || "正在打开 B 站终端登录...");
+                      setBusy(isActiveLoginStatus(next.status) ? "logging_in" : "idle");
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : String(err));
+                    } finally {
+                      setSwitchingFallback(false);
+                    }
+                  }}
+                >
+                  {switchingFallback ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                  {switchingFallback ? "切换中..." : "备用终端登录"}
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"
@@ -576,7 +653,7 @@ export function AddAccountDialog({
 
         {createdAccount && !(activeSession && isActiveLoginStatus(activeSession.status)) && (
           <div className="rounded-lg border border-amber-300/70 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-            账号「{createdAccount.display_name}」已创建，点击下方按钮会直接重试登录，不会重复创建账号。
+            账号「{createdAccount.display_name}」已添加，点下方按钮直接重新登录，不会重复创建。
           </div>
         )}
 
@@ -851,6 +928,18 @@ export function AddAccountDialog({
               仅先添加
             </Button>
           )}
+          {createdAccount &&
+            platform === "bilibili" &&
+            !(activeSession && isActiveLoginStatus(activeSession.status)) && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy !== "idle" || !selectedSelectable}
+                onClick={() => void submitCreate(true, "terminal_fallback")}
+              >
+                备用终端登录
+              </Button>
+            )}
           <Button
             type="button"
             disabled={busy !== "idle" || !selectedSelectable}

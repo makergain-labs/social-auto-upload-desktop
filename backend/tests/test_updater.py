@@ -13,13 +13,13 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.db import Database
-from sau_desktop.events import EventBus
-from sau_desktop.service import ControlPlaneService
-from sau_desktop.state_machine import JobStatus
-from sau_desktop.updater import (
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.db import Database
+from sadou.events import EventBus
+from sadou.service import ControlPlaneService
+from sadou.state_machine import JobStatus
+from sadou.updater import (
     DEFAULT_UPDATE_PUBLIC_KEY,
     BuildInfo,
     UpdateBusyError,
@@ -290,15 +290,29 @@ def test_update_api_endpoints_and_409_busy_response(tmp_path: Path) -> None:
     headers = {"Authorization": f"Bearer {token}", "Host": "127.0.0.1:17865"}
 
     with TestClient(app) as client:
-        # Default state
+        # Default state follows the running build's channel_hint (beta for 0.1.0-alpha.1)
         res = client.get("/api/v1/updates/state", headers=headers)
         assert res.status_code == 200
         body = res.json()
-        assert body["settings"]["channel"] == "stable"
+        assert body["settings"]["channel"] == body["build"]["channel_hint"]
+        assert body["settings"]["channel"] == "beta"
         assert body["settings"]["auto_check"] is True
         assert body["settings"]["auto_download_install"] is False
 
-        # Switch to beta channel
+        # /health reports the effective build_info version
+        health_res = client.get("/health", headers=headers)
+        assert health_res.status_code == 200
+        assert health_res.json()["version"] == body["build"]["version"]
+
+        # Switch to stable and back to beta channel
+        res_stable = client.put(
+            "/api/v1/updates/settings",
+            headers=headers,
+            json={"channel": "stable"},
+        )
+        assert res_stable.status_code == 200
+        assert res_stable.json()["settings"]["channel"] == "stable"
+
         res = client.put(
             "/api/v1/updates/settings",
             headers=headers,
@@ -429,8 +443,8 @@ def test_generate_release_manifest_signs_and_verifies(tmp_path: Path) -> None:
 
 
 def test_cli_update_parser_and_dispatch(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    from sau_desktop import cli
-    from sau_desktop.client import DaemonClient
+    from sadou import cli
+    from sadou.client import DaemonClient
 
     calls: list[tuple[str, dict[str, Any]]] = []
 
@@ -544,4 +558,42 @@ def test_background_check_never_auto_downloads_or_installs(tmp_path: Path) -> No
     state = asyncio.run(mgr.check_for_updates(manual=False))
     assert state["status"] == "available"
     assert state["available_update"]["version"] == "9.9.9"
+
+
+def test_default_update_channel_follows_build_channel_hint(tmp_path: Path) -> None:
+    service = _make_service(tmp_path)
+    bus = EventBus()
+
+    alpha_mgr = UpdateManager(
+        service=service,
+        event_bus=bus,
+        updates_dir=tmp_path / "updates-alpha",
+        build_info=BuildInfo(
+            version="0.1.0-alpha.1",
+            build_number=1,
+            built_at="",
+            channel_hint="beta",
+            platform="macos",
+            arch="arm64",
+            is_dev_build=False,
+        ),
+    )
+    assert alpha_mgr.get_state()["settings"]["channel"] == "beta"
+
+    stable_mgr = UpdateManager(
+        service=service,
+        event_bus=bus,
+        updates_dir=tmp_path / "updates-stable",
+        build_info=BuildInfo(
+            version="0.2.0",
+            build_number=10,
+            built_at="",
+            channel_hint="stable",
+            platform="macos",
+            arch="arm64",
+            is_dev_build=False,
+        ),
+    )
+    assert stable_mgr.get_state()["settings"]["channel"] == "stable"
+
 

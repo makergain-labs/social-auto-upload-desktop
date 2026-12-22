@@ -8,16 +8,16 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from sau_desktop.adapters.base import RunnerResult
-from sau_desktop.app import create_app
-from sau_desktop.config import Settings
-from sau_desktop.db import Database
-from sau_desktop.events import EventBus
-from sau_desktop.protocol import RunnerEvent, RunnerRequest
-from sau_desktop.scheduler import JobScheduler
-from sau_desktop.service import ControlPlaneService
-from sau_desktop.state_machine import ErrorCode, JobStatus
-from sau_desktop.telemetry import (
+from sadou.adapters.base import RunnerResult
+from sadou.app import create_app
+from sadou.config import Settings
+from sadou.db import Database
+from sadou.events import EventBus
+from sadou.protocol import RunnerEvent, RunnerRequest
+from sadou.scheduler import JobScheduler
+from sadou.service import ControlPlaneService
+from sadou.state_machine import ErrorCode, JobStatus
+from sadou.telemetry import (
     DEFAULT_TELEMETRY_ENDPOINT,
     TelemetryManager,
     build_crash_telemetry_payload,
@@ -315,8 +315,8 @@ def test_scheduler_reports_real_outcome_only_when_opted_in(tmp_path: Path) -> No
 
 
 def test_cli_parser_and_mcp_tool_registered() -> None:
-    from sau_desktop.cli import _build_parser
-    from sau_desktop.mcp_server import TOOLS
+    from sadou.cli import _build_parser
+    from sadou.mcp_server import TOOLS
 
     parser = _build_parser()
     a1 = parser.parse_args(["status", "--window", "7d", "--refresh"])
@@ -412,7 +412,7 @@ def test_contributor_article_themes_render_without_node(tmp_path: Path) -> None:
     import sys
 
     vendored_dir = str(
-        Path(__file__).resolve().parents[1] / "src" / "sau_desktop" / "vendor" / "upstream_sau"
+        Path(__file__).resolve().parents[1] / "src" / "sadou" / "vendor" / "upstream_sau"
     )
     if vendored_dir not in sys.path:
         sys.path.insert(0, vendored_dir)

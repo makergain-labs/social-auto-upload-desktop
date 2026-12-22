@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # =====================================================================
 # 撒豆自动投稿 (Sadou) — Universal macOS PKG Packager (Intel x86_64 + arm64)
-# Adapted from Awesome-short-video-maker's package-universal-release.sh.
 #
 # Stores both native signed .app bundles as ordinary ZIP archives so
 # PackageKit never generates <relocate> metadata. At install time,
 # postinstall detects hardware via sysctl and atomically installs only
-# the matching native app while preserving ~/.sau-desktop.
+# the matching native app while preserving ~/.sadou (and legacy ~/.sau-desktop).
 # =====================================================================
 
 set -euo pipefail
@@ -39,20 +38,20 @@ CLEAN_VERSION="${VERSION#v}"
 CLEAN_VERSION="${CLEAN_VERSION#V}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUILD_ROOT="${SAU_MAC_UNIVERSAL_BUILD_ROOT:-$SCRIPT_DIR/build/universal-package}"
+BUILD_ROOT="${SADOU_MAC_UNIVERSAL_BUILD_ROOT:-${SAU_MAC_UNIVERSAL_BUILD_ROOT:-$SCRIPT_DIR/build/universal-package}}"
 PAYLOAD_ROOT="$BUILD_ROOT/payload"
-PAYLOAD_BASE="$PAYLOAD_ROOT/Library/Application Support/SAUDesktop/universal-installer"
+PAYLOAD_BASE="$PAYLOAD_ROOT/Library/Application Support/Sadou/universal-installer"
 PKG_SCRIPTS="$BUILD_ROOT/pkg-scripts"
 PKG_AUDIT_ROOT="$BUILD_ROOT/pkg-audit"
-DIST_DIR="${SAU_MAC_DIST_DIR:-$SCRIPT_DIR/dist/universal}"
+DIST_DIR="${SADOU_MAC_DIST_DIR:-${SAU_MAC_DIST_DIR:-$SCRIPT_DIR/dist/universal}}"
 APP_NAME="撒豆自动投稿"
-BUNDLE_ID="com.makergain.saudesktop"
-PACKAGE_ID="com.makergain.saudesktop.universal"
+BUNDLE_ID="com.makergain.sadou"
+PACKAGE_ID="com.makergain.sadou.universal"
 PKG_OUT="$DIST_DIR/Sadou-mac-$CLEAN_VERSION.pkg"
 SIGN_ID="${MAC_INSTALLER_SIGN_IDENTITY:-}"
-MAX_DRIVER_MACOS="${SAU_DRIVER_MAX_MIN_MACOS:-14.0}"
+MAX_DRIVER_MACOS="${SADOU_DRIVER_MAX_MIN_MACOS:-${SAU_DRIVER_MAX_MIN_MACOS:-14.0}}"
 
-TMP_INPUT="$(mktemp -d "${TMPDIR:-/tmp}/sau-mac-universal.XXXXXX")"
+TMP_INPUT="$(mktemp -d "${TMPDIR:-/tmp}/sadou-mac-universal.XXXXXX")"
 trap 'rm -rf "$TMP_INPUT"' EXIT
 
 if [[ -n "$INTEL_ZIP" || -n "$ARM64_ZIP" ]]; then
@@ -81,7 +80,9 @@ AUDIT_EXTRA_ARGS=(
     --expected-name "$APP_NAME"
     --max-driver-macos "$MAX_DRIVER_MACOS"
 )
-if [[ "${SAU_SKIP_CODESIGN_VERIFY:-0}" != "1" && ( -n "$SIGN_ID" || "${SAU_REQUIRE_CODESIGN:-0}" == "1" ) ]]; then
+SKIP_CS="${SADOU_SKIP_CODESIGN_VERIFY:-${SAU_SKIP_CODESIGN_VERIFY:-0}}"
+REQ_CS="${SADOU_REQUIRE_CODESIGN:-${SAU_REQUIRE_CODESIGN:-0}}"
+if [[ "$SKIP_CS" != "1" && ( -n "$SIGN_ID" || "$REQ_CS" == "1" ) ]]; then
     AUDIT_EXTRA_ARGS+=(--verify-codesign)
 fi
 python3 "$SCRIPT_DIR/audit_native_app.py" "$INTEL_APP" "x86_64" "${AUDIT_EXTRA_ARGS[@]}"

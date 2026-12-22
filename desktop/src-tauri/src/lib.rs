@@ -13,16 +13,17 @@ fn platform_home_dir() -> PathBuf {
     std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn sau_home() -> PathBuf {
-    if let Ok(raw) = std::env::var("SAU_DESKTOP_HOME") {
-        let t = raw.trim();
-        if t == "~" { return platform_home_dir(); }
-        if let Some(r) = t.strip_prefix("~/").or_else(|| t.strip_prefix("~\\")) { return platform_home_dir().join(r); }
-        if !t.is_empty() { return PathBuf::from(t); }
+fn sadou_home() -> PathBuf {
+    for key in ["SADOU_HOME", "SAU_DESKTOP_HOME"] {
+        if let Ok(raw) = std::env::var(key) { let t = raw.trim();
+            if t == "~" { return platform_home_dir(); }
+            if let Some(r) = t.strip_prefix("~/").or_else(|| t.strip_prefix("~\\")) { return platform_home_dir().join(r); }
+            if !t.is_empty() { return PathBuf::from(t); }
+        }
     }
-    platform_home_dir().join(".sau-desktop")
+    let (p, old) = (platform_home_dir().join(".sadou"), platform_home_dir().join(".sau-desktop"));
+    if !p.exists() && old.exists() { old } else { p }
 }
-
 fn request_graceful_daemon_shutdown(child: &mut Child) {
     if let Ok(c) = read_daemon_info() {
         if let Ok(a) = format!("{}:{}", c.host, c.port).parse::<SocketAddr>() {
@@ -47,8 +48,7 @@ fn utc_date_ts() -> (String, String) {
     (date.clone(), format!("{date}T{:02}:{:02}:{:02}Z", sod / 3_600, (sod % 3_600) / 60, sod % 60))
 }
 
-fn bootstrap_log_path() -> PathBuf { sau_home().join("logs").join(format!("daemon-bootstrap-{}.log", utc_date_ts().0)) }
-
+fn bootstrap_log_path() -> PathBuf { sadou_home().join("logs").join(format!("daemon-bootstrap-{}.log", utc_date_ts().0)) }
 fn open_bootstrap_log() -> Option<fs::File> {
     let p = bootstrap_log_path();
     if let Some(dir) = p.parent() { let _ = fs::create_dir_all(dir); #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700)); } }
@@ -61,9 +61,8 @@ fn bootstrap_log_tail(max_lines: usize) -> String {
     let mut lines: Vec<&str> = raw.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     if lines.len() > max_lines { lines = lines.split_off(lines.len() - max_lines); } lines.join("\n")
 }
-
 fn read_daemon_info() -> Result<DaemonConnection, String> {
-    let dir = sau_home();
+    let dir = sadou_home();
     let info_raw = fs::read_to_string(dir.join("daemon.json")).map_err(|e| format!("无法读取 daemon.json: {e}"))?;
     let info: serde_json::Value = serde_json::from_str(&info_raw).map_err(|e| format!("daemon.json 解析失败: {e}"))?;
     let port = info["port"].as_u64().unwrap_or(0) as u16;
@@ -72,12 +71,10 @@ fn read_daemon_info() -> Result<DaemonConnection, String> {
     if token.is_empty() { return Err("daemon.token 为空".into()); }
     Ok(DaemonConnection { host: info["host"].as_str().unwrap_or("127.0.0.1").to_string(), port, token })
 }
-
 fn is_port_reachable(host: &str, port: u16) -> bool {
     let Ok(addr) = format!("{host}:{port}").parse::<SocketAddr>() else { return false; };
     TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok()
 }
-
 fn resolve_embedded_python(app: &tauri::AppHandle) -> Option<(PathBuf, PathBuf)> {
     let res_dir = app.path().resource_dir().ok()?;
     for root in [res_dir.join("resources").join("embedded-python"), res_dir.join("embedded-python")] {
@@ -109,7 +106,7 @@ fn keychain_supported() -> bool { cfg!(any(target_os = "macos", target_os = "win
 #[tauri::command]
 fn keychain_set(account: String, secret: String) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    { let e = keyring::Entry::new("com.makergain.saudesktop", &account).map_err(|e| format!("系统凭据库初始化失败: {e}"))?; return e.set_password(&secret).map_err(|e| format!("系统凭据库写入失败: {e}")); }
+    { let e = keyring::Entry::new("com.makergain.sadou", &account).map_err(|e| format!("系统凭据库初始化失败: {e}"))?; return e.set_password(&secret).map_err(|e| format!("系统凭据库写入失败: {e}")); }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     { let _ = (account, secret); Err("当前操作系统暂未启用系统凭据库安全存储，请暂勿在此保存外部 API 密钥".into()) }
 }
@@ -117,7 +114,7 @@ fn keychain_set(account: String, secret: String) -> Result<(), String> {
 #[tauri::command]
 fn keychain_get(account: String) -> Result<String, String> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    { let e = keyring::Entry::new("com.makergain.saudesktop", &account).map_err(|e| format!("系统凭据库初始化失败: {e}"))?; return e.get_password().map_err(|e| format!("系统凭据库未找到该条目: {e}")); }
+    { for svc in ["com.makergain.sadou", "com.makergain.saudesktop"] { if let Ok(p) = keyring::Entry::new(svc, &account).and_then(|e| e.get_password()) { return Ok(p); } } return Err("系统凭据库未找到该条目".into()); }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     { let _ = account; Err("当前平台暂未启用系统凭据库桥接".into()) }
 }
@@ -125,7 +122,7 @@ fn keychain_get(account: String) -> Result<String, String> {
 #[tauri::command]
 fn keychain_delete(account: String) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    if let Ok(e) = keyring::Entry::new("com.makergain.saudesktop", &account) { if let Err(err) = e.delete_credential() { if !matches!(err, keyring::Error::NoEntry) { return Err(format!("系统凭据库删除失败: {err}")); } } }
+    for svc in ["com.makergain.sadou", "com.makergain.saudesktop"] { if let Ok(e) = keyring::Entry::new(svc, &account) { if let Err(err) = e.delete_credential() { if !matches!(err, keyring::Error::NoEntry) { return Err(format!("系统凭据库删除失败: {err}")); } } } }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))] { let _ = account; } Ok(())
 }
 #[tauri::command] fn quit_app(app: tauri::AppHandle) { app.exit(0); }
@@ -143,14 +140,14 @@ fn open_external_url(url: String) -> Result<(), String> {
 
 fn spawn_python_daemon(app: &tauri::AppHandle) -> Option<Child> {
     if let Ok(conn) = read_daemon_info() { if is_port_reachable(&conn.host, conn.port) { return None; } }
-    let _ = fs::remove_file(sau_home().join("daemon.json"));
+    let _ = fs::remove_file(sadou_home().join("daemon.json"));
     let py_rel = if cfg!(target_os = "windows") { "../backend/.venv/Scripts/python.exe" } else { "../backend/.venv/bin/python3" };
     let mut cmd = if let Some((root, exe)) = resolve_embedded_python(app) {
-        let mut c = Command::new(exe); c.args(["-m", "sau_desktop.daemon", "--port", "0"]).current_dir(root).env("PYTHONNOUSERSITE", "1").env("PYTHONDONTWRITEBYTECODE", "1"); c
+        let mut c = Command::new(exe); c.args(["-m", "sadou.daemon", "--port", "0"]).current_dir(root).env("PYTHONNOUSERSITE", "1").env("PYTHONDONTWRITEBYTECODE", "1"); c
     } else if PathBuf::from(py_rel).is_file() {
-        let mut c = Command::new(py_rel); c.args(["-m", "sau_desktop.daemon", "--port", "0"]).env("PYTHONNOUSERSITE", "1"); c
+        let mut c = Command::new(py_rel); c.args(["-m", "sadou.daemon", "--port", "0"]).env("PYTHONNOUSERSITE", "1"); c
     } else {
-        let mut c = Command::new("uv"); c.args(["run", "--directory", "../backend", "sau-daemon", "--port", "0"]); c
+        let mut c = Command::new("uv"); c.args(["run", "--directory", "../backend", "sadou-daemon", "--port", "0"]); c
     };
     cmd.stdin(Stdio::null());
     let mut log_file = open_bootstrap_log();

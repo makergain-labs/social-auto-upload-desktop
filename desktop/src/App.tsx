@@ -5,7 +5,7 @@ import { AccountsView } from "@/components/AccountsView";
 import { BatchPublishView } from "@/components/BatchPublishView";
 import { BrowserBanner } from "@/components/BrowserBanner";
 import { DashboardView } from "@/components/DashboardView";
-import { DISCLAIMER_STORAGE_KEY, DisclaimerDialog } from "@/components/DisclaimerDialog";
+import { DISCLAIMER_STORAGE_KEY, DisclaimerDialog, LEGACY_DISCLAIMER_STORAGE_KEY } from "@/components/DisclaimerDialog";
 import { DraftsView } from "@/components/DraftsView";
 import { LogsView } from "@/components/LogsView";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
@@ -26,6 +26,7 @@ import { SettingsView } from "@/components/SettingsView";
 import { Sidebar, type NavKey } from "@/components/Sidebar";
 import type { UiFontScalePreset } from "@/components/FontScalePopover";
 import { formatLogMessage } from "@/lib/logFormat";
+import { getVersionStage } from "@/lib/version";
 import {
   mergeLoginSession,
   sauApi,
@@ -122,6 +123,16 @@ export default function App() {
     setComposerLaunch({ ...intent, seq: launchSeqRef.current } as ComposerLaunch);
     setNav("publish");
   }, []);
+
+  const appVersion =
+    updateState?.build.version ?? health?.version ?? manifest?.adapter_version ?? "0.1.0-alpha.1";
+  const versionStage = getVersionStage(appVersion);
+
+  useEffect(() => {
+    document.title = versionStage.shortLabel
+      ? `撒豆自动投稿 · ${versionStage.shortLabel}`
+      : "撒豆自动投稿";
+  }, [versionStage.shortLabel]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -226,7 +237,10 @@ export default function App() {
   useEffect(() => {
     let localAck = false;
     try {
-      localAck = Boolean(localStorage.getItem(DISCLAIMER_STORAGE_KEY));
+      localAck = Boolean(
+        localStorage.getItem(DISCLAIMER_STORAGE_KEY) ||
+          localStorage.getItem(LEGACY_DISCLAIMER_STORAGE_KEY),
+      );
       if (!localAck) {
         setDisclaimerRequired(true);
         setDisclaimerOpen(true);
@@ -677,10 +691,15 @@ export default function App() {
         telemetryState={telemetryState}
         fontScalePreset={fontScalePreset}
         onSelectFontScale={setFontScalePreset}
+        appVersion={appVersion}
+        onOpenAbout={() => {
+          setSettingsInitialTab("about");
+          setNav("settings");
+        }}
       />
 
       <main className="bg-studio-canvas relative h-screen flex-1 overflow-y-auto px-5 py-5 sm:px-7">
-        <div className={nav === "logs" ? "mx-auto max-w-[1440px]" : "mx-auto max-w-6xl"}>
+        <div className={nav === "logs" || nav === "accounts" ? "mx-auto max-w-[1440px]" : "mx-auto max-w-6xl"}>
           {bootError && (
             <div className="mb-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
               <AlertCircle className="h-4 w-4 shrink-0" />
@@ -730,6 +749,8 @@ export default function App() {
                   accounts={accounts}
                   policies={policies}
                   templates={templates}
+                  providers={providers}
+                  onRefreshProviders={() => void refreshAll()}
                   platformStatus={platformStatus}
                   telemetryState={telemetryState}
                   onTelemetryStateChange={setTelemetryState}
@@ -854,6 +875,7 @@ export default function App() {
       <DisclaimerDialog
         open={disclaimerOpen}
         requireAck={disclaimerRequired}
+        appVersion={appVersion}
         onAccept={acceptDisclaimer}
         onClose={() => setDisclaimerOpen(false)}
       />
@@ -868,7 +890,7 @@ export default function App() {
             ? `发现新版本 v${updateState.available_update.version}`
             : "发现新版本"
         }
-        description={`当前版本 v${updateState?.build.version ?? manifest?.adapter_version ?? "0.1.0"}，是否现在更新？`}
+        description={`当前版本 v${appVersion}，是否现在更新？`}
       >
         <div className="space-y-3 text-xs">
           {updateState?.available_update?.notes && (

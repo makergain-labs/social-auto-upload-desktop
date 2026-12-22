@@ -10,6 +10,7 @@ import {
   FileText,
   FolderKanban,
   KeyRound,
+  Layers,
   LayoutGrid,
   List,
   Loader2,
@@ -35,8 +36,11 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { TabsBar } from "@/components/ui/tabs";
 import { formatLogDetail, formatLogMessage } from "@/lib/logFormat";
+import { cn } from "@/lib/utils";
 import {
   getAccountDisplayName,
+  getLoginSessionCaution,
+  getLoginSessionDetail,
   getLoginSessionGuidance,
   getLoginSessionHeadline,
   getPlatformDisabledReason,
@@ -58,12 +62,21 @@ type WorkspaceTab = "accounts" | "groups";
 type AccountLayoutMode = "card" | "list";
 
 const LAYOUT_STORAGE_KEY = "sau_accounts_layout_mode";
+const GROUP_BY_PLATFORM_STORAGE_KEY = "sau_accounts_group_by_platform";
 
 function readInitialLayoutMode(): AccountLayoutMode {
   try {
     return localStorage.getItem(LAYOUT_STORAGE_KEY) === "list" ? "list" : "card";
   } catch {
     return "card";
+  }
+}
+
+function readInitialGroupByPlatform(): boolean {
+  try {
+    return localStorage.getItem(GROUP_BY_PLATFORM_STORAGE_KEY) === "1";
+  } catch {
+    return false;
   }
 }
 
@@ -80,15 +93,20 @@ function StatusPill({ status }: { status: string }) {
       : status === "auth_required"
         ? "bg-amber-500"
         : "bg-zinc-400";
-  const textClass =
-    status === "ok" || status === "auth_required"
-      ? "text-foreground"
-      : "text-muted-foreground";
+  const pillClass =
+    status === "ok"
+      ? "border-emerald-200/80 bg-emerald-50/70 text-emerald-700 dark:border-emerald-900/80 dark:bg-emerald-950/40 dark:text-emerald-300"
+      : status === "auth_required"
+        ? "border-amber-300/90 bg-amber-50/80 text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+        : "border-border bg-muted/50 text-muted-foreground";
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-0.5 text-xs ${textClass}`}
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none",
+        pillClass,
+      )}
     >
-      <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
+      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotClass)} />
       <span>{healthLabel(status)}</span>
     </span>
   );
@@ -126,6 +144,7 @@ export function AccountsView({
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
   const [openingBrowserId, setOpeningBrowserId] = useState<string | null>(null);
   const [completingAccountId, setCompletingAccountId] = useState<string | null>(null);
+  const [switchingFallbackAccountId, setSwitchingFallbackAccountId] = useState<string | null>(null);
   const [localSessions, setLocalSessions] = useState<Record<string, LoginSessionInfo>>({});
   const handledTerminalSessionsRef = useRef<Set<string>>(new Set());
   const [accountLogTarget, setAccountLogTarget] = useState<Account | null>(null);
@@ -135,7 +154,9 @@ export function AccountsView({
   const [expandedAccountLogIds, setExpandedAccountLogIds] = useState<number[]>([]);
   const [accountSearch, setAccountSearch] = useState("");
   const [platformFilter, setPlatformFilter] = useState("all");
+  const [groupFilter, setGroupFilter] = useState<string>("all");
   const [healthFilter, setHealthFilter] = useState<"all" | "ok" | "auth_required" | "unknown">("all");
+  const [groupByPlatform, setGroupByPlatform] = useState<boolean>(readInitialGroupByPlatform);
   const [batchChecking, setBatchChecking] = useState(false);
   const [batchCheckProgress, setBatchCheckProgress] = useState<string | null>(null);
 
@@ -148,6 +169,28 @@ export function AccountsView({
       // ignore storage failure
     }
   };
+
+  const toggleGroupByPlatform = () => {
+    setGroupByPlatform((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(GROUP_BY_PLATFORM_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage failure
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (
+      groupFilter !== "all" &&
+      groupFilter !== "__ungrouped__" &&
+      !groups.some((g) => g.id === groupFilter)
+    ) {
+      setGroupFilter("all");
+    }
+  }, [groupFilter, groups]);
 
   const handleOpenBrowser = async (acc: Account) => {
     setOpeningBrowserId(acc.id);
@@ -257,7 +300,11 @@ export function AccountsView({
       if (sess.status === "succeeded") {
         setFeedbackTone("success");
         setFeedbackAccount(null);
-        setFeedback(`${label} 扫码登录：${sess.message || "登录成功"}`);
+        setFeedback(
+          sess.message && sess.message !== "登录成功"
+            ? `${label} 登录成功：${sess.message}`
+            : `${label} 已登录成功`,
+        );
         onRefresh();
       } else if (sess.status === "failed") {
         setFeedbackTone("error");
@@ -506,26 +553,85 @@ export function AccountsView({
     }
   };
 
-  const availablePlatforms = Array.from(new Set(accounts.map((a) => a.platform)));
-  const filteredAccounts = accounts.filter((acc) => {
-    if (platformFilter !== "all" && acc.platform !== platformFilter) return false;
-    if (healthFilter !== "all") {
-      if (healthFilter === "ok" && acc.health_status !== "ok") return false;
-      if (healthFilter === "auth_required" && acc.health_status !== "auth_required") return false;
-      if (healthFilter === "unknown" && (acc.health_status === "ok" || acc.health_status === "auth_required")) {
-        return false;
+  const healthCounts = useMemo(() => {
+    let ok = 0;
+    let authRequired = 0;
+    let unknown = 0;
+    for (const acc of accounts) {
+      if (acc.health_status === "ok") ok += 1;
+      else if (acc.health_status === "auth_required") authRequired += 1;
+      else unknown += 1;
+    }
+    return {
+      all: accounts.length,
+      ok,
+      auth_required: authRequired,
+      unknown,
+    };
+  }, [accounts]);
+
+  const availablePlatforms = useMemo(
+    () => Array.from(new Set(accounts.map((a) => a.platform))),
+    [accounts],
+  );
+
+  const filteredAccounts = useMemo(
+    () =>
+      accounts.filter((acc) => {
+        if (platformFilter !== "all" && acc.platform !== platformFilter) return false;
+        if (groupFilter === "__ungrouped__") {
+          if ((acc.group_ids?.length ?? 0) > 0 || (acc.groups?.length ?? 0) > 0) return false;
+        } else if (groupFilter !== "all") {
+          const inGroup =
+            (acc.group_ids ?? []).includes(groupFilter) ||
+            (acc.groups ?? []).some((g) => g.id === groupFilter);
+          if (!inGroup) return false;
+        }
+        if (healthFilter !== "all") {
+          if (healthFilter === "ok" && acc.health_status !== "ok") return false;
+          if (healthFilter === "auth_required" && acc.health_status !== "auth_required") return false;
+          if (
+            healthFilter === "unknown" &&
+            (acc.health_status === "ok" || acc.health_status === "auth_required")
+          ) {
+            return false;
+          }
+        }
+        if (accountSearch.trim()) {
+          return matchesPlatformOrAccountSearch(accountSearch, {
+            platform: acc.platform,
+            accountName: acc.display_name,
+            title: acc.notes,
+            id: acc.id,
+          });
+        }
+        return true;
+      }),
+    [accountSearch, accounts, groupFilter, healthFilter, platformFilter],
+  );
+
+  const groupedByPlatform = useMemo(() => {
+    const map = new Map<string, Account[]>();
+    for (const acc of filteredAccounts) {
+      const list = map.get(acc.platform);
+      if (list) list.push(acc);
+      else map.set(acc.platform, [acc]);
+    }
+    const ordered: Array<{ platform: string; items: Account[] }> = [];
+    for (const key of Object.keys(PLATFORM_LABELS)) {
+      const items = map.get(key);
+      if (items && items.length > 0) {
+        ordered.push({ platform: key, items });
+        map.delete(key);
       }
     }
-    if (accountSearch.trim()) {
-      return matchesPlatformOrAccountSearch(accountSearch, {
-        platform: acc.platform,
-        accountName: acc.display_name,
-        title: acc.notes,
-        id: acc.id,
-      });
+    for (const [platform, items] of map.entries()) {
+      if (items.length > 0) {
+        ordered.push({ platform, items });
+      }
     }
-    return true;
-  });
+    return ordered;
+  }, [filteredAccounts]);
 
   const handleBatchCheck = async () => {
     if (filteredAccounts.length === 0 || batchChecking) return;
@@ -647,15 +753,27 @@ export function AccountsView({
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">账号与分组</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+    <div className="space-y-3.5 pb-12">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-xl font-semibold tracking-tight">账号与分组</h1>
+          <TabsBar
+            layoutId="accounts-groups-tab"
+            value={tab}
+            onChange={(v) => {
+              setTab(v as WorkspaceTab);
+              setOpenMenuId(null);
+            }}
+            options={[
+              { value: "accounts", label: "我的账号", count: accounts.length },
+              { value: "groups", label: "发布分组", count: groups.length },
+            ]}
+          />
+          <span className="hidden text-xs text-muted-foreground xl:inline">
             {tab === "accounts"
-              ? "「我的账号」只管理单个账号的登录与所属分组；一个账号可加入多个分组。"
-              : "「发布分组」只管理一组要一起发稿的账号；每个账号在同组内唯一且不会重复。"}
-          </p>
+              ? "一个账号可加入多个发布分组"
+              : "移除成员或删除分组都不会删除账号"}
+          </span>
         </div>
         {tab === "accounts" ? (
           <Button size="sm" onClick={() => setShowAddAccount(true)}>
@@ -667,66 +785,6 @@ export function AccountsView({
             <Plus className="h-3.5 w-3.5" />
             新建分组
           </Button>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <TabsBar
-          layoutId="accounts-groups-tab"
-          value={tab}
-          onChange={(v) => {
-            setTab(v as WorkspaceTab);
-            setOpenMenuId(null);
-          }}
-          options={[
-            { value: "accounts", label: "我的账号", count: accounts.length },
-            { value: "groups", label: "发布分组", count: groups.length },
-          ]}
-        />
-        {tab === "accounts" ? (
-          <div className="flex items-center gap-3">
-            <span className="hidden text-xs text-muted-foreground sm:inline">
-              切换卡片或列表视图管理账号
-            </span>
-            <div
-              className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-muted/60 p-0.5"
-              role="group"
-              aria-label="账号视图切换"
-            >
-              <button
-                type="button"
-                onClick={() => changeLayoutMode("card")}
-                title="卡片视图"
-                aria-pressed={layoutMode === "card"}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                  layoutMode === "card"
-                    ? "border border-border/60 bg-background text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span>卡片</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => changeLayoutMode("list")}
-                title="列表视图"
-                aria-pressed={layoutMode === "list"}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                  layoutMode === "list"
-                    ? "border border-border/60 bg-background text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <List className="h-3.5 w-3.5" />
-                <span>列表</span>
-              </button>
-            </div>
-          </div>
-        ) : (
-          <span className="text-xs text-muted-foreground">
-            移除成员或删除分组都不会删除你的账号
-          </span>
         )}
       </div>
 
@@ -801,59 +859,199 @@ export function AccountsView({
               </Card>
             ) : (
               (() => {
-                const renderFilterBar = () => (
-                  <div className="mb-4 flex flex-wrap items-center gap-2">
-                    <div className="relative min-w-[200px] flex-1">
-                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                      <Input
-                        value={accountSearch}
-                        onChange={(e) => setAccountSearch(e.target.value)}
-                        placeholder="搜索账号名、平台（如 视频号 / B站）、备注或编号"
-                        className="h-8 pl-8 text-xs"
+                const renderFilterBar = () => {
+                  const statusTabs: Array<{
+                    key: "all" | "ok" | "auth_required" | "unknown";
+                    label: string;
+                    count: number;
+                    dotClass?: string;
+                  }> = [
+                    { key: "all", label: "全部", count: healthCounts.all },
+                    { key: "ok", label: "已登录", count: healthCounts.ok, dotClass: "bg-emerald-500" },
+                    {
+                      key: "auth_required",
+                      label: "需重登",
+                      count: healthCounts.auth_required,
+                      dotClass: "bg-amber-500",
+                    },
+                    { key: "unknown", label: "待登录", count: healthCounts.unknown, dotClass: "bg-zinc-400" },
+                  ];
+                  return (
+                    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-border/80 bg-card/85 p-2 shadow-2xs">
+                      <div className="relative min-w-[180px] flex-1">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                        <Input
+                          value={accountSearch}
+                          onChange={(e) => setAccountSearch(e.target.value)}
+                          placeholder="搜索账号名、平台（如 视频号 / B站）、备注或编号"
+                          className="h-8 pl-8 pr-7 text-xs"
+                        />
+                        {accountSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setAccountSearch("")}
+                            aria-label="清空搜索"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div
+                        className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-muted/50 p-0.5"
+                        role="group"
+                        aria-label="按登录状态快速筛选"
+                      >
+                        {statusTabs.map((item) => {
+                          const active = healthFilter === item.key;
+                          const warnHighlight =
+                            item.key === "auth_required" && item.count > 0 && !active;
+                          return (
+                            <button
+                              key={item.key}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setHealthFilter(item.key)}
+                              className={cn(
+                                "inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors",
+                                active
+                                  ? "border border-border/60 bg-background text-foreground shadow-2xs"
+                                  : warnHighlight
+                                    ? "text-amber-700 hover:text-amber-800 dark:text-amber-300 dark:hover:text-amber-200"
+                                    : "text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {item.dotClass && (
+                                <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", item.dotClass)} />
+                              )}
+                              <span>{item.label}</span>
+                              <span
+                                className={cn(
+                                  "tabular-nums text-[10px]",
+                                  active
+                                    ? "text-muted-foreground"
+                                    : warnHighlight
+                                      ? "font-semibold text-amber-700 dark:text-amber-300"
+                                      : "text-muted-foreground/80",
+                                )}
+                              >
+                                {item.count}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <Select
+                        aria-label="按平台筛选"
+                        size="sm"
+                        value={platformFilter}
+                        onChange={setPlatformFilter}
+                        className="min-w-[104px]"
+                        options={[
+                          { value: "all", label: "全部平台" },
+                          ...availablePlatforms.map((p) => ({
+                            value: p,
+                            label: PLATFORM_LABELS[p] ?? p,
+                          })),
+                        ]}
                       />
-                    </div>
-                    <Select
-                      aria-label="按平台筛选"
-                      size="sm"
-                      value={platformFilter}
-                      onChange={setPlatformFilter}
-                      className="min-w-[110px]"
-                      options={[
-                        { value: "all", label: "全部平台" },
-                        ...availablePlatforms.map((p) => ({
-                          value: p,
-                          label: PLATFORM_LABELS[p] ?? p,
-                        })),
-                      ]}
-                    />
-                    <Select
-                      aria-label="按登录状态筛选"
-                      size="sm"
-                      value={healthFilter}
-                      onChange={(v) => setHealthFilter(v as "all" | "ok" | "auth_required" | "unknown")}
-                      className="min-w-[110px]"
-                      options={[
-                        { value: "all", label: "全部状态" },
-                        { value: "ok", label: "已登录" },
-                        { value: "auth_required", label: "需重登" },
-                        { value: "unknown", label: "待登录" },
-                      ]}
-                    />
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={batchChecking || filteredAccounts.length === 0}
-                      onClick={() => void handleBatchCheck()}
-                    >
-                      {batchChecking ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <ShieldCheck className="h-3.5 w-3.5" />
+
+                      {groups.length > 0 && (
+                        <Select
+                          aria-label="按分组筛选"
+                          size="sm"
+                          value={groupFilter}
+                          onChange={setGroupFilter}
+                          className="min-w-[104px]"
+                          options={[
+                            { value: "all", label: "全部分组" },
+                            { value: "__ungrouped__", label: "未分组" },
+                            ...groups.map((g) => ({
+                              value: g.id,
+                              label: g.name,
+                            })),
+                          ]}
+                        />
                       )}
-                      {batchChecking ? batchCheckProgress ?? "检测中..." : `批量检测登录态 (${filteredAccounts.length})`}
-                    </Button>
-                  </div>
-                );
+
+                      <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8 gap-1.5 px-2.5 text-xs"
+                          disabled={batchChecking || filteredAccounts.length === 0}
+                          onClick={() => void handleBatchCheck()}
+                        >
+                          {batchChecking ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                          )}
+                          {batchChecking
+                            ? batchCheckProgress ?? "检测中..."
+                            : `批量检测 (${filteredAccounts.length})`}
+                        </Button>
+
+                        {availablePlatforms.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={toggleGroupByPlatform}
+                            aria-pressed={groupByPlatform}
+                            title="按平台分组显示"
+                            className={cn(
+                              "inline-flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors",
+                              groupByPlatform
+                                ? "border-foreground/25 bg-secondary text-foreground shadow-2xs"
+                                : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+                            )}
+                          >
+                            <Layers className="h-3.5 w-3.5" />
+                            <span>按平台</span>
+                          </button>
+                        )}
+
+                        <div
+                          className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-border bg-muted/60 p-0.5"
+                          role="group"
+                          aria-label="账号视图切换"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => changeLayoutMode("card")}
+                            title="卡片视图"
+                            aria-pressed={layoutMode === "card"}
+                            className={cn(
+                              "inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors",
+                              layoutMode === "card"
+                                ? "border border-border/60 bg-background text-foreground shadow-2xs"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            <LayoutGrid className="h-3.5 w-3.5" />
+                            <span>卡片</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => changeLayoutMode("list")}
+                            title="列表视图"
+                            aria-pressed={layoutMode === "list"}
+                            className={cn(
+                              "inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors",
+                              layoutMode === "list"
+                                ? "border border-border/60 bg-background text-foreground shadow-2xs"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            <List className="h-3.5 w-3.5" />
+                            <span>列表</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                };
 
                 const renderActionMenu = (acc: Account) => {
                   const isOpen = openMenuId === acc.id;
@@ -862,13 +1060,13 @@ export function AccountsView({
                       <Button
                         variant="outline"
                         size="icon"
-                        className="h-8 w-8"
+                        className="h-7 w-7"
                         title="更多操作"
                         aria-label={`更多操作 ${acc.display_name}`}
                         aria-expanded={isOpen}
                         onClick={() => setOpenMenuId(isOpen ? null : acc.id)}
                       >
-                        <MoreHorizontal className="h-4 w-4 text-muted-foreground" />
+                        <MoreHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
                       </Button>
                       <AnimatePresence>
                         {isOpen && (
@@ -975,10 +1173,12 @@ export function AccountsView({
                       <Button
                         variant={acc.health_status === "ok" ? "outline" : "default"}
                         size="sm"
+                        className="h-7 gap-1 px-2 text-[11px]"
+                        title="OAuth 2.0 授权"
                         onClick={() => void openXCredModal(acc)}
                       >
-                        <KeyRound className="h-3.5 w-3.5" />
-                        OAuth 2.0 授权
+                        <KeyRound className="h-3 w-3" />
+                        OAuth 授权
                       </Button>
                     );
                   }
@@ -988,6 +1188,7 @@ export function AccountsView({
                       <Button
                         variant="outline"
                         size="sm"
+                        className="h-7 gap-1 px-2 text-[11px]"
                         disabled={isBusy}
                         onClick={async () => {
                           setBusyAccountId(acc.id);
@@ -1009,9 +1210,9 @@ export function AccountsView({
                         }}
                       >
                         {isBusy ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <Loader2 className="h-3 w-3 animate-spin" />
                         ) : (
-                          <ShieldCheck className="h-3.5 w-3.5" />
+                          <ShieldCheck className="h-3 w-3" />
                         )}
                         {isBusy ? "检测中..." : "检测"}
                       </Button>
@@ -1021,10 +1222,11 @@ export function AccountsView({
                   if (activeSess && isActiveLoginStatus(activeSess.status)) {
                     const isCompleting = completingAccountId === acc.id;
                     return (
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1">
                         {activeSess.login_mode === "clean_native" && activeSess.can_complete && (
                           <Button
                             size="sm"
+                            className="h-7 gap-1 px-2 text-[11px]"
                             disabled={isCompleting}
                             onClick={async () => {
                               setCompletingAccountId(acc.id);
@@ -1044,48 +1246,103 @@ export function AccountsView({
                             }}
                           >
                             {isCompleting ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              <Loader2 className="h-3 w-3 animate-spin" />
                             ) : (
-                              <Check className="h-3.5 w-3.5" />
+                              <Check className="h-3 w-3" />
                             )}
-                            我已登完，立即核验
+                            我已登录
                           </Button>
                         )}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={activeSess.status === "closing" || activeSess.status === "cancelling"}
-                          onClick={async () => {
-                            try {
-                              const res = await sauApi.focusAccountLogin(acc.id);
-                              if (!res.focused && res.message) {
-                                setFeedbackTone("info");
-                                setFeedbackAccount(null);
-                                setFeedback(res.message);
+                        {activeSess.can_focus && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 gap-1 px-2 text-[11px]"
+                            disabled={activeSess.status === "closing" || activeSess.status === "cancelling"}
+                            onClick={async () => {
+                              try {
+                                const res = await sauApi.focusAccountLogin(acc.id);
+                                if (!res.focused && res.message) {
+                                  setFeedbackTone("info");
+                                  setFeedbackAccount(null);
+                                  setFeedback(res.message);
+                                }
+                              } catch (err) {
+                                setFeedbackTone("error");
+                                setFeedbackAccount(acc);
+                                setFeedback(err instanceof Error ? err.message : String(err));
                               }
-                            } catch (err) {
-                              setFeedbackTone("error");
-                              setFeedbackAccount(acc);
-                              setFeedback(err instanceof Error ? err.message : String(err));
+                            }}
+                            title={getLoginSessionHeadline(activeSess)}
+                          >
+                            <Loader2 className="h-3 w-3 animate-spin text-emerald-600" />
+                            <ExternalLink className="h-3 w-3" />
+                            {activeSess.status === "closing"
+                              ? "关闭中..."
+                              : activeSess.status === "cancelling"
+                                ? "取消中..."
+                                : activeSess.status === "verifying"
+                                  ? "保存中..."
+                                  : "唤起窗口"}
+                          </Button>
+                        )}
+                        {activeSess.platform === "bilibili" && activeSess.login_mode === "in_app_qr" && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 gap-1 px-2 text-[11px]"
+                            disabled={
+                              switchingFallbackAccountId === acc.id ||
+                              activeSess.status === "verifying" ||
+                              activeSess.status === "cancelling"
                             }
-                          }}
-                          title={activeSess.message}
-                        >
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600" />
-                          <ExternalLink className="h-3 w-3" />
-                          {activeSess.status === "closing"
-                            ? "关闭中..."
-                            : activeSess.status === "cancelling"
-                              ? "取消中..."
-                              : activeSess.status === "verifying"
-                                ? "核验中..."
-                                : "唤起窗口"}
-                        </Button>
+                            onClick={async () => {
+                              setSwitchingFallbackAccountId(acc.id);
+                              try {
+                                const cancelled = await sauApi.cancelAccountLogin(
+                                  acc.id,
+                                  activeSess.session_id,
+                                );
+                                applySession(cancelled);
+                                if (isActiveLoginStatus(cancelled.status)) {
+                                  setFeedbackTone("error");
+                                  setFeedbackAccount(acc);
+                                  setFeedback("当前扫码会话仍在退出中，请稍候再试");
+                                  return;
+                                }
+                                const next = await sauApi.startAccountLogin(
+                                  acc.id,
+                                  undefined,
+                                  "terminal_fallback",
+                                );
+                                applySession(next);
+                                setFeedbackTone(next.status === "failed" ? "error" : "info");
+                                setFeedbackAccount(next.status === "failed" ? acc : null);
+                                setFeedback(
+                                  next.status === "failed"
+                                    ? `${acc.display_name} 启动备用终端登录失败：${next.message}`
+                                    : `${acc.display_name}：已切换到备用终端登录`,
+                                );
+                              } catch (err) {
+                                setFeedbackTone("error");
+                                setFeedbackAccount(acc);
+                                setFeedback(err instanceof Error ? err.message : String(err));
+                              } finally {
+                                setSwitchingFallbackAccountId((curr) => (curr === acc.id ? null : curr));
+                              }
+                            }}
+                          >
+                            {switchingFallbackAccountId === acc.id && (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            )}
+                            {switchingFallbackAccountId === acc.id ? "切换中..." : "备用终端登录"}
+                          </Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="sm"
                           disabled={activeSess.status === "cancelling"}
-                          className="h-8 px-2 text-xs text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                          className="h-7 px-2 text-[11px] text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40"
                           onClick={async () => {
                             try {
                               const next = await sauApi.cancelAccountLogin(
@@ -1116,6 +1373,7 @@ export function AccountsView({
                   return (
                     <Button
                       size="sm"
+                      className="h-7 gap-1 px-2 text-[11px]"
                       disabled={isBusy}
                       onClick={async () => {
                         setBusyAccountId(acc.id);
@@ -1127,9 +1385,14 @@ export function AccountsView({
                             setFeedbackAccount(acc);
                             setFeedback(`${acc.display_name} 扫码登录失败：${sess.message}`);
                           } else {
+                            const caution = getLoginSessionCaution(sess);
                             setFeedbackTone("info");
                             setFeedbackAccount(null);
-                            setFeedback(`${acc.display_name}：${getLoginSessionGuidance(sess)}`);
+                            setFeedback(
+                              caution
+                                ? `${acc.display_name}：${getLoginSessionHeadline(sess)}（${caution}）`
+                                : `${acc.display_name}：${getLoginSessionHeadline(sess)}`,
+                            );
                           }
                         } catch (err) {
                           setFeedbackTone("error");
@@ -1143,18 +1406,21 @@ export function AccountsView({
                       }}
                     >
                       {isBusy ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <Loader2 className="h-3 w-3 animate-spin" />
                       ) : (
-                        <QrCode className="h-3.5 w-3.5" />
+                        <QrCode className="h-3 w-3" />
                       )}
                       {isBusy ? "启动中..." : "扫码登录"}
                     </Button>
                   );
                 };
 
-                const renderActiveLoginBanner = (sess: LoginSessionInfo, compact = false) => (
+                const renderActiveLoginBanner = (sess: LoginSessionInfo, compact = false) => {
+                  const detail = getLoginSessionDetail(sess);
+                  const caution = getLoginSessionCaution(sess);
+                  return (
                   <div
-                    className={`flex items-center gap-3 rounded-lg border border-emerald-200/80 bg-emerald-50/60 p-2.5 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/35 dark:text-emerald-100 ${compact ? "mt-2.5" : ""}`}
+                    className={`flex items-start gap-3 rounded-lg border border-emerald-200/80 bg-emerald-50/60 p-2.5 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/35 dark:text-emerald-100 ${compact ? "mt-2.5" : ""}`}
                   >
                     {sess.qr_data_url ? (
                       <img
@@ -1163,23 +1429,44 @@ export function AccountsView({
                         className={`${compact ? "h-20 w-20" : "h-28 w-28"} shrink-0 rounded-lg border border-border bg-white p-1.5 object-contain`}
                       />
                     ) : (
-                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-emerald-600" />
+                      <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-emerald-600" />
                     )}
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5 font-medium">
-                        <span>{getLoginSessionHeadline(sess)}</span>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5 font-semibold">
+                          <span>{getLoginSessionHeadline(sess)}</span>
+                          {sess.login_mode === "clean_native" && (
+                            <span className="rounded bg-emerald-200/70 px-1.5 py-0 text-[10px] font-medium text-emerald-900 dark:bg-emerald-900/70 dark:text-emerald-200">
+                              防风控模式
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-emerald-900/85 dark:text-emerald-100/85">
+                          {getLoginSessionGuidance(sess)}
+                        </p>
+                        {detail && (
+                          <p className="text-[11px] font-medium leading-relaxed text-emerald-950 dark:text-emerald-50">
+                            {detail}
+                          </p>
+                        )}
                       </div>
-                      <p className="text-[11px] leading-relaxed text-emerald-950 dark:text-emerald-100">
-                        {getLoginSessionGuidance(sess)}
-                      </p>
+                      {caution && (
+                        <div className="flex items-start gap-1.5 rounded-md border border-amber-300/90 bg-amber-50 px-2 py-1 text-[11px] font-semibold leading-snug text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-200">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <span>{caution}</span>
+                        </div>
+                      )}
                       {sess.qr_data_url && (
                         <p className="text-[11px] leading-relaxed opacity-80">
-                          部分平台支持二维码自动刷新；如失效或遇滑块/短信二验请点「唤起窗口」。
+                          {sess.login_mode === "in_app_qr"
+                            ? "二维码过期会自动刷新；如遇风控或需短信/密码登录，可点「备用终端登录」。"
+                            : "二维码失效或需验证码时，请点「唤起窗口」。"}
                         </p>
                       )}
                     </div>
                   </div>
-                );
+                  );
+                };
 
                 if (filteredAccounts.length === 0) {
                   return (
@@ -1192,6 +1479,7 @@ export function AccountsView({
                           onClick={() => {
                             setAccountSearch("");
                             setPlatformFilter("all");
+                            setGroupFilter("all");
                             setHealthFilter("all");
                           }}
                           className="ml-2 font-medium text-foreground underline underline-offset-2"
@@ -1203,6 +1491,348 @@ export function AccountsView({
                   );
                 }
 
+                const renderPlatformHeader = (platform: string, count: number) => (
+                  <div className="mb-2 flex items-center gap-2">
+                    <PlatformIcon platform={platform} size="xs" />
+                    <span className="text-xs font-semibold text-foreground">
+                      {PLATFORM_LABELS[platform] ?? platform}
+                    </span>
+                    <span className="rounded-full bg-muted px-1.5 py-0 text-[10px] font-medium tabular-nums text-muted-foreground">
+                      {count}
+                    </span>
+                    <div className="h-px flex-1 bg-border/60" />
+                  </div>
+                );
+
+                const renderRiskBadge = (platform: string) => {
+                  if (!isPlatformSelectable(platform, policies)) {
+                    return (
+                      <Badge
+                        variant="warning"
+                        className="shrink-0 px-1.5 py-0 text-[10px]"
+                        title={getPlatformDisabledReason(platform, policies)}
+                      >
+                        高风控 · 不可选
+                      </Badge>
+                    );
+                  }
+                  if (platform === "xiaohongshu") {
+                    return (
+                      <Badge variant="warning" className="shrink-0 px-1.5 py-0 text-[10px]">
+                        高风控
+                      </Badge>
+                    );
+                  }
+                  return null;
+                };
+
+                const renderAccountTable = (items: Account[]) => (
+                  <div className="rounded-xl border border-border bg-card shadow-2xs">
+                    <div className="hidden items-center gap-3 rounded-t-xl border-b border-border/80 bg-muted/35 px-3.5 py-2 text-[11px] font-medium text-muted-foreground md:grid md:grid-cols-[minmax(200px,2.2fr)_116px_minmax(140px,1.3fr)_84px_minmax(196px,auto)]">
+                      <span>账号</span>
+                      <span>平台</span>
+                      <span>所属分组</span>
+                      <span>状态</span>
+                      <span className="text-right">操作</span>
+                    </div>
+                    <div className="divide-y divide-border/60">
+                      {items.map((acc) => {
+                        const joinedGroups = acc.groups ?? [];
+                        const activeSess = effectiveSessions[acc.id];
+                        const isLoggingIn = Boolean(activeSess && isActiveLoginStatus(activeSess.status));
+                        const trimmedNick = acc.platform_nickname?.trim();
+                        const secondaryText =
+                          trimmedNick && trimmedNick !== acc.display_name.trim()
+                            ? trimmedNick
+                            : acc.notes?.trim() || "";
+                        return (
+                          <div
+                            key={acc.id}
+                            className={cn(
+                              "relative px-3.5 py-2 transition-colors hover:bg-muted/25",
+                              openMenuId === acc.id && "z-30",
+                            )}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2.5 md:grid md:grid-cols-[minmax(200px,2.2fr)_116px_minmax(140px,1.3fr)_84px_minmax(196px,auto)] md:gap-3">
+                              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                <AccountAvatar
+                                  account={acc}
+                                  size="sm"
+                                  showPlatformBadge={false}
+                                  showStatusDot={false}
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    <span
+                                      className="truncate text-[13px] font-semibold text-foreground"
+                                      title={acc.display_name}
+                                    >
+                                      {acc.display_name}
+                                    </span>
+                                    {(acc.duplicate_uid_account_names?.length ?? 0) > 0 && (
+                                      <Badge
+                                        variant="warning"
+                                        className="shrink-0 px-1.5 py-0 text-[10px]"
+                                        title={`与 ${acc.duplicate_uid_account_names?.join("、")} 共享相同平台 UID`}
+                                      >
+                                        疑似重复登录
+                                      </Badge>
+                                    )}
+                                    {secondaryText && (
+                                      <span
+                                        className="hidden truncate text-[11px] text-muted-foreground lg:inline"
+                                        title={secondaryText}
+                                      >
+                                        {secondaryText}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground md:hidden">
+                                    <PlatformIcon platform={acc.platform} size="xs" />
+                                    <span>{PLATFORM_LABELS[acc.platform] ?? acc.platform}</span>
+                                    {renderRiskBadge(acc.platform)}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="hidden min-w-0 items-center gap-1.5 text-xs text-muted-foreground md:flex">
+                                <PlatformIcon platform={acc.platform} size="xs" />
+                                <span className="truncate">{PLATFORM_LABELS[acc.platform] ?? acc.platform}</span>
+                                {renderRiskBadge(acc.platform)}
+                              </div>
+
+                              <div className="hidden min-w-0 items-center gap-1 md:flex">
+                                {joinedGroups.slice(0, 2).map((g) => (
+                                  <button
+                                    key={g.id}
+                                    type="button"
+                                    onClick={() => openEditAccountGroups(acc)}
+                                    title={`调整分组（${joinedGroups.map((x) => x.name).join("、")}）`}
+                                    className="inline-flex max-w-[96px] items-center gap-1 rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground transition-colors hover:border-foreground/25"
+                                  >
+                                    <span
+                                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                      style={{ backgroundColor: getGroupColor(g.id) }}
+                                    />
+                                    <span className="truncate">{g.name}</span>
+                                  </button>
+                                ))}
+                                {joinedGroups.length > 2 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditAccountGroups(acc)}
+                                    title={joinedGroups.map((x) => x.name).join("、")}
+                                    className="shrink-0 rounded-full border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:text-foreground"
+                                  >
+                                    +{joinedGroups.length - 2}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openEditAccountGroups(acc)}
+                                  title="调整所属分组"
+                                  className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                                >
+                                  {joinedGroups.length === 0 ? "+ 分组" : "编辑"}
+                                </button>
+                              </div>
+
+                              <div className="flex items-center">
+                                <StatusPill status={acc.health_status} />
+                              </div>
+
+                              <div className="flex shrink-0 items-center justify-end gap-1">
+                                {!isLoggingIn && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 gap-1 px-2 text-[11px]"
+                                    disabled={openingBrowserId === acc.id}
+                                    title="以当前账号登录态进入平台创作后台查看或操作"
+                                    onClick={() => void handleOpenBrowser(acc)}
+                                  >
+                                    {openingBrowserId === acc.id ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <ExternalLink className="h-3 w-3" />
+                                    )}
+                                    进后台
+                                  </Button>
+                                )}
+                                {renderPrimaryButton(acc)}
+                                {renderActionMenu(acc)}
+                              </div>
+                            </div>
+                            {isLoggingIn && activeSess ? renderActiveLoginBanner(activeSess, true) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+
+                const renderAccountGrid = (items: Account[]) => (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {items.map((acc) => {
+                      const joinedGroups = acc.groups ?? [];
+                      const activeSess = effectiveSessions[acc.id];
+                      const isLoggingIn = Boolean(activeSess && isActiveLoginStatus(activeSess.status));
+                      const trimmedNick = acc.platform_nickname?.trim();
+                      const metaText =
+                        trimmedNick && trimmedNick !== acc.display_name.trim()
+                          ? trimmedNick
+                          : acc.notes?.trim() || "";
+                      const allGroupNames = joinedGroups.map((g) => g.name).join("、");
+                      return (
+                        <div
+                          key={acc.id}
+                          className={cn(
+                            "relative",
+                            openMenuId === acc.id && "z-30",
+                            isLoggingIn && "sm:col-span-2",
+                          )}
+                        >
+                          <Card className="h-full overflow-visible transition-colors hover:border-foreground/25">
+                            <CardContent className="flex h-full flex-col justify-between gap-2.5 p-3">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                  <AccountAvatar
+                                    account={acc}
+                                    size="md"
+                                    showPlatformBadge
+                                    showStatusDot={false}
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1">
+                                      <span
+                                        className="truncate text-[13.5px] font-semibold leading-tight text-foreground"
+                                        title={acc.display_name}
+                                      >
+                                        {acc.display_name}
+                                      </span>
+                                      {(acc.duplicate_uid_account_names?.length ?? 0) > 0 && (
+                                        <Badge
+                                          variant="warning"
+                                          className="shrink-0 px-1 py-0 text-[10px]"
+                                          title={`与 ${acc.duplicate_uid_account_names?.join("、")} 共享相同平台 UID`}
+                                        >
+                                          疑似重复登录
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+                                      <span className="shrink-0">
+                                        {PLATFORM_LABELS[acc.platform] ?? acc.platform}
+                                      </span>
+                                      {renderRiskBadge(acc.platform)}
+                                      {metaText && (
+                                        <span className="truncate opacity-80" title={metaText}>
+                                          · {metaText}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                                <StatusPill status={acc.health_status} />
+                              </div>
+
+                              {isLoggingIn && activeSess ? renderActiveLoginBanner(activeSess, true) : null}
+
+                              <div className="flex items-center justify-between gap-1.5 border-t border-border/50 pt-2">
+                                <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+                                  {joinedGroups.length === 0 ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditAccountGroups(acc)}
+                                      className="truncate rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                                    >
+                                      + 分组
+                                    </button>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditAccountGroups(acc)}
+                                        title={`调整分组（${allGroupNames}）`}
+                                        className="inline-flex max-w-[104px] items-center gap-1 rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground transition-colors hover:border-foreground/25"
+                                      >
+                                        <span
+                                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                          style={{ backgroundColor: getGroupColor(joinedGroups[0].id) }}
+                                        />
+                                        <span className="truncate">{joinedGroups[0].name}</span>
+                                      </button>
+                                      {joinedGroups.length > 1 ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => openEditAccountGroups(acc)}
+                                          title={allGroupNames}
+                                          className="shrink-0 rounded-full border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                                        >
+                                          +{joinedGroups.length - 1}
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => openEditAccountGroups(acc)}
+                                          title="调整所属分组"
+                                          aria-label={`调整 ${acc.display_name} 所属分组`}
+                                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                                        >
+                                          +
+                                        </button>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {!isLoggingIn &&
+                                    (acc.health_status === "ok" ? (
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-7 gap-1 px-2 text-[11px]"
+                                        disabled={openingBrowserId === acc.id}
+                                        title="以当前账号登录态进入平台创作后台查看或操作"
+                                        onClick={() => void handleOpenBrowser(acc)}
+                                      >
+                                        {openingBrowserId === acc.id ? (
+                                          <Loader2 className="h-3 w-3 animate-spin" />
+                                        ) : (
+                                          <ExternalLink className="h-3 w-3" />
+                                        )}
+                                        进后台
+                                      </Button>
+                                    ) : (
+                                      <Button
+                                        variant="outline"
+                                        size="icon"
+                                        className="h-7 w-7"
+                                        disabled={openingBrowserId === acc.id}
+                                        title="进入创作后台"
+                                        aria-label={`进入 ${acc.display_name} 创作后台`}
+                                        onClick={() => void handleOpenBrowser(acc)}
+                                      >
+                                        {openingBrowserId === acc.id ? (
+                                          <Loader2 className="h-3 w-3 animate-spin" />
+                                        ) : (
+                                          <ExternalLink className="h-3 w-3" />
+                                        )}
+                                      </Button>
+                                    ))}
+                                  {renderPrimaryButton(acc)}
+                                  {renderActionMenu(acc)}
+                                </div>
+                              </div>
+                            </CardContent>
+                          </Card>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+
                 if (layoutMode === "list") {
                   return (
                     <div>
@@ -1212,127 +1842,19 @@ export function AccountsView({
                         initial={{ opacity: 0, y: 4 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.14 }}
-                        className="divide-y divide-border/70 rounded-xl border border-border bg-card shadow-2xs"
                       >
-                        {filteredAccounts.map((acc) => {
-                        const joinedGroups = acc.groups ?? [];
-                        return (
-                          <div key={acc.id} className="px-4 py-3 transition-colors hover:bg-muted/25">
-                            <div className="flex flex-wrap items-center justify-between gap-3 sm:flex-nowrap">
-                              <div className="flex min-w-0 flex-1 items-center gap-3">
-                                <AccountAvatar
-                                  account={acc}
-                                  size="md"
-                                  showPlatformBadge={false}
-                                  showStatusDot={false}
-                                />
-                                <div className="min-w-0">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="truncate text-sm font-semibold text-foreground">
-                                      {acc.display_name}
-                                    </span>
-                                    {(acc.duplicate_uid_account_names?.length ?? 0) > 0 && (
-                                      <Badge
-                                        variant="warning"
-                                        className="px-1.5 py-0 text-[10px]"
-                                        title={`与 ${acc.duplicate_uid_account_names?.join("、")} 共享相同平台 UID`}
-                                      >
-                                        疑似重复登录
-                                      </Badge>
-                                    )}
-                                  </div>
-                                  {acc.platform_nickname?.trim() &&
-                                    acc.platform_nickname.trim() !== acc.display_name.trim() && (
-                                      <div className="truncate text-[11px] text-muted-foreground">
-                                        {acc.platform_nickname.trim()}
-                                      </div>
-                                    )}
-                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                                    <PlatformIcon platform={acc.platform} size="xs" />
-                                    <span>{PLATFORM_LABELS[acc.platform] ?? acc.platform}</span>
-                                    {!isPlatformSelectable(acc.platform, policies) ? (
-                                      <Badge
-                                        variant="warning"
-                                        className="px-1.5 py-0 text-[10px]"
-                                        title={getPlatformDisabledReason(acc.platform, policies)}
-                                      >
-                                        高风控 · 不可选
-                                      </Badge>
-                                    ) : (
-                                      acc.platform === "xiaohongshu" && (
-                                        <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
-                                          高风控
-                                        </Badge>
-                                      )
-                                    )}
-                                    {acc.notes && (
-                                      <span className="hidden truncate text-[11px] opacity-80 lg:inline">
-                                        · {acc.notes}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="hidden max-w-[260px] flex-wrap items-center justify-end gap-1.5 md:flex">
-                                {joinedGroups.slice(0, 2).map((g) => (
-                                  <Badge
-                                    key={g.id}
-                                    variant="secondary"
-                                    className="gap-1.5 font-normal"
-                                  >
-                                    <span
-                                      className="h-1.5 w-1.5 rounded-full"
-                                      style={{ backgroundColor: getGroupColor(g.id) }}
-                                    />
-                                    {g.name}
-                                  </Badge>
-                                ))}
-                                {joinedGroups.length > 2 && (
-                                  <span className="text-[11px] text-muted-foreground">
-                                    +{joinedGroups.length - 2}
-                                  </span>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => openEditAccountGroups(acc)}
-                                  className="rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                                >
-                                  {joinedGroups.length === 0 ? "+ 分组" : "编辑"}
-                                </button>
-                              </div>
-
-                              <div className="flex shrink-0 items-center gap-2">
-                                <StatusPill status={acc.health_status} />
-                                {!isActiveLoginStatus(effectiveSessions[acc.id]?.status) && (
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    disabled={openingBrowserId === acc.id}
-                                    title="以当前账号登录态进入平台创作后台查看或操作"
-                                    onClick={() => void handleOpenBrowser(acc)}
-                                  >
-                                    {openingBrowserId === acc.id ? (
-                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                    ) : (
-                                      <ExternalLink className="h-3.5 w-3.5" />
-                                    )}
-                                    进后台
-                                  </Button>
-                                )}
-                                {renderPrimaryButton(acc)}
-                                {renderActionMenu(acc)}
-                              </div>
-                            </div>
-                            {(() => {
-                              const sess = effectiveSessions[acc.id];
-                              return sess && isActiveLoginStatus(sess.status)
-                                ? renderActiveLoginBanner(sess, true)
-                                : null;
-                            })()}
+                        {groupByPlatform ? (
+                          <div className="space-y-4">
+                            {groupedByPlatform.map(({ platform, items }) => (
+                              <section key={platform}>
+                                {renderPlatformHeader(platform, items.length)}
+                                {renderAccountTable(items)}
+                              </section>
+                            ))}
                           </div>
-                        );
-                        })}
+                        ) : (
+                          renderAccountTable(filteredAccounts)
+                        )}
                       </motion.div>
                     </div>
                   );
@@ -1346,131 +1868,19 @@ export function AccountsView({
                       initial={{ opacity: 0, y: 4 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.14 }}
-                      className="grid gap-4 md:grid-cols-2"
                     >
-                      {filteredAccounts.map((acc) => {
-                      const joinedGroups = acc.groups ?? [];
-                      return (
-                        <motion.div key={acc.id} layout>
-                          <Card className="h-full transition-colors hover:border-foreground/20">
-                            <CardContent className="flex h-full flex-col justify-between gap-4 p-4">
-                              <div className="flex items-start justify-between gap-3">
-                                <div className="flex min-w-0 items-center gap-3">
-                                  <AccountAvatar
-                                    account={acc}
-                                    size="lg"
-                                    showPlatformBadge={false}
-                                    showStatusDot={false}
-                                  />
-                                  <div className="min-w-0">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <span className="truncate text-[15px] font-semibold tracking-tight text-foreground">
-                                        {acc.display_name}
-                                      </span>
-                                      {(acc.duplicate_uid_account_names?.length ?? 0) > 0 && (
-                                        <Badge
-                                          variant="warning"
-                                          className="px-1.5 py-0 text-[10px]"
-                                          title={`与 ${acc.duplicate_uid_account_names?.join("、")} 共享相同平台 UID`}
-                                        >
-                                          疑似重复登录
-                                        </Badge>
-                                      )}
-                                    </div>
-                                    {acc.platform_nickname?.trim() &&
-                                      acc.platform_nickname.trim() !== acc.display_name.trim() && (
-                                        <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                                          {acc.platform_nickname.trim()}
-                                        </div>
-                                      )}
-                                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                                      <PlatformIcon platform={acc.platform} size="xs" />
-                                      <span>{PLATFORM_LABELS[acc.platform] ?? acc.platform}</span>
-                                      {!isPlatformSelectable(acc.platform, policies) ? (
-                                        <Badge
-                                          variant="warning"
-                                          className="px-1.5 py-0 text-[10px]"
-                                          title={getPlatformDisabledReason(acc.platform, policies)}
-                                        >
-                                          高风控 · 不可选
-                                        </Badge>
-                                      ) : (
-                                        acc.platform === "xiaohongshu" && (
-                                          <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
-                                            高风控
-                                          </Badge>
-                                        )
-                                      )}
-                                    </div>
-                                    {acc.notes && (
-                                      <p className="mt-1 truncate text-[11px] text-muted-foreground">
-                                        {acc.notes}
-                                      </p>
-                                    )}
-                                  </div>
-                                </div>
-                                <StatusPill status={acc.health_status} />
-                              </div>
-
-                              {(() => {
-                                const sess = effectiveSessions[acc.id];
-                                return sess && isActiveLoginStatus(sess.status)
-                                  ? renderActiveLoginBanner(sess, false)
-                                  : null;
-                              })()}
-
-                              <div>
-                                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
-                                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                                    {joinedGroups.map((g) => (
-                                      <Badge
-                                        key={g.id}
-                                        variant="secondary"
-                                        className="gap-1.5 font-normal"
-                                      >
-                                        <span
-                                          className="h-1.5 w-1.5 rounded-full"
-                                          style={{ backgroundColor: getGroupColor(g.id) }}
-                                        />
-                                        {g.name}
-                                      </Badge>
-                                    ))}
-                                    <button
-                                      type="button"
-                                      onClick={() => openEditAccountGroups(acc)}
-                                      className="rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                                    >
-                                      + 分组
-                                    </button>
-                                  </div>
-
-                                  <div className="flex shrink-0 items-center gap-1.5">
-                                    {!isActiveLoginStatus(effectiveSessions[acc.id]?.status) && (
-                                      <Button
-                                        variant="outline"
-                                        size="sm"
-                                        disabled={openingBrowserId === acc.id}
-                                        title="以当前账号登录态进入平台创作后台查看或操作"
-                                        onClick={() => void handleOpenBrowser(acc)}
-                                      >
-                                        {openingBrowserId === acc.id ? (
-                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                        ) : (
-                                          <ExternalLink className="h-3.5 w-3.5" />
-                                        )}
-                                        进后台
-                                      </Button>
-                                    )}
-                                    {renderPrimaryButton(acc)}
-                                    {renderActionMenu(acc)}
-                                  </div>
-                                </div>
-                              </div>
-                            </CardContent>
-                          </Card>
-                        </motion.div>
-                      );
-                      })}
+                      {groupByPlatform ? (
+                        <div className="space-y-4">
+                          {groupedByPlatform.map(({ platform, items }) => (
+                            <section key={platform}>
+                              {renderPlatformHeader(platform, items.length)}
+                              {renderAccountGrid(items)}
+                            </section>
+                          ))}
+                        </div>
+                      ) : (
+                        renderAccountGrid(filteredAccounts)
+                      )}
                     </motion.div>
                   </div>
                 );
@@ -1498,16 +1908,16 @@ export function AccountsView({
                 </Button>
               </Card>
             ) : (
-              <div className="space-y-4">
+              <div className="grid gap-3 xl:grid-cols-2">
                 {groups.map((group) => {
                   const members = group.accounts ?? [];
                   return (
                     <motion.div key={group.id} layout>
-                      <Card className="hover:border-foreground/20">
-                        <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0 pb-3">
-                          <div className="flex items-start gap-3">
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-subtle text-foreground">
-                              <FolderKanban className="h-5 w-5" />
+                      <Card className="h-full hover:border-foreground/20">
+                        <CardHeader className="flex-row flex-wrap items-start justify-between gap-2.5 space-y-0 p-4 pb-2.5">
+                          <div className="flex items-start gap-2.5">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-subtle text-foreground">
+                              <FolderKanban className="h-4 w-4" />
                             </div>
                             <div>
                               <CardTitle className="flex flex-wrap items-center gap-2 text-base">
@@ -1565,9 +1975,9 @@ export function AccountsView({
                           </div>
                         </CardHeader>
 
-                        <CardContent>
+                        <CardContent className="px-4 pb-4 pt-0">
                           {members.length === 0 ? (
-                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-surface-subtle/40 px-4 py-3 text-xs text-muted-foreground">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-surface-subtle/40 px-3 py-2.5 text-xs text-muted-foreground">
                               <span>这个分组还没有成员账号。</span>
                               <button
                                 type="button"
@@ -1578,7 +1988,7 @@ export function AccountsView({
                               </button>
                             </div>
                           ) : (
-                            <div className="flex flex-wrap gap-2">
+                            <div className="flex flex-wrap gap-1.5">
                               {members.map((m) => {
                                 const fullAcc = accountById.get(m.id);
                                 const resolvedMember = {
@@ -1591,7 +2001,7 @@ export function AccountsView({
                                 return (
                                   <div
                                     key={m.id}
-                                    className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface-subtle/70 py-1.5 pl-2 pr-1.5 text-xs"
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-subtle/70 py-1 pl-1.5 pr-1 text-xs"
                                   >
                                     <AccountAvatar
                                       account={resolvedMember}
@@ -1654,7 +2064,7 @@ export function AccountsView({
             setFeedback(
               loginMessage
                 ? `已添加「${created.display_name}」：${loginMessage}`
-                : `已添加账号「${created.display_name}」，可随时点击「扫码登录」完成授权。`,
+                : `已添加「${created.display_name}」，可随时点击「扫码登录」。`,
             );
           }
           onRefresh();
@@ -1798,7 +2208,7 @@ export function AccountsView({
             <Input
               value={groupTags}
               onChange={(e) => setGroupTags(e.target.value)}
-              placeholder="AI, 开源, 独立开发"
+              placeholder="例如：AI, 开源, 独立开发"
             />
           </div>
           {accounts.length > 0 && (

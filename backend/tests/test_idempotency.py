@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from sau_desktop.db import Database
-from sau_desktop.service import ControlPlaneService
-from sau_desktop.state_machine import (
+from sadou.db import Database
+from sadou.service import ControlPlaneService
+from sadou.state_machine import (
     DuplicateJobError,
     ErrorCode,
     JobStatus,

@@ -1,6 +1,6 @@
 # 撒豆自动投稿（Sadou）架构设计与开发方案（方案 B：Tauri 极薄壳 + 全 Python 后端）
 
-> 仓库：`makergain-labs/social-auto-upload-desktop` · 应用名：**撒豆自动投稿（Sadou）** · CLI：`sau-desk` · 协议：**MIT**
+> 仓库：`makergain-labs/social-auto-upload-desktop` · 应用名：**撒豆自动投稿（Sadou）** · CLI：`sadou` · 协议：**MIT**
 
 本文档记录经评审收敛后的最终技术架构、安全边界、打包公证方案、协议设计与分阶段开发路线，供后续各阶段干净会话直接照图执行。
 
@@ -13,10 +13,10 @@
 3. **Tauri 极薄壳（<200 行 Rust）+ 全 Python 业务底座（方案 B）**：
    - 不使用 Rust 重写 15,000+ 行浏览器上传器，也不把控制面拆进 Rust（避免长期维护 Rust + TypeScript + Python 三套语言导致社区贡献门槛过高）；
    - **Tauri v2 壳（<200 行 Rust）**：只负责开窗、系统托盘、托管 Python Daemon 启停生命周期与系统 Keychain 轻量桥接；
-   - **Python 唯一控制面（FastAPI + SQLite + APScheduler/asyncio）**：统一承接任务调度、台账写入、本地鉴权 API、WS/SSE 实时事件流、`sau-desk` CLI 与 `stdio` MCP Server，和上游 `social-auto-upload` 同语言零隔阂，挂机内存约 **65 MB**；
+   - **Python 唯一控制面（FastAPI + SQLite + APScheduler/asyncio）**：统一承接任务调度、台账写入、本地鉴权 API、WS/SSE 实时事件流、`sadou` CLI 与 `stdio` MCP Server，和上游 `social-auto-upload` 同语言零隔阂，挂机内存约 **65 MB**；
    - **短命执行器进程（`sau_runner.py`）**：每次实际上传仍由 Python Daemon 拉起独立短命子进程执行（直接调用上游 uploader Python 接口，逐行输出 JSON Lines 事件），确保单个浏览器任务崩溃或卡死绝不拖垮主服务，发完立即退出释放 Chrome 与运行内存；
    - 上层保留 `EngineAdapter` 抽象隔离，未来可为 B 站、YouTube Data API v3 等纯 HTTP/官方 API 平台平滑引入零浏览器原生适配器（`NativeApiAdapter`）。
-4. **UI 与 Agent 同源**：SQLite **仅允许唯一的 Python Daemon 进程写入**；`sau-desk` CLI 与 `stdio` MCP Server 均为薄代理，通过本地鉴权 HTTP 转发给 Daemon，界面未打开时自动以无界面模式拉起同一个 Daemon。
+4. **UI 与 Agent 同源**：SQLite **仅允许唯一的 Python Daemon 进程写入**；`sadou` CLI 与 `stdio` MCP Server 均为薄代理，通过本地鉴权 HTTP 转发给 Daemon，界面未打开时自动以无界面模式拉起同一个 Daemon。
 5. **诚实的打包与公证口径**：预计最终 macOS 公证 `.dmg` 约 **55–85 MB**（含 Tauri + 精简嵌入式 Python + 依赖，不含 Chrome）。
 
 ---
@@ -32,14 +32,14 @@
                                      │ HTTP / SSE(WS) on 127.0.0.1 (Bearer Token)
 ┌────────────────────────────────────▼────────────────────────────────────┐
 │               Python 唯一控制面 (FastAPI Local Daemon)                   │
-│  - 状态库 (SQLite: ~/.sau-desktop/state.db, WAL 单写者)                  │
+│  - 状态库 (SQLite: ~/.sadou/state.db, WAL 单写者)                        │
 │  - 调度器 (并发控制 / 同平台串行 / 租约心跳 / 防重投幂等)                    │
 │  - 本地鉴权 (启动随机 Token 0600 文件 + Host/Origin 校验)                  │
 │  - 无界面独立运行 & 托盘托管模式                                           │
 └──────────▲───────────────────────────────────────────────┬──────────────┘
            │ 本地受保护 HTTP (Token)                         │ EngineAdapter
 ┌──────────┴──────────────────┐             ┌──────────────▼──────────────┐
-│  CLI (`sau-desk --json`)    │             │  SauAdapter (v0.1 内置)      │
+│  CLI (`sadou --json`)       │             │  SauAdapter (v0.1 内置)      │
 │  MCP Server (`stdio`)       │             │  - 探测本机 Chrome           │
 │  Agent `SKILL.md`           │             │  - 独立 Profile (0700)       │
 │  (薄代理，Daemon未开则自启)  │             │  - 短命 sau_runner.py (JSONL)│
@@ -58,13 +58,13 @@
 | --- | --- | --- |
 | Tauri v2 极薄壳 + React 前端 | ~12 MB | 极薄 Rust 壳（<200 行）+ 静态前端资源 |
 | 精简嵌入式 Python (`python-build-standalone`) | ~25–35 MB | 裁剪 `test/`、`tkinter`、`idlelib`、`ensurepip` 等无用模块 |
-| FastAPI / `sau_desktop` + 锁定版 `social-auto-upload` + `patchright` driver（**无 Chromium**） | ~18–28 MB | 通过验证兼容清单锁定上游 commit；评估用 `opencv-python-headless` 替代 `opencv-python` 进一步瘦身 |
+| FastAPI / `sadou` + 锁定版 `social-auto-upload` + `patchright` driver（**无 Chromium**） | ~18–28 MB | 通过验证兼容清单锁定上游 commit；评估用 `opencv-python-headless` 替代 `opencv-python` 进一步瘦身 |
 | **合计 `.dmg`** | **~55–85 MB** | 离线即用，无需联网下载任何运行时 |
 
 ### 3.2 本机浏览器探测与 Profile 隔离
 - 探测优先级：用户手动指定路径 → `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` → Edge → Brave。
 - 新版 Chrome 不允许远程调试接管默认 `User Data Dir`，因此每个账号强制使用独立目录：
-  `~/.sau-desktop/profiles/<account_id>/`（目录权限 `0700`）。
+  `~/.sadou/profiles/<account_id>/`（目录权限 `0700`）。
 - 若未检测到任何可用浏览器，向导页提示明确的安装引导链接，不静默失败、不自动偷偷下载 300 MB 浏览器。
 
 ### 3.3 Apple Developer ID 签名与公证
@@ -83,12 +83,12 @@
 ## 4. 安全与本地鉴权
 
 1. **防跨站 / DNS Rebinding**：
-   - Python Daemon 启动时生成随机 32 字节 Bearer Token，写入 `~/.sau-desktop/daemon.token`（权限 `0600`）；
-   - 本地 FastAPI 服务仅绑定 `127.0.0.1`（端口记录在 `~/.sau-desktop/daemon.json`，权限 `0600`），中间件严格校验 `Authorization: Bearer <token>`、`Host`（仅允许 `127.0.0.1:<port>`）及 `Origin`（仅允许 Tauri 本地源或空 Origin 的 CLI 调用，拒绝任意外部网页来源）。
+   - Python Daemon 启动时生成随机 32 字节 Bearer Token，写入 `~/.sadou/daemon.token`（权限 `0600`）；
+   - 本地 FastAPI 服务仅绑定 `127.0.0.1`（端口记录在 `~/.sadou/daemon.json`，权限 `0600`），中间件严格校验 `Authorization: Bearer <token>`、`Host`（仅允许 `127.0.0.1:<port>`）及 `Origin`（仅允许 Tauri 本地源或空 Origin 的 CLI 调用，拒绝任意外部网页来源）。
 2. **MCP 安全收口**：
    - v0.1 仅提供 **`stdio` 模式 MCP Server**（无公网/HTTP 暴露面），内部仅通过 Bearer Token 转发给 Python Daemon，绝不直接打开写入 SQLite。
 3. **凭据与隐私**：
-   - `~/.sau-desktop/profiles/` 与 Cookie 文件目录权限 `0700`，**永不上传任何服务器**；
+   - `~/.sadou/profiles/` 与 Cookie 文件目录权限 `0700`，**永不上传任何服务器**；
    - BYOK AI API Key 存入 **macOS Keychain**（经 Tauri 或 `keyring` 读取），SQLite 仅存引用名；
    - 默认零遥测，崩溃诊断包需用户手动点击导出并自动脱敏（去掉 Cookie、Token、密钥、用户路径）。
 4. **AI 内容声明开关**：
@@ -122,7 +122,7 @@ unknown → 人工核对或后台检查 → success / failed
 
 ## 6. 核心 SQLite 数据模型
 
-位置：`~/.sau-desktop/state.db`（WAL 模式，仅唯一的 Python Daemon 单写者）
+位置：`~/.sadou/state.db`（WAL 模式，仅唯一的 Python Daemon 单写者）
 
 - `account_groups (id, name, default_tags_json, default_ai_declaration, created_at)`
 - `accounts (id, platform, display_name, group_id, profile_dir, health_status, last_ok_at, last_checked_at, created_at)`
@@ -143,7 +143,7 @@ Python Daemon 拉起独立短命子进程 `sau_runner.py`，通过 `stdin` 传�
   "action": "publish_video",
   "job_id": "job_01...",
   "platform": "douyin",
-  "profile_dir": "/Users/xxx/.sau-desktop/profiles/acc_01",
+  "profile_dir": "/Users/xxx/.sadou/profiles/acc_01",
   "chrome_executable": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "video_path": "/path/to/video.mp4",
   "cover_path": "/path/to/cover.jpg",
@@ -170,7 +170,7 @@ Python Daemon 拉起独立短命子进程 `sau_runner.py`，通过 `stdin` 传�
 
 ### 永久 100% MIT 免费开源
 - 全部本地发布能力、多账号分组、扫码登录、实时看板、定时排期、失败单平台补投；
-- `sau-desk` CLI、`stdio` MCP Server、`SKILL.md`；
+- `sadou` CLI、`stdio` MCP Server、`SKILL.md`；
 - BYOK AI（用户自带 Gemini / OpenAI / DeepSeek 等 Key）；
 - Apple Developer ID 公证签名版 macOS `.dmg`。
 
@@ -189,5 +189,5 @@ Python Daemon 拉起独立短命子进程 `sau_runner.py`，通过 `stdin` 传�
 | **Stage 1：纯 Python 控制面底座**（暂无需装 Rust） | 初始化 Python `backend/` 包（`uv` 管理）：FastAPI + SQLite WAL 单写者 Schema + 防重投状态机（含 `waiting_human`/`unknown`/崩溃恢复/幂等键）+ 启动随机 Token（`0600`）与 `Host`/`Origin` 校验 + 本机 Chrome/Edge/Brave 探测与 `0700` 独立 Profile 创建 | `pytest` 状态机、幂等与鉴权单测全过；本地 API 可独立启动并响应健康检查 |
 | **Stage 2：Python 执行器打通** | 实现短命子进程 `sau_runner.py` 与 JSONL 协议，集成锁定版 `social-auto-upload`，独立 Profile 目录复用本机 Chrome | 用 **1 个稳定平台**（抖音或 B 站）跑通真实扫码登录与投稿（含 `dry_run` 与回执解析） |
 | **Stage 3：Tauri v2 极薄壳 + React UI** | 安装 Rust (`rustup`) 初始化 Tauri v2 极薄壳（<200 行 Rust：开窗、托盘、托管 Python Daemon 启停）+ React 19 + TS + Tailwind 前端（欢迎/Chrome 检测、账号分组与状态灯、投稿表单与多封面、实时并发看板与日志抽屉、单平台补投 & `unknown` 人工核对） | 全链路可在桌面 GUI 顺畅完成，关窗退至托盘，退出时干净回收 Daemon |
-| **Stage 4：Agent 一等公民接口** | Python 实现 `sau-desk` CLI（全命令 `--json`）+ `stdio` MCP Server（Daemon 未开则自动无界面拉起，绝不直写 SQLite）+ 标准 `SKILL.md` | Agent 发起投稿时桌面 UI 实时跳进度；CLI/MCP 与 GUI 共享同一台账无锁冲突 |
+| **Stage 4：Agent 一等公民接口** | Python 实现 `sadou` CLI（全命令 `--json`）+ `stdio` MCP Server（Daemon 未开则自动无界面拉起，绝不直写 SQLite）+ 标准 `SKILL.md` | Agent 发起投稿时桌面 UI 实时跳进度；CLI/MCP 与 GUI 共享同一台账无锁冲突 |
 | **Stage 5：内嵌打包与 Apple 公证** | 构建精简嵌入式 Python 包、递归 `codesign` 与 `notarytool` 公证 `.dmg`、GitHub Actions CI、多平台冒烟测试 | 干净环境双击 `.dmg` 无“已损坏”警告、零联网装 Python 直接跑通 2–3 个平台 |

@@ -5,7 +5,7 @@ Supports two complementary layers:
   - ``api``: Live loopback FastAPI daemon + ``sim_runner.py`` fault injection +
     security checks + media/spreadsheet intake + templates/drafts/versions +
     video/note/article dry-runs + anti-double-post state machine + SSE +
-    notifications/logs/storage/updates + ``sau-desk`` CLI + ``sau-mcp`` stdio +
+    notifications/logs/storage/updates + ``sadou`` CLI + ``sadou-mcp`` stdio +
     daemon crash recovery.
   - ``ui``: Real headless local Chrome (via ``patchright``) driving Vite dev
     server connected to a live daemon across all 8 desktop views, asserting zero
@@ -44,7 +44,7 @@ SIM_RUNNER = REPO_ROOT / "scripts" / "sim_runner.py"
 DESKTOP_DIR = REPO_ROOT / "desktop"
 BEIJING = timezone(timedelta(hours=8))
 
-# Make sure sau_desktop is importable when invoked via system python or uv.
+# Make sure sadou is importable when invoked via system python or uv.
 BACKEND_SRC = REPO_ROOT / "backend" / "src"
 if str(BACKEND_SRC) not in sys.path:
     sys.path.insert(0, str(BACKEND_SRC))
@@ -285,10 +285,10 @@ class LiveSimDaemon:
 
     def start(self) -> None:
         import uvicorn
-        from sau_desktop import __version__
-        from sau_desktop.app import create_app
-        from sau_desktop.config import DEFAULT_ALLOWED_ORIGINS, Settings, ensure_secure_dir
-        from sau_desktop.security import generate_token, write_daemon_info, write_daemon_token
+        from sadou import __version__
+        from sadou.app import create_app
+        from sadou.config import DEFAULT_ALLOWED_ORIGINS, Settings, ensure_secure_dir
+        from sadou.security import generate_token, write_daemon_info, write_daemon_token
 
         ensure_secure_dir(self.home_dir, mode=0o700)
         ensure_secure_dir(self.home_dir / "profiles", mode=0o700)
@@ -1035,7 +1035,7 @@ def run_api_simulation(report: SimulationReport, tmp_root: Path, fixtures: dict[
         def step_cli_and_mcp() -> str:
             def _cli(*args: str) -> Any:
                 proc = subprocess.run(
-                    [sys.executable, "-m", "sau_desktop.cli", "--home", str(home_dir), "--json", *args],
+                    [sys.executable, "-m", "sadou.cli", "--home", str(home_dir), "--json", *args],
                     capture_output=True,
                     text=True,
                     check=False,
@@ -1060,7 +1060,7 @@ def run_api_simulation(report: SimulationReport, tmp_root: Path, fixtures: dict[
                 ]
             ) + "\n"
             proc = subprocess.run(
-                [sys.executable, "-m", "sau_desktop.mcp_server", "--home", str(home_dir)],
+                [sys.executable, "-m", "sadou.mcp_server", "--home", str(home_dir)],
                 input=mcp_in,
                 capture_output=True,
                 text=True,
@@ -1076,16 +1076,16 @@ def run_api_simulation(report: SimulationReport, tmp_root: Path, fixtures: dict[
             assert len(mcp_accs) == len(accs)
             return f"CLI + MCP ({len(tools)} tools) ledger parity OK"
 
-        _record_step(report, "api", "API-8 CLI (sau-desk) & MCP (sau-mcp) parity", step_cli_and_mcp)
+        _record_step(report, "api", "API-8 CLI (sadou) & MCP (sadou-mcp) parity", step_cli_and_mcp)
     finally:
         sse_stop.set()
         daemon.stop()
 
     # Step 9: Daemon crash recovery (orphaned running job -> unknown)
     def step_crash_recovery() -> str:
-        from sau_desktop.db import Database
-        from sau_desktop.app import create_app
-        from sau_desktop.config import Settings
+        from sadou.db import Database
+        from sadou.app import create_app
+        from sadou.config import Settings
         from fastapi.testclient import TestClient
 
         db = Database(home_dir / "state.db")
@@ -1140,7 +1140,7 @@ def _wait_for_http(url: str, timeout: float = 25.0) -> None:
 
 
 def _find_chrome() -> str | None:
-    from sau_desktop.browser import detect_preferred_browser
+    from sadou.browser import detect_preferred_browser
 
     preferred = detect_preferred_browser()
     return preferred.executable_path if preferred else None
@@ -1359,7 +1359,7 @@ def run_ui_simulation(
                     page.wait_for_timeout(400)
 
                     # Enable opt-in developer dry-run mode (hidden by default in production UI)
-                    page.evaluate("() => localStorage.setItem('sau_desktop_dev_dry_run_enabled_v1', '1')")
+                    page.evaluate("() => localStorage.setItem('sadou_dev_dry_run_enabled_v1', '1')")
                     page.reload()
                     page.wait_for_timeout(400)
                     page.get_by_role("button", name="新建投稿").click()

@@ -11,11 +11,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from sau_desktop.config import Settings
-from sau_desktop.db import Database
-from sau_desktop.sau_runner import _extract_verified_identity_payload
-from sau_desktop.service import ControlPlaneService, _extract_identity_from_profile
-from sau_desktop.vendor.upstream_sau.utils import account_identity as ai
+from sadou.config import Settings
+from sadou.db import Database
+from sadou.sau_runner import _extract_verified_identity_payload
+from sadou.service import ControlPlaneService, _extract_identity_from_profile
+from sadou.vendor.upstream_sau.utils import account_identity as ai
 
 
 class _FakeResp:
@@ -87,9 +87,18 @@ def test_bilibili_identity_fetch_and_service_merge(tmp_path: Path, monkeypatch: 
             "face": "//i0.hdslb.com/bfs/face/test.jpg",
         },
     }
-    monkeypatch.setattr(ai.requests, "get", lambda *_args, **_kwargs: fake_resp)
+    # Reproduce macOS system SOCKS proxy env vars without crashing requests.
+    monkeypatch.setenv("ALL_PROXY", "socks5://127.0.0.1:1080")
+    captured: list[tuple[bool, dict[str, str]]] = []
+
+    def fake_session_get(self, *_args, **_kwargs):
+        captured.append((self.trust_env, dict(self.proxies)))
+        return fake_resp
+
+    monkeypatch.setattr(ai.requests.Session, "get", fake_session_get)
 
     assert ai.fetch_and_write_bilibili_identity(bili_file) is True
+    assert captured == [(False, {})]
     extracted = _extract_identity_from_profile("bilibili", tmp_path)
     assert extracted["platform_uid"] == "998877"
     assert extracted["platform_nickname"] == "测试UP主"
@@ -110,7 +119,7 @@ def test_x_check_auth_persists_avatar_and_save_resets_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SAU_UPSTREAM_DATA_DIR", str(tmp_path / "engine-runtime"))
-    vendored = str(Path(__file__).resolve().parents[1] / "src" / "sau_desktop" / "vendor" / "upstream_sau")
+    vendored = str(Path(__file__).resolve().parents[1] / "src" / "sadou" / "vendor" / "upstream_sau")
     if vendored not in sys.path:
         sys.path.insert(0, vendored)
     from uploader.x_uploader import main as x_mod
