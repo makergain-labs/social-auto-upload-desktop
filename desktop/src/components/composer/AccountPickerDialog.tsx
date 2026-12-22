@@ -208,12 +208,7 @@ export function AccountPickerDialog({
         }`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="relative shrink-0">
-            <AccountAvatar account={acc} size="md" showPlatformBadge={false} showStatusDot={false} />
-            <span className="absolute -bottom-0.5 -right-0.5 rounded-sm bg-card p-0.5 shadow-xs">
-              <PlatformIcon platform={acc.platform} size="xs" />
-            </span>
-          </div>
+          <AccountAvatar account={acc} size="md" showPlatformBadge showStatusDot={false} />
           <div className="min-w-0">
             <div className="truncate text-xs font-semibold text-foreground">{acc.display_name}</div>
             <div className="mt-0.5 truncate text-[11px] text-muted-foreground">

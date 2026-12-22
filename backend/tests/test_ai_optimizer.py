@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -77,8 +78,9 @@ def test_ai_provider_secret_storage_and_lifecycle(tmp_path: Path) -> None:
 
     secrets_path = tmp_path / "ai_secrets.json"
     assert secrets_path.is_file()
-    mode = stat.S_IMODE(secrets_path.stat().st_mode)
-    assert mode == 0o600
+    if os.name != "nt":
+        mode = stat.S_IMODE(secrets_path.stat().st_mode)
+        assert mode == 0o600
 
     # Updating name without sending api_key preserves saved secret
     updated = svc.upsert_ai_provider(

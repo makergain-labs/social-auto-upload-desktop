@@ -61,5 +61,7 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           npm run build
+      - name: Ensure Tauri resource placeholder dir exists
+        run: mkdir -p desktop/src-tauri/resources/embedded-python
       - name: Cargo check thin Tauri shell
         run: cargo check --manifest-path desktop/src-tauri/Cargo.toml

@@ -75,13 +75,14 @@ def test_ensure_account_profile_dir_enforces_0700(tmp_path: Path) -> None:
 
     profile = ensure_account_profile_dir(profiles_root, "acc_demo-01")
     assert profile == (profiles_root / "acc_demo-01").resolve()
-    assert stat.S_IMODE(profiles_root.stat().st_mode) == 0o700
-    assert stat.S_IMODE(profile.stat().st_mode) == 0o700
+    if os.name != "nt":
+        assert stat.S_IMODE(profiles_root.stat().st_mode) == 0o700
+        assert stat.S_IMODE(profile.stat().st_mode) == 0o700
 
-    # Pre-existing looser permission is tightened back to 0700
-    os.chmod(profile, 0o755)
-    ensure_account_profile_dir(profiles_root, "acc_demo-01")
-    assert stat.S_IMODE(profile.stat().st_mode) == 0o700
+        # Pre-existing looser permission is tightened back to 0700
+        os.chmod(profile, 0o755)
+        ensure_account_profile_dir(profiles_root, "acc_demo-01")
+        assert stat.S_IMODE(profile.stat().st_mode) == 0o700
 
 
 @pytest.mark.parametrize("bad_id", ["", "..", "../evil", "a/b", "a\\b", ".hidden", "has space"])

@@ -3179,17 +3179,12 @@ export function PublishComposer({
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2">
-                      <div className="relative shrink-0">
-                        <AccountAvatar
-                          account={acc}
-                          size="sm"
-                          showPlatformBadge={false}
-                          showStatusDot={false}
-                        />
-                        <span className="absolute -bottom-0.5 -right-0.5 rounded-sm bg-card p-0.5">
-                          <PlatformIcon platform={acc.platform} size="xs" />
-                        </span>
-                      </div>
+                      <AccountAvatar
+                        account={acc}
+                        size="sm"
+                        showPlatformBadge
+                        showStatusDot={false}
+                      />
                       <div className="min-w-0">
                         <div className="truncate text-xs font-medium text-foreground">
                           {acc.display_name}

@@ -78,10 +78,13 @@ from sadou.schemas import (
     BatchValidateRequest,
     BrowserInfoResponse,
     BrowserListResponse,
+    BulkDismissAttentionRequest,
+    BulkDismissAttentionResponse,
     CancelJobRequest,
     ClientErrorReportRequest,
     DeleteWorkRequest,
     DiagnosticBundleResponse,
+    DismissAttentionRequest,
     ExtractCoversRequest,
     GroupMemberAddRequest,
     GroupMembersReplaceRequest,
@@ -2009,6 +2012,21 @@ def create_app(
         svc = _get_service(request)
         return [JobResponse(**j) for j in svc.list_jobs(batch_id=batch_id, status=status)]
 
+    @app.post("/api/v1/jobs/dismiss-attention", response_model=BulkDismissAttentionResponse)
+    def bulk_dismiss_job_attention(
+        request: Request,
+        body: BulkDismissAttentionRequest,
+    ) -> BulkDismissAttentionResponse:
+        svc = _get_service(request)
+        result = svc.bulk_dismiss_job_attention(
+            job_ids=body.job_ids,
+            batch_ids=body.batch_ids,
+            all_attention=body.all_attention,
+            reason=body.reason,
+        )
+        request.app.state.event_bus.publish("attention_dismissed", result)
+        return BulkDismissAttentionResponse(**result)
+
     @app.get("/api/v1/jobs/{job_id}", response_model=JobResponse)
     def get_job(request: Request, job_id: str) -> JobResponse:
         svc = _get_service(request)
@@ -2076,6 +2094,25 @@ def create_app(
         request.app.state.scheduler.cancel_active(job_id)
         request.app.state.event_bus.publish("job_updated", cancelled)
         return JobResponse(**cancelled)
+
+    @app.post("/api/v1/jobs/{job_id}/dismiss-attention", response_model=JobResponse)
+    def dismiss_job_attention(
+        request: Request,
+        job_id: str,
+        body: DismissAttentionRequest | None = None,
+    ) -> JobResponse:
+        svc = _get_service(request)
+        reason = body.reason if body is not None else ""
+        updated = svc.dismiss_job_attention(job_id, reason=reason)
+        request.app.state.event_bus.publish("job_updated", updated)
+        return JobResponse(**updated)
+
+    @app.post("/api/v1/jobs/{job_id}/restore-attention", response_model=JobResponse)
+    def restore_job_attention(request: Request, job_id: str) -> JobResponse:
+        svc = _get_service(request)
+        updated = svc.restore_job_attention(job_id)
+        request.app.state.event_bus.publish("job_updated", updated)
+        return JobResponse(**updated)
 
     @app.post("/api/v1/jobs/{job_id}/pause", response_model=JobResponse)
     def pause_job(

@@ -126,6 +126,17 @@ def exclude_from_macos_backup(path: Path) -> None:
         return
 
 
+def configure_utf8_stdio() -> None:
+    """Force UTF-8 encoding on standard streams so Windows consoles never crash on CJK/emoji."""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
 def ensure_secure_dir(path: Path, mode: int = 0o700) -> Path:
     """Create directory if needed and explicitly enforce POSIX permissions where supported."""
     path.mkdir(parents=True, exist_ok=True)

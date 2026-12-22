@@ -468,6 +468,8 @@ export interface PublishJob {
   payload: Record<string, unknown>;
   status: JobStatus;
   paused?: boolean;
+  attention_dismissed?: boolean;
+  attention_dismissed_at?: string | null;
   idempotency_key: string;
   work_id: string | null;
   work_url: string | null;
@@ -477,6 +479,12 @@ export interface PublishJob {
   lease_until: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface BulkDismissAttentionResponse {
+  dismissed_job_ids: string[];
+  skipped_waiting_human: number;
+  skipped_other: number;
 }
 
 export interface PublishBatch {
@@ -519,6 +527,7 @@ export interface AnalyticsCalendarItemJob {
   work_url: string | null;
   is_dry_run?: boolean;
   paused?: boolean;
+  attention_dismissed?: boolean;
   scheduled_at?: string | null;
   schedule_strategy?: "platform" | "local" | null;
   save_draft?: boolean;
@@ -1314,6 +1323,25 @@ export const sauApi = {
     apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/cancel`, {
       method: "POST",
       body: JSON.stringify({ reason }),
+    }),
+  dismissJobAttention: (jobId: string, reason = "") =>
+    apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/dismiss-attention`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  restoreJobAttention: (jobId: string) =>
+    apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/restore-attention`, {
+      method: "POST",
+    }),
+  bulkDismissJobAttention: (body: {
+    job_ids?: string[];
+    batch_ids?: string[];
+    all_attention?: boolean;
+    reason?: string;
+  }) =>
+    apiRequest<BulkDismissAttentionResponse>(`/api/v1/jobs/dismiss-attention`, {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
   pauseJob: (jobId: string, reason = "用户暂停排期") =>
     apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/pause`, {

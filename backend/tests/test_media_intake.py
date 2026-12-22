@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import stat
 from pathlib import Path
 
@@ -40,7 +41,8 @@ def test_media_intake_inspect_and_cors_header(tmp_path: Path) -> None:
         stored = Path(data["path"])
         assert stored.is_file()
         assert stored.parent == settings.media_dir.resolve()
-        assert stat.S_IMODE(stored.stat().st_mode) == 0o600
+        if os.name != "nt":
+            assert stat.S_IMODE(stored.stat().st_mode) == 0o600
 
         # Empty upload rejected
         r_empty = client.post(

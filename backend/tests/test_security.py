@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -18,13 +19,15 @@ def test_token_and_daemon_info_files_have_mode_0600(tmp_path: Path) -> None:
     int(token, 16)  # valid hex
 
     token_path = write_daemon_token(tmp_path / "daemon.token", token)
-    assert stat.S_IMODE(token_path.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(token_path.stat().st_mode) == 0o600
     assert token_path.read_text(encoding="utf-8").strip() == token
 
     info_path = write_daemon_info(
         tmp_path / "daemon.json", host="127.0.0.1", port=17865, pid=12345, version="0.1.0"
     )
-    assert stat.S_IMODE(info_path.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(info_path.stat().st_mode) == 0o600
     data = json.loads(info_path.read_text(encoding="utf-8"))
     assert data["host"] == "127.0.0.1"
     assert data["port"] == 17865

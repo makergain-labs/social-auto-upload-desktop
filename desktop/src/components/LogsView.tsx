@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  BellOff,
   CalendarClock,
   ChevronLeft,
   ChevronRight,
@@ -28,6 +29,9 @@ import {
   getDateBucket,
   isBatchDryRun,
   isJobActive,
+  isJobAttention,
+  isJobAttentionDismissed,
+  isJobDismissibleAttention,
   isJobDryRun,
   summarizeBatch,
   type BatchSummary,
@@ -191,6 +195,7 @@ export function LogsView({
   const [cleanupBusy, setCleanupBusy] = useState(false);
   const [deleteTargetBatch, setDeleteTargetBatch] = useState<PublishBatch | null>(null);
   const [confirmBulkDeleteIds, setConfirmBulkDeleteIds] = useState<string[] | null>(null);
+  const [confirmDismissAllOpen, setConfirmDismissAllOpen] = useState(false);
   const [pendingRelinkConfirm, setPendingRelinkConfirm] = useState<{
     batchId: string;
     jobId: string;
@@ -257,6 +262,7 @@ export function LogsView({
     let failed = 0;
     let activeBatches = 0;
     let attentionJobs = 0;
+    let dismissibleAttentionJobs = 0;
     let finishedBatches = 0;
 
     for (const b of scopedBatches) {
@@ -268,6 +274,7 @@ export function LogsView({
         unknown += s.unknown;
         failed += s.failed;
         attentionJobs += s.attention;
+        dismissibleAttentionJobs += s.dismissibleAttention;
       }
       if (s.isActive) activeBatches += 1;
       if (s.isFinished) finishedBatches += 1;
@@ -281,6 +288,7 @@ export function LogsView({
       failed,
       activeBatches,
       attentionJobs,
+      dismissibleAttentionJobs,
       finishedBatches,
     };
   }, [scopedBatches, summaryMap]);
@@ -497,7 +505,7 @@ export function LogsView({
       const preferredJob =
         (focusJobId ? batch.jobs.find((j) => j.id === focusJobId) : undefined) ??
         (tab === "attention"
-          ? batch.jobs.find((j) => ["waiting_human", "unknown", "failed"].includes(j.status))
+          ? batch.jobs.find((j) => isJobAttention(j))
           : undefined) ??
         batch.jobs[0];
       if (preferredJob) setSelectedJobId(preferredJob.id);
@@ -741,6 +749,8 @@ export function LogsView({
     let skippedActiveBatches = 0;
     let unknownBatches = 0;
     const retryableFailedJobs: PublishJob[] = [];
+    const dismissibleBatchIdSet = new Set<string>();
+    let dismissibleAttentionJobCount = 0;
     let skippedProtectedJobs = 0;
     let skippedSuccessJobs = 0;
 
@@ -754,7 +764,11 @@ export function LogsView({
       }
       for (const j of b.jobs) {
         if (platformFilter !== "all" && j.platform !== platformFilter) continue;
-        if (j.status === "failed" && !isJobDryRun(j)) {
+        if (isJobDismissibleAttention(j)) {
+          dismissibleAttentionJobCount += 1;
+          dismissibleBatchIdSet.add(b.id);
+        }
+        if (j.status === "failed" && !isJobDryRun(j) && !isJobAttentionDismissed(j)) {
           retryableFailedJobs.push(j);
         } else if (["unknown", "waiting_human", "running", "validating"].includes(j.status)) {
           skippedProtectedJobs += 1;
@@ -770,6 +784,8 @@ export function LogsView({
       skippedActiveBatches,
       unknownBatches,
       retryableFailedJobs,
+      dismissibleBatchIds: Array.from(dismissibleBatchIdSet),
+      dismissibleAttentionJobCount,
       skippedProtectedJobs,
       skippedSuccessJobs,
     };
@@ -875,6 +891,49 @@ export function LogsView({
     });
   };
 
+  const handleBulkDismissSelected = async () => {
+    if (selectionStats.dismissibleBatchIds.length === 0) return;
+    setActionBusy(true);
+    try {
+      const res = await sauApi.bulkDismissJobAttention({
+        batch_ids: selectionStats.dismissibleBatchIds,
+      });
+      setNotice(
+        `已忽略 ${res.dismissed_job_ids.length} 个异常提醒` +
+          (res.skipped_waiting_human > 0
+            ? `（已保留 ${res.skipped_waiting_human} 个待扫码验证任务）`
+            : ""),
+      );
+      setSelectedBatchIds(new Set());
+      onRefresh?.();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleConfirmDismissAll = async () => {
+    setActionBusy(true);
+    try {
+      const res = await sauApi.bulkDismissJobAttention({
+        all_attention: true,
+      });
+      setConfirmDismissAllOpen(false);
+      setNotice(
+        `已忽略 ${res.dismissed_job_ids.length} 个异常提醒` +
+          (res.skipped_waiting_human > 0
+            ? `（已保留 ${res.skipped_waiting_human} 个待扫码验证任务）`
+            : ""),
+      );
+      onRefresh?.();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const anyDialogOpen =
     resolveTarget !== null ||
     markDraftTarget !== null ||
@@ -883,6 +942,7 @@ export function LogsView({
     showCleanup7DaysConfirm ||
     deleteTargetBatch !== null ||
     confirmBulkDeleteIds !== null ||
+    confirmDismissAllOpen ||
     pendingRelinkConfirm !== null;
 
   const hasAnyLiveItem =
@@ -1115,9 +1175,23 @@ export function LogsView({
                 );
               })}
             </div>
-            <span className="hidden pb-1.5 text-[11px] text-muted-foreground md:inline">
-              同一批次可能同时命中「进行中」与「待处理」；列表按创建时间稳定倒序，不自动跳行
-            </span>
+            <div className="flex items-center gap-2 pb-1">
+              {liveCounts.dismissibleAttentionJobs > 0 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={actionBusy}
+                  onClick={() => setConfirmDismissAllOpen(true)}
+                  className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <BellOff className="h-3.5 w-3.5" />
+                  忽略全部异常 ({liveCounts.dismissibleAttentionJobs})
+                </Button>
+              )}
+              <span className="hidden text-[11px] text-muted-foreground md:inline">
+                同一批次可能同时命中「进行中」与「待处理」；列表按创建时间稳定倒序，不自动跳行
+              </span>
+            </div>
           </div>
 
           {/* Multi-Dimensional Filter Toolbar */}
@@ -1278,6 +1352,17 @@ export function LogsView({
                   <RefreshCw className="h-3.5 w-3.5" />
                   批量补投失败 ({selectionStats.retryableFailedJobs.length})
                 </Button>
+                {selectionStats.dismissibleAttentionJobCount > 0 && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={actionBusy}
+                    onClick={() => void handleBulkDismissSelected()}
+                  >
+                    <BellOff className="h-3.5 w-3.5" />
+                    批量忽略 ({selectionStats.dismissibleAttentionJobCount})
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="destructive"
@@ -1561,6 +1646,10 @@ export function LogsView({
                                   </div>
                                 ) : s.cancelled === s.total && s.total > 0 ? (
                                   <Badge variant="secondary">已取消</Badge>
+                                ) : s.dismissed > 0 && s.dismissed === s.total ? (
+                                  <Badge variant="secondary" className="tabular-nums">
+                                    已忽略 {s.dismissed}
+                                  </Badge>
                                 ) : s.ok > 0 && s.ok === s.total ? (
                                   <div className="space-y-0.5">
                                     <div className="flex items-center gap-1.5 text-xs font-medium tabular-nums text-emerald-700 dark:text-emerald-400">
@@ -1568,6 +1657,15 @@ export function LogsView({
                                       <span className="font-normal text-muted-foreground">
                                         {s.ok}/{s.total}
                                       </span>
+                                    </div>
+                                  </div>
+                                ) : s.dismissed > 0 ? (
+                                  <div className="space-y-0.5">
+                                    <Badge variant="outline" className="tabular-nums">
+                                      完成 {s.ok + s.draftSaved}/{s.total}
+                                    </Badge>
+                                    <div className="text-[11px] tabular-nums text-muted-foreground">
+                                      已忽略 {s.dismissed} 项异常
                                     </div>
                                   </div>
                                 ) : (
@@ -1850,6 +1948,53 @@ export function LogsView({
           setSelectedJobId(job.id);
           setDeleteDialogOpen(true);
         }}
+        onDismissJobAttention={(job) => {
+          void (async () => {
+            setActionBusy(true);
+            try {
+              await sauApi.dismissJobAttention(job.id);
+              setNotice("已忽略该任务的异常提醒，可在批次详情中随时恢复提醒");
+              onRefresh?.();
+            } catch (err) {
+              setNotice(err instanceof Error ? err.message : String(err));
+            } finally {
+              setActionBusy(false);
+            }
+          })();
+        }}
+        onRestoreJobAttention={(job) => {
+          void (async () => {
+            setActionBusy(true);
+            try {
+              await sauApi.restoreJobAttention(job.id);
+              setNotice("已恢复该任务的异常提醒");
+              onRefresh?.();
+            } catch (err) {
+              setNotice(err instanceof Error ? err.message : String(err));
+            } finally {
+              setActionBusy(false);
+            }
+          })();
+        }}
+        onDismissBatchAttention={(batch) => {
+          void (async () => {
+            setActionBusy(true);
+            try {
+              const res = await sauApi.bulkDismissJobAttention({ batch_ids: [batch.id] });
+              setNotice(
+                `已忽略该批次的 ${res.dismissed_job_ids.length} 个异常提醒` +
+                  (res.skipped_waiting_human > 0
+                    ? `（已保留 ${res.skipped_waiting_human} 个待扫码验证任务）`
+                    : ""),
+              );
+              onRefresh?.();
+            } catch (err) {
+              setNotice(err instanceof Error ? err.message : String(err));
+            } finally {
+              setActionBusy(false);
+            }
+          })();
+        }}
       />
 
       {/* Resolve unknown dialog */}
@@ -1905,6 +2050,32 @@ export function LogsView({
             />
           </div>
           <div className="flex flex-wrap justify-end gap-2 pt-1">
+            {resolveTarget && isJobDismissibleAttention(resolveTarget) && (
+              <Button
+                variant="ghost"
+                disabled={actionBusy}
+                className="mr-auto text-muted-foreground hover:text-foreground"
+                onClick={async () => {
+                  const target = resolveTarget;
+                  setActionBusy(true);
+                  try {
+                    await sauApi.dismissJobAttention(target.id, resolveNote);
+                    setResolveTarget(null);
+                    setResolveUrl("");
+                    setResolveNote("");
+                    setNotice("已忽略该任务的异常提醒，可在批次详情中随时恢复提醒");
+                    onRefresh?.();
+                  } catch (err) {
+                    setNotice(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setActionBusy(false);
+                  }
+                }}
+              >
+                <BellOff className="h-3.5 w-3.5" />
+                忽略提醒
+              </Button>
+            )}
             <Button
               variant="ghost"
               disabled={actionBusy}
@@ -2168,6 +2339,47 @@ export function LogsView({
               onClick={() => setShowCleanupDialog(false)}
             >
               关闭
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Bulk Dismiss All Attention Confirmation Dialog */}
+      <Dialog
+        open={confirmDismissAllOpen}
+        onClose={() => {
+          if (!actionBusy) setConfirmDismissAllOpen(false);
+        }}
+        title="忽略全部异常提醒？"
+        description="忽略后相关任务将不再计入侧边栏「任务中心」角标与「待处理」列表。"
+      >
+        <div className="space-y-4 text-xs">
+          <div className="space-y-1.5 rounded-lg border border-border bg-surface-subtle/60 p-3">
+            <div className="font-medium text-foreground">
+              将忽略 {liveCounts.dismissibleAttentionJobs} 个待处理的失败 / 待核对 / 未确认任务
+            </div>
+            <div className="text-[11px] text-muted-foreground">
+              仅隐藏提醒，不会删除历史记录或修改任务结果，也仍保留防重发保护；你随时可在批次详情中点击「恢复提醒」、重试或人工核对。
+            </div>
+            {liveCounts.waitingHuman > 0 && (
+              <div className="text-[11px] text-amber-700 dark:text-amber-300">
+                当前有 {liveCounts.waitingHuman} 个待扫码验证任务将被自动保留，不会被忽略。
+              </div>
+            )}
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              disabled={actionBusy}
+              onClick={() => setConfirmDismissAllOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              disabled={actionBusy || liveCounts.dismissibleAttentionJobs === 0}
+              onClick={() => void handleConfirmDismissAll()}
+            >
+              确认忽略
             </Button>
           </div>
         </div>

@@ -17,6 +17,7 @@ from sadou.config import (
     DEFAULT_HOST,
     DEFAULT_PORT,
     Settings,
+    configure_utf8_stdio,
     default_home_dir,
     ensure_secure_dir,
 )
@@ -101,6 +102,7 @@ def run_daemon(
 
 
 def main(argv: list[str] | None = None) -> None:
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Run the Sadou local Python daemon")
     parser.add_argument(
         "--home",

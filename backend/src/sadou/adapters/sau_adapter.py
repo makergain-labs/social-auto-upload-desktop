@@ -92,6 +92,7 @@ class SauAdapter(EngineAdapter):
             "stdout": asyncio.subprocess.PIPE,
             "stderr": asyncio.subprocess.PIPE,
             "limit": 2 * 1024 * 1024,
+            "env": {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
         }
         if os.name != "nt":
             spawn_kwargs["start_new_session"] = True

@@ -41,6 +41,7 @@ from sadou.browser import (
     should_enable_chromium_sandbox,
     windows_no_window_flags,
 )
+from sadou.config import configure_utf8_stdio
 from sadou.logging_store import parse_upstream_log_line, redact_secrets, strip_ansi
 from sadou.protocol import (
     RunnerEvent,
@@ -2252,6 +2253,7 @@ def execute_request(req: RunnerRequest) -> int:
 
 
 def main() -> None:
+    configure_utf8_stdio()
     try:
         raw = sys.stdin.readline()
         if not raw.strip():

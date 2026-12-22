@@ -759,6 +759,8 @@ def _build_env(
         env["SAU_EXPECTED_PLATFORM_UID"] = str(req.expected_platform_uid).strip()
     else:
         env.pop("SAU_EXPECTED_PLATFORM_UID", None)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     return env
 
 

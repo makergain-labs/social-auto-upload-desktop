@@ -11,7 +11,13 @@ export const DATE_BUCKET_LABELS: Record<DateBucket, string> = {
 
 export const DATE_BUCKET_ORDER: DateBucket[] = ["today", "yesterday", "earlier"];
 
-export type PlatformAggregateState = "error" | "warning" | "running" | "success" | "queued";
+export type PlatformAggregateState =
+  | "error"
+  | "warning"
+  | "running"
+  | "success"
+  | "queued"
+  | "dismissed";
 
 export type PublishModeKind = "automatic" | "scheduled" | "draft" | "mixed";
 
@@ -167,9 +173,22 @@ export function isJobDraftSaved(job: PublishJob): boolean {
   );
 }
 
+export function isJobAttentionDismissed(job: PublishJob): boolean {
+  return Boolean(job.attention_dismissed) || Boolean(job.payload?.attention_dismissed);
+}
+
+export function isJobDismissibleAttention(job: PublishJob): boolean {
+  return (
+    !isJobDryRun(job) &&
+    !isJobAttentionDismissed(job) &&
+    (["failed", "unknown"].includes(job.status) || isJobUnconfirmed(job))
+  );
+}
+
 export function isJobAttention(job: PublishJob): boolean {
   return (
     !isJobDryRun(job) &&
+    !isJobAttentionDismissed(job) &&
     (["failed", "unknown", "waiting_human"].includes(job.status) || isJobUnconfirmed(job))
   );
 }
@@ -204,7 +223,9 @@ export function humanStatusBadge(
   if (job.status === "success") {
     const verStatus = String(job.payload?.verification_status ?? "").toLowerCase();
     if (verStatus === "unconfirmed") {
-      return { label: "待确认", variant: "warning" };
+      return isJobAttentionDismissed(job)
+        ? { label: "未确认（已忽略）", variant: "secondary" }
+        : { label: "待确认", variant: "warning" };
     }
     if (
       (effectivePublishMode(job, batchScheduledAt) === "scheduled" &&
@@ -222,8 +243,13 @@ export function humanStatusBadge(
     case "waiting_human":
       return { label: "待验证", variant: "warning" };
     case "unknown":
-      return { label: "待确认", variant: "warning" };
+      return isJobAttentionDismissed(job)
+        ? { label: "待确认（已忽略）", variant: "secondary" }
+        : { label: "待确认", variant: "warning" };
     case "failed":
+      if (isJobAttentionDismissed(job)) {
+        return { label: "失败（已忽略）", variant: "secondary" };
+      }
       return job.error_code === "auth_required"
         ? { label: "登录已过期", variant: "danger" }
         : { label: "投稿失败", variant: "danger" };
@@ -248,9 +274,11 @@ export interface BatchSummary {
   unknown: number;
   failed: number;
   cancelled: number;
+  dismissed: number;
   scheduledQueued: number;
   scheduledDone: number;
   attention: number;
+  dismissibleAttention: number;
   hasScheduled: boolean;
   publishModeKind: PublishModeKind;
   scheduledPreview: string | null;
@@ -271,6 +299,7 @@ const STATE_PRIORITY: Record<PlatformAggregateState, number> = {
   running: 3,
   queued: 2,
   success: 1,
+  dismissed: 0,
 };
 
 export function summarizeBatch(batch: PublishBatch): BatchSummary {
@@ -288,9 +317,11 @@ export function summarizeBatch(batch: PublishBatch): BatchSummary {
   let unknown = 0;
   let failed = 0;
   let cancelled = 0;
+  let dismissed = 0;
   let scheduledQueued = 0;
   let scheduledDone = 0;
   let attention = 0;
+  let dismissibleAttention = 0;
   let activeJob: PublishJob | null = null;
   let scheduledPreview: string | null = batch.scheduled_at?.trim() || null;
 
@@ -322,6 +353,7 @@ export function summarizeBatch(batch: PublishBatch): BatchSummary {
     }
 
     const dry = isJobDryRun(job);
+    const isDismissed = !dry && isJobAttentionDismissed(job);
     let jState: PlatformAggregateState = "queued";
 
     if (job.status === "running" || job.status === "validating") {
@@ -333,13 +365,29 @@ export function summarizeBatch(batch: PublishBatch): BatchSummary {
       if (!dry) attention += 1;
       jState = "warning";
     } else if (job.status === "unknown") {
-      unknown += 1;
-      if (!dry) attention += 1;
-      jState = "warning";
+      if (isDismissed) {
+        dismissed += 1;
+        jState = "dismissed";
+      } else {
+        unknown += 1;
+        if (!dry) {
+          attention += 1;
+          dismissibleAttention += 1;
+        }
+        jState = "warning";
+      }
     } else if (job.status === "failed") {
-      failed += 1;
-      if (!dry) attention += 1;
-      jState = "error";
+      if (isDismissed) {
+        dismissed += 1;
+        jState = "dismissed";
+      } else {
+        failed += 1;
+        if (!dry) {
+          attention += 1;
+          dismissibleAttention += 1;
+        }
+        jState = "error";
+      }
     } else if (job.status === "cancelled") {
       cancelled += 1;
       jState = "queued";
@@ -354,9 +402,15 @@ export function summarizeBatch(batch: PublishBatch): BatchSummary {
         draftSaved += 1;
         jState = "success";
       } else if (!dry && verStatus === "unconfirmed") {
-        unconfirmed += 1;
-        attention += 1;
-        jState = "warning";
+        if (isDismissed) {
+          dismissed += 1;
+          jState = "dismissed";
+        } else {
+          unconfirmed += 1;
+          attention += 1;
+          dismissibleAttention += 1;
+          jState = "warning";
+        }
       } else {
         ok += 1;
         jState = "success";
@@ -382,10 +436,13 @@ export function summarizeBatch(batch: PublishBatch): BatchSummary {
     } else if (unknown > 0) {
       primaryCta = "去核对";
     } else if (failed > 0) {
-      const hasAuth = jobs.some((j) => j.status === "failed" && j.error_code === "auth_required");
+      const hasAuth = jobs.some(
+        (j) => j.status === "failed" && !isJobAttentionDismissed(j) && j.error_code === "auth_required",
+      );
       const hasMissingFile = jobs.some(
         (j) =>
           j.status === "failed" &&
+          !isJobAttentionDismissed(j) &&
           Boolean(j.error_detail) &&
           /not found|不存在|找不到/i.test(j.error_detail || ""),
       );
@@ -423,9 +480,11 @@ export function summarizeBatch(batch: PublishBatch): BatchSummary {
     unknown,
     failed,
     cancelled,
+    dismissed,
     scheduledQueued,
     scheduledDone,
     attention,
+    dismissibleAttention,
     hasScheduled,
     publishModeKind,
     scheduledPreview,

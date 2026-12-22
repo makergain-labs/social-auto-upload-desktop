@@ -460,14 +460,17 @@ def _row_to_account(
 
 def _row_to_job(row: sqlite3.Row) -> dict[str, Any]:
     keys = set(row.keys())
+    payload = json.loads(row["payload_json"])
     return {
         "id": row["id"],
         "batch_id": row["batch_id"],
         "account_id": row["account_id"],
         "platform": row["platform"],
-        "payload": json.loads(row["payload_json"]),
+        "payload": payload,
         "status": row["status"],
         "paused": bool(row["paused"]) if "paused" in keys else False,
+        "attention_dismissed": bool(payload.get("attention_dismissed", False)),
+        "attention_dismissed_at": payload.get("attention_dismissed_at"),
         "idempotency_key": row["idempotency_key"],
         "work_id": row["work_id"],
         "work_url": row["work_url"],
@@ -581,6 +584,47 @@ def _is_job_dry_run(job: dict[str, Any]) -> bool:
 
 
 _ACTIVE_BATCH_STATUSES = frozenset({"draft", "validating", "queued", "running", "waiting_human"})
+
+
+def _is_job_unconfirmed(job: dict[str, Any]) -> bool:
+    return (
+        job.get("status") == JobStatus.SUCCESS.value
+        and str((job.get("payload") or {}).get("verification_status") or "").strip().lower() == "unconfirmed"
+    )
+
+
+def _is_job_attention_dismissed(job: dict[str, Any]) -> bool:
+    return bool(job.get("attention_dismissed") or (job.get("payload") or {}).get("attention_dismissed", False))
+
+
+def _is_job_dismissible_attention(job: dict[str, Any]) -> bool:
+    return (
+        (not _is_job_dry_run(job))
+        and (not _is_job_attention_dismissed(job))
+        and (
+            job.get("status") in (JobStatus.FAILED.value, JobStatus.UNKNOWN.value)
+            or _is_job_unconfirmed(job)
+        )
+    )
+
+
+def _is_job_attention(job: dict[str, Any]) -> bool:
+    return (
+        (not _is_job_dry_run(job))
+        and (not _is_job_attention_dismissed(job))
+        and (
+            job.get("status") in (JobStatus.FAILED.value, JobStatus.WAITING_HUMAN.value, JobStatus.UNKNOWN.value)
+            or _is_job_unconfirmed(job)
+        )
+    )
+
+
+def _clear_attention_dismissed(payload: dict[str, Any]) -> bool:
+    changed = False
+    for key in ("attention_dismissed", "attention_dismissed_at", "attention_dismissed_reason"):
+        if payload.pop(key, None) is not None:
+            changed = True
+    return changed
 
 
 def _parse_iso_utc_safe(raw: str | None) -> datetime | None:
@@ -706,6 +750,9 @@ def _canonical_utc_iso(raw: str, *, truncate_minute: bool = False) -> str:
 _INTERNAL_IDEMPOTENCY_KEYS = frozenset(
     {
         "_v",
+        "attention_dismissed",
+        "attention_dismissed_at",
+        "attention_dismissed_reason",
         "draft_publishing_in_progress",
         "draft_publish_attempt_id",
         "draft_publish_committed",
@@ -3279,7 +3326,7 @@ class ControlPlaneService:
             )
             if resolution is JobStatus.FAILED:
                 payload = dict(existing_payload)
-                payload_changed = False
+                payload_changed = _clear_attention_dismissed(payload)
                 for _k in (
                     "draft_publish_uncertain",
                     "draft_publishing_in_progress",
@@ -3332,6 +3379,7 @@ class ControlPlaneService:
                     )
             else:
                 payload = dict(existing_payload)
+                dismiss_cleared = _clear_attention_dismissed(payload)
                 is_draft_uncertain = bool(
                     payload.get("draft_publish_uncertain")
                     or payload.get("draft_publish_committed")
@@ -3376,6 +3424,29 @@ class ControlPlaneService:
                     batch_sched = batch_sched_row["scheduled_at"] if batch_sched_row else None
                     if not _is_draft_payload(payload) and effective_publish_mode(payload, batch_sched) != "scheduled":
                         payload["published_at"] = now
+                        conn.execute(
+                            """
+                            UPDATE publish_jobs
+                            SET status = ?,
+                                payload_json = ?,
+                                work_id = COALESCE(?, work_id),
+                                work_url = COALESCE(?, work_url),
+                                error_code = NULL,
+                                error_detail = NULL,
+                                lease_until = NULL,
+                                updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                JobStatus.SUCCESS.value,
+                                json.dumps(payload, sort_keys=True, ensure_ascii=False),
+                                work_id,
+                                work_url,
+                                now,
+                                job_id,
+                            ),
+                        )
+                    elif dismiss_cleared:
                         conn.execute(
                             """
                             UPDATE publish_jobs
@@ -3449,6 +3520,139 @@ class ControlPlaneService:
             self._append_log(conn, job_id, "info", f"Job cancelled: {reason}", ts=now)
             updated = self._fetch_job_row(conn, job_id)
         return _row_to_job(updated)
+
+    def dismiss_job_attention(self, job_id: str, *, reason: str = "") -> dict[str, Any]:
+        """Dismiss attention reminder for an unresolved failed, unknown, or unconfirmed job."""
+        now = _utc_now()
+        clean_reason = reason.strip()
+        with self.db.transaction() as conn:
+            row = self._fetch_job_row(conn, job_id)
+            job = _row_to_job(row)
+            is_eligible = (
+                (not _is_job_dry_run(job))
+                and (
+                    job["status"] in (JobStatus.FAILED.value, JobStatus.UNKNOWN.value)
+                    or _is_job_unconfirmed(job)
+                )
+            )
+            if not is_eligible:
+                raise InvalidTransitionError("仅正式投稿的失败、待核对或未确认任务支持忽略提醒")
+            payload = dict(job.get("payload") or {})
+            if bool(payload.get("attention_dismissed", False)):
+                if clean_reason and payload.get("attention_dismissed_reason") != clean_reason:
+                    payload["attention_dismissed_reason"] = clean_reason
+                    conn.execute(
+                        "UPDATE publish_jobs SET payload_json = ?, updated_at = ? WHERE id = ?",
+                        (json.dumps(payload, sort_keys=True, ensure_ascii=False), now, job_id),
+                    )
+                    updated = self._fetch_job_row(conn, job_id)
+                    return _row_to_job(updated)
+                return job
+            payload["attention_dismissed"] = True
+            payload["attention_dismissed_at"] = now
+            if clean_reason:
+                payload["attention_dismissed_reason"] = clean_reason
+            conn.execute(
+                "UPDATE publish_jobs SET payload_json = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(payload, sort_keys=True, ensure_ascii=False), now, job_id),
+            )
+            log_msg = (
+                f"已忽略该任务异常提醒（{clean_reason}）"
+                if clean_reason
+                else "已忽略该任务异常提醒"
+            )
+            self._append_log(conn, job_id, "info", log_msg, ts=now)
+            updated = self._fetch_job_row(conn, job_id)
+        return _row_to_job(updated)
+
+    def restore_job_attention(self, job_id: str) -> dict[str, Any]:
+        """Restore attention reminder for a previously dismissed job."""
+        now = _utc_now()
+        with self.db.transaction() as conn:
+            row = self._fetch_job_row(conn, job_id)
+            payload = json.loads(row["payload_json"] or "{}")
+            if _clear_attention_dismissed(payload):
+                conn.execute(
+                    "UPDATE publish_jobs SET payload_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(payload, sort_keys=True, ensure_ascii=False), now, job_id),
+                )
+                self._append_log(conn, job_id, "info", "已恢复该任务异常提醒", ts=now)
+            updated = self._fetch_job_row(conn, job_id)
+        return _row_to_job(updated)
+
+    def bulk_dismiss_job_attention(
+        self,
+        *,
+        job_ids: list[str] | None = None,
+        batch_ids: list[str] | None = None,
+        all_attention: bool = False,
+        reason: str = "",
+    ) -> dict[str, Any]:
+        """Bulk-dismiss attention reminders while preserving records and skipping waiting_human."""
+        clean_job_ids = [str(j).strip() for j in (job_ids or []) if str(j).strip()]
+        clean_batch_ids = [str(b).strip() for b in (batch_ids or []) if str(b).strip()]
+        if not all_attention and not clean_job_ids and not clean_batch_ids:
+            raise ValueError("必须指定 all_attention、job_ids 或 batch_ids")
+
+        now = _utc_now()
+        clean_reason = reason.strip()
+        dismissed_job_ids: list[str] = []
+        skipped_waiting_human = 0
+        skipped_other = 0
+
+        with self.db.transaction() as conn:
+            rows_by_id: dict[str, sqlite3.Row] = {}
+            if all_attention:
+                for r in conn.execute("SELECT * FROM publish_jobs").fetchall():
+                    rows_by_id[str(r["id"])] = r
+            if clean_job_ids:
+                placeholders = ", ".join("?" for _ in clean_job_ids)
+                for r in conn.execute(
+                    f"SELECT * FROM publish_jobs WHERE id IN ({placeholders})",
+                    tuple(clean_job_ids),
+                ).fetchall():
+                    rows_by_id[str(r["id"])] = r
+            if clean_batch_ids:
+                placeholders = ", ".join("?" for _ in clean_batch_ids)
+                for r in conn.execute(
+                    f"SELECT * FROM publish_jobs WHERE batch_id IN ({placeholders})",
+                    tuple(clean_batch_ids),
+                ).fetchall():
+                    rows_by_id[str(r["id"])] = r
+
+            for r in rows_by_id.values():
+                job = _row_to_job(r)
+                if _is_job_dry_run(job):
+                    skipped_other += 1
+                    continue
+                if job["status"] == JobStatus.WAITING_HUMAN.value:
+                    skipped_waiting_human += 1
+                    continue
+                if not _is_job_dismissible_attention(job):
+                    skipped_other += 1
+                    continue
+                payload = dict(job.get("payload") or {})
+                payload["attention_dismissed"] = True
+                payload["attention_dismissed_at"] = now
+                if clean_reason:
+                    payload["attention_dismissed_reason"] = clean_reason
+                conn.execute(
+                    "UPDATE publish_jobs SET payload_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(payload, sort_keys=True, ensure_ascii=False), now, job["id"]),
+                )
+                log_msg = (
+                    f"已批量忽略该任务异常提醒（{clean_reason}）"
+                    if clean_reason
+                    else "已批量忽略该任务异常提醒"
+                )
+                self._append_log(conn, job["id"], "info", log_msg, ts=now)
+                dismissed_job_ids.append(job["id"])
+
+        return {
+            "dismissed_job_ids": dismissed_job_ids,
+            "skipped_waiting_human": skipped_waiting_human,
+            "skipped_other": skipped_other,
+        }
 
     def pause_job(self, job_id: str, reason: str = "用户暂停排期") -> dict[str, Any]:
         """Pause a queued job so the scheduler skips it until resumed or rescheduled."""
@@ -3800,7 +4004,7 @@ class ControlPlaneService:
             ).fetchone()
             assert batch_row is not None
             eff_batch_sched = batch_row["scheduled_at"]
-            payload_updated = False
+            payload_updated = _clear_attention_dismissed(payload)
             if switch_to_immediate:
                 payload["publish_mode"] = "automatic"
                 payload["scheduled_at"] = None
@@ -3915,6 +4119,15 @@ class ControlPlaneService:
                 if payload.get("draft_published"):
                     skipped.append(
                         {"job_id": job_id, "status": status.value, "reason": "该平台草稿已正式发布，请勿重试以免重复投稿"}
+                    )
+                    continue
+                if status is JobStatus.FAILED and payload.get("attention_dismissed"):
+                    skipped.append(
+                        {
+                            "job_id": job_id,
+                            "status": status.value,
+                            "reason": "该失败任务已忽略，如需补投请单条点击「重新投稿」",
+                        }
                     )
                     continue
                 if status is not JobStatus.FAILED:
@@ -4735,9 +4948,7 @@ class ControlPlaneService:
             if terminal_jobs_total > 0
             else 0.0
         )
-        attention_jobs = sum(
-            1 for j in all_jobs_flat if j["status"] in ("failed", "waiting_human", "unknown")
-        )
+        attention_jobs = sum(1 for j in all_jobs_flat if _is_job_attention(j))
         active_jobs = sum(1 for j in all_jobs_flat if j["status"] in ("queued", "running"))
 
         # Trend series (supports legacy ?days=N and new ?range=7d|30d|90d|365d|all)
@@ -4927,7 +5138,7 @@ class ControlPlaneService:
                 j_count = len(b_jobs)
                 ok_cnt = sum(1 for j in b_jobs if j["status"] == "success")
                 fail_cnt = sum(1 for j in b_jobs if j["status"] == "failed")
-                att_cnt = sum(1 for j in b_jobs if j["status"] in ("failed", "waiting_human", "unknown"))
+                att_cnt = sum(1 for j in b_jobs if _is_job_attention(j))
 
                 cell["total_works"] += 1
                 cell["total_jobs"] += j_count
@@ -4981,6 +5192,7 @@ class ControlPlaneService:
                                 "work_url": j.get("work_url"),
                                 "is_dry_run": _is_job_dry_run(j),
                                 "paused": bool(j.get("paused", False)),
+                                "attention_dismissed": _is_job_attention_dismissed(j),
                                 "scheduled_at": resolve_job_scheduled_at(
                                     j.get("payload") or {},
                                     b.get("scheduled_at"),
@@ -5429,6 +5641,7 @@ class ControlPlaneService:
                 payload["verification_status"] = ver_status
                 payload["verified_at"] = now
                 payload["verify_message"] = msg or "线上核验确认已发布成功"
+                _clear_attention_dismissed(payload)
                 conn.execute(
                     "UPDATE publish_jobs SET payload_json = ?, updated_at = ? WHERE id = ?",
                     (json.dumps(payload, sort_keys=True, ensure_ascii=False), now, job_id),
@@ -5443,6 +5656,7 @@ class ControlPlaneService:
             payload["verification_status"] = ver_status
             payload["verified_at"] = now
             payload["verify_message"] = msg or ("线上核验通过" if ok else "线上核验未确认")
+            _clear_attention_dismissed(payload)
             conn.execute(
                 """
                 UPDATE publish_jobs
@@ -5520,6 +5734,7 @@ class ControlPlaneService:
             if verification_status is not None:
                 payload["verification_status"] = verification_status
                 payload["verified_at"] = now
+                _clear_attention_dismissed(payload)
             if note.strip():
                 payload["verify_message"] = note.strip()
             elif verification_status is not None and not payload.get("verify_message"):

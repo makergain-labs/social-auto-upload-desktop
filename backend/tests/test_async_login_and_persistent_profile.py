@@ -410,10 +410,18 @@ def test_clean_native_login_and_qr_transcript_redaction(
     with TestClient(app, base_url="http://127.0.0.1:17893") as client:
         fake_adapter = _VerifyAdapter()
         app.state.login_sessions._adapter = fake_adapter
+        launched_procs: list[_FakeProc] = []
+
+        def _spawn_fake(args):
+            launched_args.append(list(args))
+            proc = _FakeProc()
+            launched_procs.append(proc)
+            return proc
+
         monkeypatch.setattr(
             app.state.login_sessions,
             "_launch_clean_chrome_process",
-            lambda args: (launched_args.append(list(args)), _FakeProc())[1],
+            _spawn_fake,
         )
 
         # 1) Overseas YouTube uses zero-CDP clean_native login.
@@ -439,11 +447,15 @@ def test_clean_native_login_and_qr_transcript_redaction(
 
         # Missing session_id rejected when session is active.
         assert client.post(f"/api/v1/accounts/{yt['id']}/login/complete", headers=headers).status_code == 400
-        client.post(
+        complete_resp = client.post(
             f"/api/v1/accounts/{yt['id']}/login/complete",
             headers=headers,
             json={"session_id": st["session_id"]},
         )
+        if os.name == "nt":
+            # Windows cannot force-complete clean_native; simulate the user closing the browser.
+            assert complete_resp.status_code == 400
+            launched_procs[-1].terminate()
         final_yt = st
         for _ in range(40):
             final_yt = client.get(f"/api/v1/accounts/{yt['id']}/login/status", headers=headers).json()
@@ -1542,22 +1554,25 @@ def test_round3_release_gate_regressions(tmp_path: Path, monkeypatch: pytest.Mon
         )
         mgr = LoginSessionManager(service=svc, adapter=None, event_bus=EventBus(), account_locks=locks)
         bp = Path(x_acc["profile_dir"]) / "browser_profile"
-        mgr._retained_leases[x_acc["id"]] = (999999, bp, lease)
-        monkeypatch.setattr("sadou.login_sessions._is_pgid_alive", lambda _pgid: True)
-        monkeypatch.setattr("sadou.login_sessions.is_chromium_profile_locked", lambda _p: False)
-        assert mgr._reap_retained_lease(x_acc["id"]) is False
-        assert x_acc["id"] in mgr._retained_leases
-        with pytest.raises(AccountBusyError):
-            locks.try_acquire(
-                x_acc["profile_dir"],
-                account_id=x_acc["id"],
-                owner_kind="publish",
-                owner_id="pub_r4",
-                label="r4 pub",
-            )
-        monkeypatch.setattr("sadou.login_sessions._is_pgid_alive", lambda _pgid: False)
-        monkeypatch.setattr("sadou.login_sessions.is_chromium_profile_locked", lambda _p: True)
-        assert mgr._reap_retained_lease(x_acc["id"]) is False
+        if os.name != "nt":
+            mgr._retained_leases[x_acc["id"]] = (999999, bp, lease)
+            monkeypatch.setattr("sadou.login_sessions._is_pgid_alive", lambda _pgid: True)
+            monkeypatch.setattr("sadou.login_sessions.is_chromium_profile_locked", lambda _p: False)
+            assert mgr._reap_retained_lease(x_acc["id"]) is False
+            assert x_acc["id"] in mgr._retained_leases
+            with pytest.raises(AccountBusyError):
+                locks.try_acquire(
+                    x_acc["profile_dir"],
+                    account_id=x_acc["id"],
+                    owner_kind="publish",
+                    owner_id="pub_r4",
+                    label="r4 pub",
+                )
+            monkeypatch.setattr("sadou.login_sessions._is_pgid_alive", lambda _pgid: False)
+            monkeypatch.setattr("sadou.login_sessions.is_chromium_profile_locked", lambda _p: True)
+            assert mgr._reap_retained_lease(x_acc["id"]) is False
+        else:
+            locks.release(lease)
         monkeypatch.setattr("sadou.login_sessions.is_chromium_profile_locked", lambda _p: False)
         assert mgr._reap_retained_lease(x_acc["id"]) is True
         assert x_acc["id"] not in mgr._retained_leases
@@ -2015,13 +2030,15 @@ def test_chmod_private_preserves_dir_execute_and_managed_startup_error(
     d.mkdir()
     os.chmod(d, 0o755)
     _chmod_private(d)
-    assert (d.stat().st_mode & 0o777) == 0o700
+    if os.name != "nt":
+        assert (d.stat().st_mode & 0o777) == 0o700
 
     f = d / "state.json"
     f.write_text("{}", encoding="utf-8")
     os.chmod(f, 0o644)
     _chmod_private(f)
-    assert (f.stat().st_mode & 0o777) == 0o600
+    if os.name != "nt":
+        assert (f.stat().st_mode & 0o777) == 0o600
 
     # Managed runner emitting error event must raise and release lock (no zombie entry).
     db = Database(tmp_path / "err_mb.db")

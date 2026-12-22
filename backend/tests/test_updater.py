@@ -340,6 +340,10 @@ def test_update_api_endpoints_and_409_busy_response(tmp_path: Path) -> None:
             test_priv_b64,
             canonical_signature_payload("9.9.9-beta.1", "Sadou-Setup-9.9.9-beta.1.exe", sha),
         )
+        sig_linux = sign_ed25519(
+            test_priv_b64,
+            canonical_signature_payload("9.9.9-beta.1", "Sadou-linux-9.9.9-beta.1.tar.gz", sha),
+        )
         mgr._fetch_json = lambda url: (  # type: ignore[method-assign]
             [
                 {
@@ -373,6 +377,13 @@ def test_update_api_endpoints_and_409_busy_response(tmp_path: Path) -> None:
                         "size_bytes": len(payload_bytes),
                         "sha256": sha,
                         "ed25519_signature": sig_win,
+                    },
+                    "linux-x86_64": {
+                        "filename": "Sadou-linux-9.9.9-beta.1.tar.gz",
+                        "url": "https://example.invalid/linux",
+                        "size_bytes": len(payload_bytes),
+                        "sha256": sha,
+                        "ed25519_signature": sig_linux,
                     },
                 },
             }

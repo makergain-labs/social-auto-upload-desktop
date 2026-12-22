@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import stat
 from pathlib import Path
 
@@ -49,7 +50,8 @@ def test_end_to_end_api_flow(tmp_path: Path) -> None:
         assert acc.status_code == 201
         profile_dir = Path(acc.json()["profile_dir"])
         assert profile_dir.is_dir()
-        assert stat.S_IMODE(profile_dir.stat().st_mode) == 0o700
+        if os.name != "nt":
+            assert stat.S_IMODE(profile_dir.stat().st_mode) == 0o700
 
         # Invalid traversal account_id rejected
         bad_acc = client.post(

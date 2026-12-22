@@ -454,7 +454,7 @@ class ToutiaoUploader:
         await modal.wait_for(state="visible", timeout=8_000)
 
         for selector, name in (
-            (".day-select", desired.strftime("%m月%d日")),
+            (".day-select", f"{desired.month:02d}月{desired.day:02d}日"),
             (".hour-select", str(desired.hour)),
             (".minute-select", str(desired.minute)),
         ):

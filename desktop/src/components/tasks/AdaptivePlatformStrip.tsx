@@ -39,6 +39,8 @@ function statusStateLabel(state?: PlatformAggregateState): string {
       return "排队/定时";
     case "success":
       return "已成功";
+    case "dismissed":
+      return "已忽略";
     default:
       return "";
   }

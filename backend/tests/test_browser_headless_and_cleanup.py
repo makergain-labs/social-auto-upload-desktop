@@ -346,10 +346,12 @@ def test_article_render_passes_no_window_kwargs_on_windows(
         check_output_calls.append({"cmd": list(cmd), "kwargs": dict(kwargs)})
         return "v22.0.0\n"
 
+    real_is_nt = os.name == "nt"
     with monkeypatch.context() as mp:
         mp.setattr(article_render.os, "name", "nt")
         mp.setattr(article_render.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
-        mp.setattr(article_render, "Path", pathlib.PosixPath)
+        if not real_is_nt:
+            mp.setattr(article_render, "Path", pathlib.PosixPath)
         mp.setattr(article_render, "ARTICLE_RENDERER_DIR", fake_renderer_dir)
         mp.setattr(article_render, "_find_node_binary", lambda: "node.exe")
         mp.setattr(article_render.shutil, "which", lambda _name: "npm.cmd")
@@ -380,6 +382,8 @@ def test_app_media_thumbnail_and_probe_pass_no_window_flags_on_windows(
     app = create_app(settings=settings, token="tok", bound_port=17865, enable_scheduler=False)
 
     calls: list[dict[str, object]] = []
+    real_is_nt = os.name == "nt"
+    real_path_cls = pathlib.WindowsPath if real_is_nt else pathlib.PosixPath
 
     def _fake_run(cmd, **kwargs):
         calls.append({"cmd": list(cmd), "kwargs": dict(kwargs)})
@@ -391,7 +395,7 @@ def test_app_media_thumbnail_and_probe_pass_no_window_flags_on_windows(
                 stderr="",
             )
         if "ffmpeg" in exe:
-            out_file = pathlib.PosixPath(cmd[-1])
+            out_file = real_path_cls(cmd[-1])
             out_file.parent.mkdir(parents=True, exist_ok=True)
             out_file.write_bytes(b"\xff\xd8\xff\xe0jpg")
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
@@ -403,8 +407,9 @@ def test_app_media_thumbnail_and_probe_pass_no_window_flags_on_windows(
             mp.setattr("sadou.app.os.name", "nt")
             mp.setattr("sadou.browser.os.name", "nt")
             mp.setattr("sadou.browser.subprocess.CREATE_NO_WINDOW", 0x08000000, raising=False)
-            mp.setattr("sadou.app.Path", pathlib.PosixPath)
-            mp.setattr("sadou.config.Path", pathlib.PosixPath)
+            if not real_is_nt:
+                mp.setattr("sadou.app.Path", pathlib.PosixPath)
+                mp.setattr("sadou.config.Path", pathlib.PosixPath)
             mp.setattr("sadou.app.shutil.which", lambda name: f"C:\\tools\\{name}.exe" if name in {"ffmpeg", "ffprobe"} else None)
             mp.setattr("sadou.app.subprocess.run", _fake_run)
 

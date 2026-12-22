@@ -56,6 +56,8 @@ def test_cli_help_and_mcp_stdio_subprocess_handshake(tmp_path: Path) -> None:
         [sys.executable, "-m", "sadou.cli", "--help"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     assert "sadou" in help_proc.stdout
@@ -73,6 +75,8 @@ def test_cli_help_and_mcp_stdio_subprocess_handshake(tmp_path: Path) -> None:
         input=requests,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     lines = [json.loads(line) for line in mcp_proc.stdout.strip().splitlines()]

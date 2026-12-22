@@ -603,7 +603,7 @@ class TencentBaseUploader(BaseVideoUploader):
         outer_input = page.locator('input[placeholder="请选择发表时间"]').first
         await outer_input.click()
 
-        current_month = publish_date.strftime("%m月")
+        current_month = f"{publish_date.month:02d}月"
         page_month = (await page.inner_text('span.weui-desktop-picker__panel__label:has-text("月")')).strip()
         m = re.search(r"\d+", page_month)
         month_matches = (int(m.group(0)) == publish_date.month) if m else (page_month == current_month)

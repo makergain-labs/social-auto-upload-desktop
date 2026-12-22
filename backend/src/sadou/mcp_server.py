@@ -15,6 +15,7 @@ from typing import Any
 
 from sadou import __version__
 from sadou.client import DaemonClient, DaemonClientError
+from sadou.config import configure_utf8_stdio
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 
@@ -385,6 +386,7 @@ def run_stdio_server(home_dir: Path | None = None) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(prog="sadou-mcp", description="撒豆自动投稿 (Sadou) stdio MCP server")
     parser.add_argument("--home", type=Path, default=None, help="Override ~/.sadou state dir")
     args = parser.parse_args(argv)

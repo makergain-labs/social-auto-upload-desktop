@@ -362,7 +362,8 @@ def test_validate_app_archive_layout_and_security(tmp_path: Path) -> None:
         zpath = tmp_path / name
         with zipfile.ZipFile(zpath, "w") as zf:
             for arcname, data, is_link in entries:
-                info = zipfile.ZipInfo(arcname)
+                info = zipfile.ZipInfo()
+                info.filename = arcname
                 if is_link:
                     info.external_attr = (stat.S_IFLNK | 0o777) << 16
                 else:

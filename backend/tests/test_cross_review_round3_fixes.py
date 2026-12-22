@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -300,7 +301,7 @@ def test_release_manifest_require_signature_fails_without_key(tmp_path: Path) ->
             str(tmp_path / "manifest.json"),
             "--require-signature",
         ],
-        env={"PATH": "", "UPDATE_SIGNING_PRIVATE_KEY": ""},
+        env={**os.environ, "UPDATE_SIGNING_PRIVATE_KEY": ""},
         capture_output=True,
         text=True,
     )

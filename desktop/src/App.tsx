@@ -8,6 +8,7 @@ import { DashboardView } from "@/components/DashboardView";
 import { DISCLAIMER_STORAGE_KEY, DisclaimerDialog, LEGACY_DISCLAIMER_STORAGE_KEY } from "@/components/DisclaimerDialog";
 import { DraftsView } from "@/components/DraftsView";
 import { LogsView } from "@/components/LogsView";
+import { isJobAttention } from "@/components/tasks/taskStatus";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
 import { PublishComposer, type ComposerLaunch } from "@/components/PublishComposer";
 import { readDevDryRunEnabled } from "@/components/composer/draftStorage";
@@ -558,8 +559,7 @@ export default function App() {
     let cnt = 0;
     for (const b of batches) {
       for (const j of b.jobs) {
-        const isDry = Boolean(j.payload?.dry_run) || Boolean(j.work_id?.startsWith("dryrun_"));
-        if (!isDry && ["failed", "unknown", "waiting_human"].includes(j.status)) cnt += 1;
+        if (isJobAttention(j)) cnt += 1;
       }
     }
     return cnt;

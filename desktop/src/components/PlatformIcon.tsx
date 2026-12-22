@@ -232,7 +232,10 @@ export function PlatformIcon({
         color: brand.fg,
       }}
       className={cn(
-        "inline-flex shrink-0 select-none items-center justify-center overflow-hidden shadow-2xs ring-1 ring-black/10 dark:ring-white/15",
+        "inline-flex shrink-0 select-none items-center justify-center overflow-hidden shadow-2xs",
+        isWhiteBg
+          ? "ring-1 ring-black/10 dark:ring-white/15"
+          : "dark:ring-1 dark:ring-white/15",
         sizeClass,
         className,
       )}
@@ -320,7 +323,10 @@ export function AccountAvatar({
         <PlatformIcon
           platform={account.platform}
           size={badgeSize}
-          className="absolute -bottom-0.5 -right-0.5 ring-2 ring-card"
+          className={cn(
+            "absolute bottom-0 right-0",
+            size === "sm" && "h-3.5 w-3.5 rounded-[3px]",
+          )}
         />
       )}
       {showStatusDot && (

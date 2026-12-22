@@ -161,6 +161,8 @@ class JobResponse(BaseModel):
     payload: dict[str, Any]
     status: JobStatus
     paused: bool = False
+    attention_dismissed: bool = False
+    attention_dismissed_at: str | None = None
     idempotency_key: str
     work_id: str | None = None
     work_url: str | None = None
@@ -209,6 +211,23 @@ class ResolveUnknownRequest(BaseModel):
 
 class CancelJobRequest(BaseModel):
     reason: str = "Cancelled by user"
+
+
+class DismissAttentionRequest(BaseModel):
+    reason: str = ""
+
+
+class BulkDismissAttentionRequest(BaseModel):
+    job_ids: list[str] | None = None
+    batch_ids: list[str] | None = None
+    all_attention: bool = False
+    reason: str = ""
+
+
+class BulkDismissAttentionResponse(BaseModel):
+    dismissed_job_ids: list[str] = Field(default_factory=list)
+    skipped_waiting_human: int = 0
+    skipped_other: int = 0
 
 
 class PauseJobRequest(BaseModel):

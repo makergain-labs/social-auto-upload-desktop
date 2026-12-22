@@ -205,12 +205,7 @@ export function AccountConfigPanel({
       <div className="space-y-3 border-b border-border bg-surface-subtle/50 px-5 py-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="relative shrink-0">
-              <AccountAvatar account={account} size="lg" showPlatformBadge={false} showStatusDot={false} />
-              <span className="absolute -bottom-0.5 -right-0.5 rounded-sm bg-card p-0.5 shadow-xs">
-                <PlatformIcon platform={account.platform} size="xs" />
-              </span>
-            </div>
+            <AccountAvatar account={account} size="lg" showPlatformBadge showStatusDot={false} />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="truncate text-sm font-semibold text-foreground">{account.display_name}</h2>

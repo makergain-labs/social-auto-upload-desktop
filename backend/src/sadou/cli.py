@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from sadou.client import DaemonClient, DaemonClientError
+from sadou.config import configure_utf8_stdio
 
 
 def _compute_file_sha256(path: Path) -> str:
@@ -179,6 +180,7 @@ def _split_tags(raw: str) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> None:
+    configure_utf8_stdio()
     parser = _build_parser()
     args = parser.parse_args(argv)
 

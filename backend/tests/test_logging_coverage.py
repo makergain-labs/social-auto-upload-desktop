@@ -663,6 +663,8 @@ def test_vendored_logger_disables_ansi_when_piped(tmp_path: Path) -> None:
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     assert "视频正在发布中..." in proc.stdout

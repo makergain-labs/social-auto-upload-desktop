@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Bell,
+  BellOff,
   Check,
   ChevronDown,
   Copy,
@@ -48,6 +50,8 @@ import {
   formatProgressPhase,
   humanStatusBadge,
   isJobAttention,
+  isJobAttentionDismissed,
+  isJobDismissibleAttention,
   isJobDraftSaved,
   isJobDryRun,
   summarizeBatch,
@@ -75,6 +79,7 @@ function publishModeText(kind: ReturnType<typeof summarizeBatch>["publishModeKin
 }
 
 function jobSortRank(job: PublishJob): number {
+  if (isJobAttentionDismissed(job)) return 7;
   if (job.status === "waiting_human") return 0;
   if (job.status === "unknown") return 1;
   if (job.status === "failed") return 2;
@@ -82,7 +87,7 @@ function jobSortRank(job: PublishJob): number {
   if (job.status === "running" || job.status === "validating") return 4;
   if (job.status === "queued") return 5;
   if (job.status === "success") return 6;
-  return 7;
+  return 8;
 }
 
 export function BatchDetailDrawer({
@@ -129,6 +134,9 @@ export function BatchDetailDrawer({
   onVerifyJob,
   onOpenMarkDraft,
   onOpenDeleteWork,
+  onDismissJobAttention,
+  onRestoreJobAttention,
+  onDismissBatchAttention,
 }: {
   batch: PublishBatch | null;
   currentIndex: number;
@@ -173,6 +181,9 @@ export function BatchDetailDrawer({
   onVerifyJob: (job: PublishJob) => void;
   onOpenMarkDraft: (job: PublishJob) => void;
   onOpenDeleteWork: (job: PublishJob) => void;
+  onDismissJobAttention?: (job: PublishJob) => void;
+  onRestoreJobAttention?: (job: PublishJob) => void;
+  onDismissBatchAttention?: (batch: PublishBatch) => void;
 }) {
   const [filterTab, setFilterTab] = useState<DrawerFilterTab>(initialFilterTab);
 
@@ -426,13 +437,18 @@ export function BatchDetailDrawer({
                           已取消 {summary.cancelled}
                         </Badge>
                       )}
+                      {summary.dismissed > 0 && (
+                        <Badge variant="secondary" className="tabular-nums">
+                          已忽略 {summary.dismissed}
+                        </Badge>
+                      )}
                     </div>
                   </div>
                 </div>
 
                 {/* Batch-level actions */}
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  {batch.jobs.some((j) => j.status === "failed") && (
+                  {summary.failed > 0 && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -441,6 +457,17 @@ export function BatchDetailDrawer({
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                       一键补投失败账号
+                    </Button>
+                  )}
+                  {summary.dismissibleAttention > 0 && onDismissBatchAttention && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={actionBusy}
+                      onClick={() => onDismissBatchAttention(batch)}
+                    >
+                      <BellOff className="h-3.5 w-3.5" />
+                      忽略异常
                     </Button>
                   )}
                   {summary.isDry && onReuseDryRun && (
@@ -874,6 +901,30 @@ export function BatchDetailDrawer({
                                         </Button>
                                       )}
                                   </>
+                                )}
+                                {isJobDismissibleAttention(job) && onDismissJobAttention && (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={actionBusy}
+                                    title="忽略此异常提醒，不再计入任务中心角标"
+                                    onClick={() => onDismissJobAttention(job)}
+                                  >
+                                    <BellOff className="h-3.5 w-3.5" />
+                                    忽略
+                                  </Button>
+                                )}
+                                {isJobAttentionDismissed(job) && onRestoreJobAttention && (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={actionBusy}
+                                    title="恢复异常提醒并重新计入待处理"
+                                    onClick={() => onRestoreJobAttention(job)}
+                                  >
+                                    <Bell className="h-3.5 w-3.5" />
+                                    恢复提醒
+                                  </Button>
                                 )}
                                 {job.status !== "running" &&
                                   job.status !== "validating" &&
