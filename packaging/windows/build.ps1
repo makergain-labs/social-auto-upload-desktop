@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Build 撒豆自动投稿 (Sadou) Windows x64 installer (Sadou-Setup-<version>.exe)
+  Build Sadou Windows x64 installer (Sadou-Setup-<version>.exe)
 #>
 param(
     [string]$Version = "0.1.0",
@@ -125,7 +125,7 @@ $Channel = if ($CleanVer -like "*-*") { "beta" } else { "stable" }
     channel      = $Channel
 } | ConvertTo-Json | Set-Content -Path (Join-Path $StageDir "resources\embedded-python\build-meta.json") -Encoding UTF8
 
-# Prefer real Inno Setup 6 install directories over Chocolatey shims so Languages\ resolves accurately.
+# Prefer real Inno Setup 6 install directories over Chocolatey shims.
 $candidates = @(
     "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
     "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
@@ -137,41 +137,9 @@ if (-not $Iscc) {
 }
 if (-not $Iscc) { throw "ISCC.exe (Inno Setup 6) not found. Install via: choco install innosetup -y" }
 
-$InnoRoot = Split-Path -Parent $Iscc
-$OfficialIsl = Join-Path $InnoRoot "Languages\ChineseSimplified.isl"
-$UnofficialIsl = Join-Path $InnoRoot "Languages\Unofficial\ChineseSimplified.isl"
-if (Test-Path $OfficialIsl) {
-    $ChineseIsl = "compiler:Languages\ChineseSimplified.isl"
-} elseif (Test-Path $UnofficialIsl) {
-    $ChineseIsl = "compiler:Languages\Unofficial\ChineseSimplified.isl"
-} else {
-    $FallbackIsl = Join-Path $ScriptDir "build\ChineseSimplified.isl"
-    New-Item -ItemType Directory -Path (Split-Path -Parent $FallbackIsl) -Force | Out-Null
-    $islUrls = @(
-        "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl",
-        "https://raw.githubusercontent.com/kira-96/Inno-Setup-Chinese-Simplified-Translation/master/ChineseSimplified.isl"
-    )
-    $downloaded = $false
-    foreach ($url in $islUrls) {
-        try {
-            Invoke-WebRequest -Uri $url -OutFile $FallbackIsl -UseBasicParsing -ErrorAction Stop
-            $downloaded = $true
-            break
-        } catch {
-            Write-Host "[WARN] Failed downloading ChineseSimplified.isl from $url : $($_.Exception.Message)" -ForegroundColor Yellow
-        }
-    }
-    if ($downloaded) {
-        $ChineseIsl = $FallbackIsl
-    } else {
-        Write-Host "[WARN] Falling back to compiler:Default.isl for ChineseSimplified.isl" -ForegroundColor Yellow
-        $ChineseIsl = "compiler:Default.isl"
-    }
-}
-
 Write-Host "==> [5/5] Compiling Inno Setup installer" -ForegroundColor Cyan
 if (-not (Test-Path $DistDir)) { New-Item -ItemType Directory -Path $DistDir -Force | Out-Null }
-& $Iscc "/DAppVersion=$CleanVer" "/DSourceDir=$StageDir" "/DOutputDir=$DistDir" "/DChineseIslFile=$ChineseIsl" (Join-Path $ScriptDir "installer.iss")
+& $Iscc "/DAppVersion=$CleanVer" "/DSourceDir=$StageDir" "/DOutputDir=$DistDir" (Join-Path $ScriptDir "installer.iss")
 if ($LASTEXITCODE -ne 0) { throw "ISCC compilation failed" }
 
 $SetupExe = Join-Path $DistDir "Sadou-Setup-$CleanVer.exe"

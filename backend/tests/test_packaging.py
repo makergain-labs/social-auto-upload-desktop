@@ -110,7 +110,7 @@ def test_verify_pkg_signature_validation_rules() -> None:
 
 def test_audit_native_app_blocks_leaked_secrets(tmp_path: Path) -> None:
     mod = _load_module("audit_native_app", REPO_ROOT / "packaging" / "macos" / "audit_native_app.py")
-    app = tmp_path / "撒豆自动投稿.app"
+    app = tmp_path / "Sadou.app"
     (app / "Contents" / "Resources").mkdir(parents=True)
     assert mod.audit(app, expected_arch=None) == 0
 
@@ -490,6 +490,8 @@ def test_validate_app_archive_handles_ditto_utf8_without_flag_bit(tmp_path: Path
         "validate_app_archive", REPO_ROOT / "packaging" / "macos" / "validate_app_archive.py"
     )
     app = mod.DEFAULT_APP_NAME
+    assert app == "Sadou.app"
+    utf8_app = "撒豆测试.app"
 
     def clear_utf8_flag_bits(raw: bytes) -> bytes:
         buf = bytearray(raw)
@@ -514,17 +516,17 @@ def test_validate_app_archive_handles_ditto_utf8_without_flag_bit(tmp_path: Path
     # Synthetic UTF-8 archive with bit 11 cleared (simulates macOS ditto output)
     zpath = tmp_path / "ditto_sim.zip"
     with zipfile.ZipFile(zpath, "w") as zf:
-        plist_info = zipfile.ZipInfo(f"{app}/Contents/Info.plist")
+        plist_info = zipfile.ZipInfo(f"{utf8_app}/Contents/Info.plist")
         plist_info.external_attr = (stat.S_IFREG | 0o644) << 16
         zf.writestr(plist_info, b"<plist/>")
-        link_info = zipfile.ZipInfo(f"{app}/Contents/Frameworks/Foo.framework/Current")
+        link_info = zipfile.ZipInfo(f"{utf8_app}/Contents/Frameworks/Foo.framework/Current")
         link_info.external_attr = (stat.S_IFLNK | 0o777) << 16
         zf.writestr(link_info, b"Versions/A")
     zpath.write_bytes(clear_utf8_flag_bits(zpath.read_bytes()))
 
     with zipfile.ZipFile(zpath) as zf:
         assert any((info.flag_bits & 0x0800) == 0 and info.filename != mod._decode_zip_entry_name(info) for info in zf.infolist())
-    mod.validate(zpath)
+    mod.validate(zpath, expected_app_name=utf8_app)
 
     # Invalid UTF-8 bytes with bit 11 cleared must still fail validation
     bad_utf8 = tmp_path / "bad_utf8.zip"
@@ -538,9 +540,9 @@ def test_validate_app_archive_handles_ditto_utf8_without_flag_bit(tmp_path: Path
     with pytest.raises((ValueError, UnicodeDecodeError)):
         mod.validate(bad_utf8)
 
-    # Real macOS ditto archive check
+    # Real macOS ditto archive check (both UTF-8 non-ASCII and default Sadou.app)
     if sys.platform == "darwin":
-        app_dir = tmp_path / app
+        app_dir = tmp_path / utf8_app
         (app_dir / "Contents").mkdir(parents=True)
         (app_dir / "Contents" / "Info.plist").write_text("<plist/>", encoding="utf-8")
         ditto_zip = tmp_path / "real_ditto.zip"
@@ -548,7 +550,17 @@ def test_validate_app_archive_handles_ditto_utf8_without_flag_bit(tmp_path: Path
             ["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app_dir), str(ditto_zip)],
             check=True,
         )
-        mod.validate(ditto_zip)
+        mod.validate(ditto_zip, expected_app_name=utf8_app)
+
+        sadou_dir = tmp_path / app
+        (sadou_dir / "Contents").mkdir(parents=True)
+        (sadou_dir / "Contents" / "Info.plist").write_text("<plist/>", encoding="utf-8")
+        sadou_zip = tmp_path / "sadou_ditto.zip"
+        _sp.run(
+            ["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(sadou_dir), str(sadou_zip)],
+            check=True,
+        )
+        mod.validate(sadou_zip)
 
 
 def test_audit_app_identity_checks_version_plist_and_codesign(
@@ -557,7 +569,7 @@ def test_audit_app_identity_checks_version_plist_and_codesign(
     import subprocess as _sp
 
     mod = _load_module("audit_native_app", REPO_ROOT / "packaging" / "macos" / "audit_native_app.py")
-    app = tmp_path / "撒豆自动投稿.app"
+    app = tmp_path / "Sadou.app"
     (app / "Contents" / "Resources").mkdir(parents=True)
     version_file = app / "Contents" / "Resources" / "VERSION"
     plist_file = app / "Contents" / "Info.plist"
@@ -567,8 +579,8 @@ def test_audit_app_identity_checks_version_plist_and_codesign(
         ver_text: str = "0.2.0",
         short_ver: str = "0.2.0",
         bundle_id: str = "com.makergain.sadou",
-        name: str = "撒豆自动投稿",
-        display_name: str = "撒豆自动投稿",
+        name: str = "Sadou",
+        display_name: str = "Sadou",
     ) -> None:
         version_file.write_text(ver_text + "\n", encoding="utf-8")
         plist_file.write_bytes(
@@ -743,15 +755,24 @@ def test_packaging_scripts_adapted_to_sadou_and_clean() -> None:
     for rel in ("packaging/macos/build_native_app.sh", "packaging/macos/package-universal-release.sh"):
         content = (REPO_ROOT / rel).read_text(encoding="utf-8")
         assert "com.makergain.sadou" in content
-        assert "撒豆自动投稿" in content
+        assert 'APP_NAME="Sadou"' in content
+        assert "撒豆自动投稿" not in content
 
     build_native = (REPO_ROOT / "packaging/macos/build_native_app.sh").read_text(encoding="utf-8")
     assert "import sadou, sadou.daemon, sadou.cli, sadou.mcp_server" in build_native
     assert "SADOU_DRIVER_MAX_MIN_MACOS" in build_native
 
+    preinstall = (REPO_ROOT / "packaging/macos/pkg-scripts/universal-preinstall").read_text(
+        encoding="utf-8"
+    )
+    assert 'APP_BUNDLE="/Applications/Sadou.app"' in preinstall
+    assert "撒豆自动投稿" not in preinstall
+
     postinstall = (REPO_ROOT / "packaging/macos/pkg-scripts/universal-postinstall").read_text(
         encoding="utf-8"
     )
+    assert 'APP_NAME="Sadou"' in postinstall
+    assert "撒豆自动投稿" not in postinstall
     assert "sadou.cli" in postinstall
     assert "sadou.mcp_server" in postinstall
     assert "/usr/local/bin/sadou" in postinstall
@@ -764,15 +785,21 @@ def test_packaging_scripts_adapted_to_sadou_and_clean() -> None:
     assert "sadou.cli" in win_build
     assert "sadou.mcp_server" in win_build
     assert "import sadou, sadou.daemon, sadou.cli, sadou.mcp_server" in win_build
+    assert "撒豆自动投稿" not in win_build
+    assert "ChineseSimplified.isl" not in win_build
 
-    win_iss_path = REPO_ROOT / "packaging/windows/installer.iss"
-    assert win_iss_path.read_bytes().startswith(b"\xef\xbb\xbf")
-    win_iss = win_iss_path.read_text(encoding="utf-8")
-    assert 'sadou.exe' in win_iss
-    assert 'Sadou-Setup-' in win_iss
-    assert '{#ChineseIslFile}' in win_iss
-    assert '"/DChineseIslFile=$ChineseIsl"' in win_build
-    assert "Files/Languages/ChineseSimplified.isl" in win_build
+    win_iss = (REPO_ROOT / "packaging/windows/installer.iss").read_text(encoding="utf-8")
+    assert '#define MyAppName      "Sadou"' in win_iss
+    assert "sadou.exe" in win_iss
+    assert "Sadou-Setup-" in win_iss
+    assert "compiler:Default.isl" in win_iss
+    assert "{cm:UninstallProgram,{#MyAppName}}" in win_iss
+    assert "{cm:LaunchProgram,{#MyAppName}}" in win_iss
+    assert "撒豆自动投稿" not in win_iss
+    assert "ChineseSimplified.isl" not in win_iss
+
+    tauri_conf = json.loads((REPO_ROOT / "desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+    assert tauri_conf["productName"] == "Sadou"
 
 
 def test_sadou_runtime_imports_declared_in_pyproject() -> None:

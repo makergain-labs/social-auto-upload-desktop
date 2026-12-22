@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deep inside-out Mach-O signing for 撒豆自动投稿.app (Hardened Runtime).
+# Deep inside-out Mach-O signing for Sadou.app (Hardened Runtime).
 
 set -euo pipefail
 
@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENTITLEMENTS="${ENTITLEMENTS_PATH:-$SCRIPT_DIR/entitlements.plist}"
 
 [[ -n "$APP_BUNDLE" && -d "$APP_BUNDLE" ]] || {
-    echo "Usage: bash packaging/macos/sign_app.sh <path/to/撒豆自动投稿.app>" >&2
+    echo "Usage: bash packaging/macos/sign_app.sh <path/to/Sadou.app>" >&2
     exit 1
 }
 [[ -n "$IDENTITY" ]] || {

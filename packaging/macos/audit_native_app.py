@@ -35,7 +35,7 @@ FORBIDDEN_FILENAMES = {
 }
 FORBIDDEN_SUFFIXES = (".p12", ".cer", ".mobileprovision")
 DEFAULT_BUNDLE_ID = "com.makergain.sadou"
-DEFAULT_APP_NAME = "撒豆自动投稿"
+DEFAULT_APP_NAME = "Sadou"
 VERSION_RE = re.compile(r"^\d+(?:\.\d+)*$")
 
 

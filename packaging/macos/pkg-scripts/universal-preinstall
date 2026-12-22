@@ -1,8 +1,8 @@
 #!/bin/sh
-# Preinstall hook: gracefully shut down running 撒豆自动投稿 & local Python daemon.
+# Preinstall hook: gracefully shut down running Sadou & local Python daemon.
 set +e
 
-APP_BUNDLE="/Applications/撒豆自动投稿.app"
+APP_BUNDLE="/Applications/Sadou.app"
 EXEC_PATH="${APP_BUNDLE}/Contents/MacOS/sadou"
 LEGACY_EXEC_PATH="${APP_BUNDLE}/Contents/MacOS/sau-desktop"
 

@@ -4,7 +4,7 @@
 set -eu
 
 PAYLOAD_BASE="/Library/Application Support/Sadou/universal-installer"
-APP_NAME="撒豆自动投稿"
+APP_NAME="Sadou"
 TARGET_APP="/Applications/${APP_NAME}.app"
 NEW_APP="/Applications/.${APP_NAME}.app.new"
 BACKUP_APP="/Applications/.${APP_NAME}.app.previous"

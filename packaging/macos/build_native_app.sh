@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a single-architecture native macOS 撒豆自动投稿.app (arm64 or x86_64)
+# Build a single-architecture native macOS Sadou.app (arm64 or x86_64)
 # targeting macOS 14.0+ (Sonoma+; covers all Apple Silicon & 2018+ Intel Macs).
 
 set -euo pipefail
@@ -42,7 +42,7 @@ CLEAN_VERSION="${CLEAN_VERSION#V}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 EMBEDDED_DIR="$REPO_ROOT/desktop/src-tauri/resources/embedded-python"
-APP_NAME="撒豆自动投稿"
+APP_NAME="Sadou"
 BUNDLE_ID="com.makergain.sadou"
 export MACOSX_DEPLOYMENT_TARGET="14.0"
 

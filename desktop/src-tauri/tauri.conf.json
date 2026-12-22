@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "撒豆自动投稿",
+  "productName": "Sadou",
   "version": "0.1.0-alpha.1",
   "identifier": "com.makergain.sadou",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "撒豆自动投稿",
+        "title": "Sadou",
         "width": 1280,
         "height": 820,
         "minWidth": 960,
@@ -39,7 +39,7 @@
     },
     "windows": {
       "nsis": {
-        "languages": ["SimpChinese", "English"]
+        "languages": ["English"]
       }
     }
   }

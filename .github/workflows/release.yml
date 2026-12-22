@@ -275,7 +275,7 @@ jobs:
             # shellcheck disable=SC2086
             gh release create "${TAG}" release-assets/* \
               --target "${{ github.sha }}" \
-              --title "撒豆自动投稿 ${TAG} (${CHANNEL})" \
+              --title "Sadou ${TAG} (${CHANNEL})" \
               --generate-notes \
               ${PRE_FLAG}
           fi

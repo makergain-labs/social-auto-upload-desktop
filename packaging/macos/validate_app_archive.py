@@ -10,7 +10,7 @@ import unicodedata
 import zipfile
 from pathlib import Path, PurePosixPath
 
-DEFAULT_APP_NAME = "撒豆自动投稿.app"
+DEFAULT_APP_NAME = "Sadou.app"
 
 
 def _decode_zip_entry_name(entry: zipfile.ZipInfo) -> str:

@@ -68,7 +68,7 @@ macOS 安装包内置路径示例：
 {
   "mcpServers": {
     "sadou": {
-      "command": "/Applications/撒豆自动投稿.app/Contents/Resources/embedded-python/bin/python3",
+      "command": "/Applications/Sadou.app/Contents/Resources/embedded-python/bin/python3",
       "args": ["-m", "sadou.mcp_server"]
     }
   }

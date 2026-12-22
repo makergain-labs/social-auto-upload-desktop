@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =====================================================================
-# 撒豆自动投稿 (Sadou) — Universal macOS PKG Packager (Intel x86_64 + arm64)
+# Sadou — Universal macOS PKG Packager (Intel x86_64 + arm64)
 #
 # Stores both native signed .app bundles as ordinary ZIP archives so
 # PackageKit never generates <relocate> metadata. At install time,
@@ -44,7 +44,7 @@ PAYLOAD_BASE="$PAYLOAD_ROOT/Library/Application Support/Sadou/universal-installe
 PKG_SCRIPTS="$BUILD_ROOT/pkg-scripts"
 PKG_AUDIT_ROOT="$BUILD_ROOT/pkg-audit"
 DIST_DIR="${SADOU_MAC_DIST_DIR:-${SAU_MAC_DIST_DIR:-$SCRIPT_DIR/dist/universal}}"
-APP_NAME="撒豆自动投稿"
+APP_NAME="Sadou"
 BUNDLE_ID="com.makergain.sadou"
 PACKAGE_ID="com.makergain.sadou.universal"
 PKG_OUT="$DIST_DIR/Sadou-mac-$CLEAN_VERSION.pkg"

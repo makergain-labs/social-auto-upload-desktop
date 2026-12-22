@@ -1,5 +1,5 @@
-﻿; =====================================================================
-; 撒豆自动投稿 (Sadou) — Inno Setup 6 Installer Script
+; =====================================================================
+; Sadou — Inno Setup 6 Installer Script
 ;
 ; Invoked by packaging/windows/build.ps1:
 ;   ISCC.exe /DAppVersion=0.1.0 /DSourceDir="<staging>" /DOutputDir="<dist>" installer.iss
@@ -15,11 +15,8 @@
 #ifndef OutputDir
   #define OutputDir "dist"
 #endif
-#ifndef ChineseIslFile
-  #define ChineseIslFile "compiler:Languages\ChineseSimplified.isl"
-#endif
 
-#define MyAppName      "撒豆自动投稿"
+#define MyAppName      "Sadou"
 #define MyAppShortName   "Sadou"
 #define MyAppPublisher   "MakerGain Labs"
 #define MyAppURL         "https://github.com/makergain-labs/social-auto-upload-desktop"
@@ -52,8 +49,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
 [Languages]
-Name: "chinesesimp"; MessagesFile: "{#ChineseIslFile}"
-Name: "english";     MessagesFile: "compiler:Default.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
@@ -63,11 +59,11 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "立即启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait postinstall; Check: ShouldRelaunchAfterSilentUpgrade
 
 [UninstallDelete]
@@ -181,9 +177,9 @@ begin
     if DirExists(UserHome) then
     begin
       if MsgBox(
-        '是否同时删除本机账号 Profile 与投稿台账？' + #13#10 + #13#10 +
-        '位置：' + UserHome + #13#10 +
-        '选「是」= 一并删除   选「否」= 保留，下次重装可继续使用',
+        'Remove local account profiles and publishing history as well?' + #13#10 + #13#10 +
+        'Location: ' + UserHome + #13#10 +
+        'Yes = Delete local data   No = Keep for future reinstall',
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       begin
         DelTree(UserHome, True, True, True);
