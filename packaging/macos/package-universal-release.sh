@@ -131,9 +131,9 @@ pkgutil --expand "$PKG_OUT" "$PKG_AUDIT_ROOT"
 python3 - "$PKG_AUDIT_ROOT/PackageInfo" <<'PY'
 import sys, xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
+relocatable = root.attrib.get("relocatable", "").lower() == "true"
 direct_bundles = root.findall("bundle")
-direct_relocate = root.findall("relocate")
-relocation_bundles = []
+relocation_children = []
 for tag in (
     "bundle-version",
     "upgrade-bundle",
@@ -143,9 +143,10 @@ for tag in (
     "relocate",
 ):
     for container in root.findall(tag):
-        relocation_bundles.extend(container.findall("bundle"))
-if direct_bundles or direct_relocate or relocation_bundles:
-    raise SystemExit("PackageInfo contains unexpected bundle/relocate tags")
+        relocation_children.extend(list(container))
+if relocatable or direct_bundles or relocation_children:
+    xml_text = ET.tostring(root, encoding="unicode")
+    raise SystemExit(f"PackageInfo contains unexpected bundle/relocate metadata:\n{xml_text}")
 PY
 rm -rf "$PKG_AUDIT_ROOT"
 

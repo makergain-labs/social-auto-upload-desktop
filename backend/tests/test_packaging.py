@@ -812,3 +812,66 @@ def test_sadou_runtime_imports_declared_in_pyproject() -> None:
     }
     for required in ("fastapi", "uvicorn", "pydantic", "httpx"):
         assert required in core_deps, f"Missing core runtime dependency {required!r} in pyproject.toml"
+
+
+def test_universal_pkg_packageinfo_audit_allows_empty_relocate_tags(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    script = (REPO_ROOT / "packaging" / "macos" / "package-universal-release.sh").read_text(
+        encoding="utf-8"
+    )
+    marker = 'python3 - "$PKG_AUDIT_ROOT/PackageInfo" <<\'PY\'\n'
+    start = script.index(marker) + len(marker)
+    end = script.index("\nPY\n", start)
+    snippet = script[start:end]
+
+    cases = [
+        (
+            "valid_empty_containers",
+            """<pkg-info overwrite-permissions="true" relocatable="false" identifier="com.makergain.sadou.universal" version="0.1.0-alpha.1">
+  <payload numberOfFiles="13" installKBytes="3"/>
+  <bundle-version/>
+  <upgrade-bundle/>
+  <update-bundle/>
+  <atomic-update-bundle/>
+  <strict-identifier/>
+  <relocate/>
+</pkg-info>""",
+            True,
+        ),
+        (
+            "relocatable_true",
+            """<pkg-info relocatable="true" identifier="com.makergain.sadou.universal">
+  <relocate/>
+</pkg-info>""",
+            False,
+        ),
+        (
+            "relocate_with_bundle",
+            """<pkg-info relocatable="false" identifier="com.makergain.sadou.universal">
+  <relocate><bundle id="com.makergain.sadou"/></relocate>
+</pkg-info>""",
+            False,
+        ),
+        (
+            "direct_bundle",
+            """<pkg-info relocatable="false" identifier="com.makergain.sadou.universal">
+  <bundle id="com.makergain.sadou"/>
+</pkg-info>""",
+            False,
+        ),
+    ]
+
+    for name, xml_content, should_pass in cases:
+        xml_path = tmp_path / f"{name}.xml"
+        xml_path.write_text(xml_content, encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, "-c", snippet, str(xml_path)],
+            capture_output=True,
+            text=True,
+        )
+        if should_pass:
+            assert proc.returncode == 0, f"{name} unexpectedly failed: {proc.stderr}"
+        else:
+            assert proc.returncode != 0, f"{name} unexpectedly passed"
