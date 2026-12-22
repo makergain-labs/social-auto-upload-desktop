@@ -18,6 +18,8 @@ def _run_cli(home: Path, *args: str) -> dict | list:
         [sys.executable, "-m", "sadou.cli", "--home", str(home), "--json", *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if proc.returncode != 0:
@@ -26,7 +28,7 @@ def _run_cli(home: Path, *args: str) -> dict | list:
 
 
 def main() -> int:
-    with tempfile.TemporaryDirectory(prefix="sadou-smoke-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="sadou-smoke-", ignore_cleanup_errors=True) as tmp:
         home = Path(tmp) / "home"
         video = Path(tmp) / "demo.mp4"
         video.write_bytes(b"sadou-smoke-video")
@@ -98,6 +100,8 @@ def main() -> int:
                 input=mcp_in,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=True,
             )
             responses = [json.loads(line) for line in mcp_proc.stdout.strip().splitlines()]
@@ -110,7 +114,12 @@ def main() -> int:
                 _run_cli(home, "daemon", "shutdown")
             except Exception:
                 pass
-            time.sleep(0.3)
+            info_path = home / "daemon.json"
+            for _ in range(50):
+                if not info_path.exists():
+                    break
+                time.sleep(0.1)
+            time.sleep(0.2)
     return 0
 
 
