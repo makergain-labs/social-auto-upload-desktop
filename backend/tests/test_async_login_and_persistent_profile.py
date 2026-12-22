@@ -453,8 +453,9 @@ def test_clean_native_login_and_qr_transcript_redaction(
             json={"session_id": st["session_id"]},
         )
         if os.name == "nt":
-            # Windows cannot force-complete clean_native; simulate the user closing the browser.
-            assert complete_resp.status_code == 400
+            # Windows returns 200 keeping waiting_human; simulate the user closing the browser.
+            assert complete_resp.status_code == 200
+            assert complete_resp.json()["status"] == "waiting_human"
             launched_procs[-1].terminate()
         final_yt = st
         for _ in range(40):

@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from sadou.config import configure_utf8_stdio
 from sadou.protocol import (
     RunnerRequest,
     make_commit_point_event,
@@ -71,12 +72,32 @@ def _bump_attempt(state_path: Path | None, key: str) -> int:
         return 1
     state_path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = state_path.with_suffix(state_path.suffix + ".lock")
-    lock_file = open(lock_path, "a+", encoding="utf-8")
+    lock_file = open(lock_path, "a+b")
+    nt_locked = False
     try:
         if os.name != "nt":
             import fcntl
 
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        else:
+            import msvcrt
+
+            lock_file.seek(0, os.SEEK_END)
+            if lock_file.tell() == 0:
+                lock_file.write(b"0")
+                lock_file.flush()
+            for _ in range(50):
+                try:
+                    lock_file.seek(0)
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+                    nt_locked = True
+                    break
+                except OSError:
+                    time.sleep(0.02)
+            if not nt_locked:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+                nt_locked = True
         data: dict[str, int] = {}
         if state_path.is_file():
             try:
@@ -89,7 +110,14 @@ def _bump_attempt(state_path: Path | None, key: str) -> int:
         data[key] = attempt
         tmp = state_path.with_suffix(f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, state_path)
+        for retry in range(10):
+            try:
+                os.replace(tmp, state_path)
+                break
+            except PermissionError:
+                if retry == 9:
+                    raise
+                time.sleep(0.02)
         return attempt
     finally:
         if os.name != "nt":
@@ -97,6 +125,14 @@ def _bump_attempt(state_path: Path | None, key: str) -> int:
                 import fcntl
 
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        elif nt_locked:
+            try:
+                import msvcrt
+
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
             except OSError:
                 pass
         lock_file.close()
@@ -133,6 +169,7 @@ def _sleep_until_stopped(max_seconds: float = 120.0) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Deterministic JSONL simulator for sau_runner")
     parser.add_argument("--rules", type=Path, default=None, help="Path to JSON rules file")
     parser.add_argument("--state", type=Path, default=None, help="Path to persistent attempt counter JSON")
