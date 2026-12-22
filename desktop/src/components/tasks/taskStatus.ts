@@ -1,0 +1,442 @@
+import { stripAnsi } from "@/lib/logFormat";
+import type { PublishBatch, PublishJob } from "@/lib/api";
+
+export type DateBucket = "today" | "yesterday" | "earlier";
+
+export const DATE_BUCKET_LABELS: Record<DateBucket, string> = {
+  today: "今天",
+  yesterday: "昨天",
+  earlier: "更早",
+};
+
+export const DATE_BUCKET_ORDER: DateBucket[] = ["today", "yesterday", "earlier"];
+
+export type PlatformAggregateState = "error" | "warning" | "running" | "success" | "queued";
+
+export type PublishModeKind = "automatic" | "scheduled" | "draft" | "mixed";
+
+export function getBeijingDateKey(dateOrIso: Date | string | null | undefined): string {
+  if (!dateOrIso) return "";
+  try {
+    const dt = typeof dateOrIso === "string" ? new Date(dateOrIso) : dateOrIso;
+    if (Number.isNaN(dt.getTime())) return "";
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(dt);
+    const y = parts.find((p) => p.type === "year")?.value;
+    const m = parts.find((p) => p.type === "month")?.value;
+    const d = parts.find((p) => p.type === "day")?.value;
+    return y && m && d ? `${y}-${m}-${d}` : "";
+  } catch {
+    return "";
+  }
+}
+
+export function getDateBucket(iso: string | null | undefined, now: Date = new Date()): DateBucket {
+  const key = getBeijingDateKey(iso);
+  if (!key) return "earlier";
+  const todayKey = getBeijingDateKey(now);
+  if (key === todayKey) return "today";
+  const yesterdayKey = getBeijingDateKey(new Date(now.getTime() - 86400_000));
+  if (key === yesterdayKey) return "yesterday";
+  return "earlier";
+}
+
+export function formatBeijingTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleString("zh-CN", {
+      timeZone: "Asia/Shanghai",
+      hour12: false,
+    });
+  } catch {
+    return iso;
+  }
+}
+
+export function formatCompactBeijingTime(
+  iso: string | null | undefined,
+  bucket: DateBucket,
+): string {
+  if (!iso) return "";
+  try {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return iso;
+    if (bucket === "today" || bucket === "yesterday") {
+      return dt.toLocaleTimeString("zh-CN", {
+        timeZone: "Asia/Shanghai",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      });
+    }
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(dt);
+    const m = parts.find((p) => p.type === "month")?.value ?? "";
+    const d = parts.find((p) => p.type === "day")?.value ?? "";
+    const hh = parts.find((p) => p.type === "hour")?.value ?? "";
+    const mm = parts.find((p) => p.type === "minute")?.value ?? "";
+    return `${m}-${d} ${hh}:${mm}`;
+  } catch {
+    return iso;
+  }
+}
+
+export function formatProgressPhase(phase: string, message?: string): string {
+  if (message && message.trim()) return message.trim();
+  const map: Record<string, string> = {
+    preparing: "正在准备素材...",
+    launching_engine: "正在启动发布引擎...",
+    auth_verified: "登录态校验通过",
+    opening_editor: "已打开发布页，准备上传素材",
+    uploading: "正在上传素材...",
+    uploading_video: "正在上传视频...",
+    upload_complete: "素材上传完成",
+    setting_cover: "正在设置封面...",
+    filling_metadata: "正在填写标题/标签/封面/声明",
+    setting_schedule: "正在设置定时发布时间...",
+    submitting: "正在提交发布...",
+    verifying: "发布已提交，正在核验结果...",
+    running: "正在执行...",
+  };
+  return map[phase] || phase || "正在执行...";
+}
+
+export function explainJobError(job: PublishJob): string {
+  const raw = stripAnsi(String(job.error_detail || "")).trim();
+  const code = job.error_code;
+  if (code === "auth_required") {
+    return "登录态已过期或无效，请点击「重新登录并继续」。";
+  }
+  if (/not found|不存在|找不到/i.test(raw)) {
+    return "本地素材文件已移动或被删除，请重新选择文件后重试。";
+  }
+  if (code === "platform_risk") {
+    return "触发平台风控或验证码拦截，建议稍后重试或改用手动发布。";
+  }
+  if (code === "network") {
+    return "网络或代理连接异常，请检查网络设置后重试。";
+  }
+  if (code === "user_input") {
+    return raw || "投稿参数不符合平台要求，请修改后重试。";
+  }
+  return raw || "执行未完成，请展开「查看技术详情」排查。";
+}
+
+export function isJobDryRun(job: PublishJob): boolean {
+  if (Boolean(job.payload?.dry_run)) return true;
+  if (job.work_id?.startsWith("dryrun_")) return true;
+  if (job.work_url?.includes("dry-run.sau-desktop.local")) return true;
+  return false;
+}
+
+export function isBatchDryRun(batch: PublishBatch): boolean {
+  return batch.jobs.length > 0 && batch.jobs.every((j) => isJobDryRun(j));
+}
+
+export function effectivePublishMode(job: PublishJob, batchScheduledAt?: string | null): string {
+  const raw = String(job.payload?.publish_mode ?? "").trim().toLowerCase();
+  if (raw) return raw;
+  const due = job.payload?.scheduled_at ?? batchScheduledAt;
+  return due && String(due).trim() ? "scheduled" : "automatic";
+}
+
+export function isJobUnconfirmed(job: PublishJob): boolean {
+  return (
+    job.status === "success" &&
+    String(job.payload?.verification_status ?? "").toLowerCase() === "unconfirmed"
+  );
+}
+
+export function isJobDraftSaved(job: PublishJob): boolean {
+  return (
+    job.status === "success" &&
+    !isJobDryRun(job) &&
+    !Boolean(job.payload?.draft_published) &&
+    (Boolean(job.payload?.save_draft) ||
+      String(job.payload?.publish_mode ?? "").toLowerCase() === "manual")
+  );
+}
+
+export function isJobAttention(job: PublishJob): boolean {
+  return (
+    !isJobDryRun(job) &&
+    (["failed", "unknown", "waiting_human"].includes(job.status) || isJobUnconfirmed(job))
+  );
+}
+
+export function isJobActive(job: PublishJob): boolean {
+  return ["draft", "validating", "queued", "running", "waiting_human"].includes(job.status);
+}
+
+export function humanStatusBadge(
+  job: PublishJob,
+  batchScheduledAt?: string | null,
+): {
+  label: string;
+  variant: "success" | "warning" | "danger" | "info" | "secondary" | "outline";
+} {
+  if (isJobDryRun(job)) {
+    return job.status === "success"
+      ? { label: "演练完成", variant: "secondary" }
+      : job.status === "failed"
+        ? { label: "演练失败", variant: "danger" }
+        : { label: "模拟执行中", variant: "outline" };
+  }
+  if (Boolean(job.payload?.draft_published)) {
+    return { label: "投稿成功", variant: "success" };
+  }
+  if (isJobDraftSaved(job)) {
+    return { label: "草稿已保存", variant: "secondary" };
+  }
+  if (job.status === "queued" && job.paused) {
+    return { label: "已暂停", variant: "warning" };
+  }
+  if (job.status === "success") {
+    const verStatus = String(job.payload?.verification_status ?? "").toLowerCase();
+    if (verStatus === "unconfirmed") {
+      return { label: "待确认", variant: "warning" };
+    }
+    if (
+      (effectivePublishMode(job, batchScheduledAt) === "scheduled" &&
+        job.payload?.schedule_strategy !== "local") ||
+      verStatus === "scheduled"
+    ) {
+      return { label: "投稿成功（已定时）", variant: "success" };
+    }
+    return { label: "投稿成功", variant: "success" };
+  }
+  switch (job.status) {
+    case "running":
+    case "validating":
+      return { label: "执行中", variant: "info" };
+    case "waiting_human":
+      return { label: "待验证", variant: "warning" };
+    case "unknown":
+      return { label: "待确认", variant: "warning" };
+    case "failed":
+      return job.error_code === "auth_required"
+        ? { label: "登录已过期", variant: "danger" }
+        : { label: "投稿失败", variant: "danger" };
+    case "cancelled":
+      return { label: "已取消", variant: "secondary" };
+    default:
+      return effectivePublishMode(job, batchScheduledAt) === "scheduled"
+        ? { label: "待定时执行", variant: "outline" }
+        : { label: "排队中", variant: "outline" };
+  }
+}
+
+export interface BatchSummary {
+  total: number;
+  ok: number;
+  unconfirmed: number;
+  draftSaved: number;
+  running: number;
+  queued: number;
+  paused: number;
+  waitingHuman: number;
+  unknown: number;
+  failed: number;
+  cancelled: number;
+  scheduledQueued: number;
+  scheduledDone: number;
+  attention: number;
+  hasScheduled: boolean;
+  publishModeKind: PublishModeKind;
+  scheduledPreview: string | null;
+  platforms: string[];
+  platformStates: Record<string, PlatformAggregateState>;
+  activeJob: PublishJob | null;
+  primaryCta: "去验证" | "去核对" | "重新登录" | "重选文件" | "处理失败" | null;
+  isDry: boolean;
+  isActive: boolean;
+  isAttention: boolean;
+  isFinished: boolean;
+  canDelete: boolean;
+}
+
+const STATE_PRIORITY: Record<PlatformAggregateState, number> = {
+  error: 5,
+  warning: 4,
+  running: 3,
+  queued: 2,
+  success: 1,
+};
+
+export function summarizeBatch(batch: PublishBatch): BatchSummary {
+  const jobs = batch.jobs || [];
+  const total = jobs.length;
+  const isDry = isBatchDryRun(batch);
+
+  let ok = 0;
+  let unconfirmed = 0;
+  let draftSaved = 0;
+  let running = 0;
+  let queued = 0;
+  let paused = 0;
+  let waitingHuman = 0;
+  let unknown = 0;
+  let failed = 0;
+  let cancelled = 0;
+  let scheduledQueued = 0;
+  let scheduledDone = 0;
+  let attention = 0;
+  let activeJob: PublishJob | null = null;
+  let scheduledPreview: string | null = batch.scheduled_at?.trim() || null;
+
+  const modeSet = new Set<"automatic" | "scheduled" | "draft">();
+  const platforms: string[] = [];
+  const platformSeen = new Set<string>();
+  const platformStates: Record<string, PlatformAggregateState> = {};
+
+  for (const job of jobs) {
+    const mode = effectivePublishMode(job, batch.scheduled_at);
+    const isDraftMode =
+      Boolean(job.payload?.save_draft) || mode === "manual";
+    if (isDraftMode) {
+      modeSet.add("draft");
+    } else if (mode === "scheduled") {
+      modeSet.add("scheduled");
+    } else {
+      modeSet.add("automatic");
+    }
+
+    if (!scheduledPreview) {
+      const due = String(job.payload?.scheduled_at ?? "").trim();
+      if (due) scheduledPreview = due;
+    }
+
+    if (!platformSeen.has(job.platform)) {
+      platformSeen.add(job.platform);
+      platforms.push(job.platform);
+    }
+
+    const dry = isJobDryRun(job);
+    let jState: PlatformAggregateState = "queued";
+
+    if (job.status === "running" || job.status === "validating") {
+      running += 1;
+      jState = "running";
+      if (!activeJob) activeJob = job;
+    } else if (job.status === "waiting_human") {
+      waitingHuman += 1;
+      if (!dry) attention += 1;
+      jState = "warning";
+    } else if (job.status === "unknown") {
+      unknown += 1;
+      if (!dry) attention += 1;
+      jState = "warning";
+    } else if (job.status === "failed") {
+      failed += 1;
+      if (!dry) attention += 1;
+      jState = "error";
+    } else if (job.status === "cancelled") {
+      cancelled += 1;
+      jState = "queued";
+    } else if (job.status === "queued") {
+      queued += 1;
+      if (job.paused) paused += 1;
+      if (mode === "scheduled") scheduledQueued += 1;
+      jState = "queued";
+    } else if (job.status === "success") {
+      const verStatus = String(job.payload?.verification_status ?? "").toLowerCase();
+      if (isJobDraftSaved(job)) {
+        draftSaved += 1;
+        jState = "success";
+      } else if (!dry && verStatus === "unconfirmed") {
+        unconfirmed += 1;
+        attention += 1;
+        jState = "warning";
+      } else {
+        ok += 1;
+        jState = "success";
+        if (
+          (mode === "scheduled" && job.payload?.schedule_strategy !== "local") ||
+          verStatus === "scheduled"
+        ) {
+          scheduledDone += 1;
+        }
+      }
+    }
+
+    const prevState = platformStates[job.platform];
+    if (!prevState || STATE_PRIORITY[jState] > STATE_PRIORITY[prevState]) {
+      platformStates[job.platform] = jState;
+    }
+  }
+
+  let primaryCta: BatchSummary["primaryCta"] = null;
+  if (!isDry) {
+    if (waitingHuman > 0) {
+      primaryCta = "去验证";
+    } else if (unknown > 0) {
+      primaryCta = "去核对";
+    } else if (failed > 0) {
+      const hasAuth = jobs.some((j) => j.status === "failed" && j.error_code === "auth_required");
+      const hasMissingFile = jobs.some(
+        (j) =>
+          j.status === "failed" &&
+          Boolean(j.error_detail) &&
+          /not found|不存在|找不到/i.test(j.error_detail || ""),
+      );
+      primaryCta = hasAuth ? "重新登录" : hasMissingFile ? "重选文件" : "处理失败";
+    } else if (unconfirmed > 0) {
+      primaryCta = "去核对";
+    }
+  }
+
+  const hasScheduled =
+    Boolean(batch.scheduled_at?.trim()) || modeSet.has("scheduled");
+  const publishModeKind: PublishModeKind =
+    modeSet.size > 1
+      ? "mixed"
+      : modeSet.has("scheduled")
+        ? "scheduled"
+        : modeSet.has("draft")
+          ? "draft"
+          : "automatic";
+
+  const isActive = jobs.some((j) => ["running", "validating", "queued"].includes(j.status));
+  const isAttention = attention > 0;
+  const isFinished = !isActive && !isAttention;
+  const canDelete = !jobs.some((j) => isJobActive(j));
+
+  return {
+    total,
+    ok,
+    unconfirmed,
+    draftSaved,
+    running,
+    queued,
+    paused,
+    waitingHuman,
+    unknown,
+    failed,
+    cancelled,
+    scheduledQueued,
+    scheduledDone,
+    attention,
+    hasScheduled,
+    publishModeKind,
+    scheduledPreview,
+    platforms,
+    platformStates,
+    activeJob,
+    primaryCta,
+    isDry,
+    isActive,
+    isAttention,
+    isFinished,
+    canDelete,
+  };
+}

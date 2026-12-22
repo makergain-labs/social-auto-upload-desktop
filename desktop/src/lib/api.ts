@@ -32,6 +32,8 @@ export interface GroupMemberSummary {
   platform: string;
   display_name: string;
   health_status: string;
+  platform_nickname?: string | null;
+  platform_avatar_url?: string | null;
 }
 
 export interface AccountGroupSummary {
@@ -65,24 +67,89 @@ export interface Account {
   last_ok_at: string | null;
   last_checked_at: string | null;
   created_at: string;
+  platform_uid?: string | null;
+  platform_nickname?: string | null;
+  platform_avatar_url?: string | null;
+  identity_verified_at?: string | null;
+  identity_source?: string | null;
+  duplicate_uid_account_names?: string[];
+}
+
+export interface LocalDraftVersion {
+  id: string;
+  draft_id: string;
+  title: string;
+  content_type: ContentType;
+  data: Record<string, unknown>;
+  reason: string;
+  summary: {
+    account_count?: number;
+    media_count?: number;
+    char_count?: number;
+  };
+  created_at: string;
+}
+
+export interface ParsedSpreadsheetResponse {
+  filename: string;
+  headers: string[];
+  rows: string[][];
+  row_count: number;
+  csv_text: string;
+}
+
+export interface ExtractedCoversResponse {
+  video_path: string;
+  at: number;
+  covers: Record<string, { path: string; width: number; height: number }>;
+}
+
+export interface JobEvidenceItem {
+  path: string;
+  label: string;
+  uploaded_at: string;
+  exists: boolean;
 }
 
 export interface StorageSummary {
   home_dir: string;
   db_path: string;
+  db_schema_version?: number;
   db_size_bytes: number;
+  media_size_bytes?: number;
+  thumbs_size_bytes?: number;
+  profiles_size_bytes?: number;
+  profiles_cache_bytes?: number;
+  profiles_core_bytes?: number;
+  updates_size_bytes?: number;
+  evidence_size_bytes?: number;
+  engine_runtime_size_bytes?: number;
+  backups_size_bytes?: number;
+  orphan_media_count?: number;
+  orphan_media_bytes?: number;
   profiles_dir: string;
+  media_dir?: string;
   logs_dir: string;
   log_file_count: number;
+  engine_log_file_count?: number;
+  failure_artifact_count?: number;
   log_files: Array<{ name: string; size_bytes: number }>;
   logs_size_bytes: number;
   job_log_count: number;
+  system_log_count?: number;
   log_retention_days: number;
   token_path: string;
   daemon_info_path: string;
   patchright_installed: boolean;
   upstream_sau_installed: boolean;
   upstream_sau_bin?: string | null;
+  engine_vendored?: boolean;
+  engine_deps_ok?: boolean;
+  engine_missing_deps?: string[];
+  python_executable?: string;
+  bundled_cli_path?: string | null;
+  bundled_mcp_path?: string | null;
+  mcp_config?: { command: string; args: string[] };
 }
 
 export interface WebhookTarget {
@@ -120,17 +187,202 @@ export interface MediaFileInfo {
   kind: "video" | "image" | "article" | "other";
   suggested_title: string;
   text_content?: string;
+  width?: number;
+  height?: number;
+  duration_sec?: number;
+  cover_ratio?: "16:9" | "4:3" | "3:4";
+}
+
+export interface ResolvedCoverInfo {
+  path: string | null;
+  slot: string;
+  slot_label: string;
+  source?: string;
+  fallback: boolean;
+  fallback_reason?: string | null;
+  ready: boolean;
+  effective_files?: Array<{ slot: string; slot_label: string; path: string; fallback?: boolean }>;
+}
+
+export interface PreflightAccountResult {
+  account_id: string;
+  display_name: string;
+  platform: string;
+  health_status?: string;
+  needs_login?: boolean;
+  effective_title?: string;
+  effective_description?: string;
+  effective_tags?: string[];
+  effective_save_draft?: boolean;
+  ai_declaration_requested?: boolean;
+  ai_declaration_status?: "off" | "auto" | "unsupported";
+  effective_channel_name?: string | null;
+  effective_paid_promotion?: boolean;
+  supports_draft?: boolean;
+  supports_ai_declaration?: boolean;
+  resolved_cover?: ResolvedCoverInfo;
+  schedule_strategy?: "platform" | "local" | null;
+  effective_scheduled_at?: string | null;
+  errors: string[];
+  warnings: string[];
+}
+
+export type LoginSessionStatus =
+  | "idle"
+  | "starting"
+  | "waiting_human"
+  | "closing"
+  | "verifying"
+  | "cancelling"
+  | "succeeded"
+  | "failed"
+  | "cancelled";
+
+export interface LoginSessionInfo {
+  session_id: string;
+  daemon_epoch?: string;
+  session_seq?: number;
+  version?: number;
+  account_id: string;
+  platform: string;
+  display_name: string;
+  status: LoginSessionStatus;
+  message: string;
+  started_at: string;
+  updated_at: string;
+  expires_at?: string | null;
+  timeout_seconds: number;
+  login_mode?: "standard" | "clean_native";
+  qr_data_url?: string | null;
+  qr_updated_at?: string | null;
+  error_code?: string | null;
+  health_status: string;
+  can_focus: boolean;
+  can_complete?: boolean;
+}
+
+export function isActiveLoginStatus(status?: string): boolean {
+  return (
+    status === "starting" ||
+    status === "waiting_human" ||
+    status === "closing" ||
+    status === "verifying" ||
+    status === "cancelling"
+  );
+}
+
+export function getLoginSessionHeadline(
+  session: Pick<LoginSessionInfo, "status" | "login_mode" | "platform">,
+): string {
+  switch (session.status) {
+    case "starting":
+      return session.platform === "bilibili" ? "正在启动 B 站登录终端..." : "正在启动登录浏览器...";
+    case "closing":
+      return "正在关闭登录浏览器...";
+    case "verifying":
+      return "已检测到登录，正在保存并核验...";
+    case "cancelling":
+      return "正在取消登录...";
+    default:
+      if (session.login_mode === "clean_native") return "等待在原生浏览器中登录";
+      if (session.platform === "bilibili") return "等待 B 站扫码登录中";
+      return "等待扫码 / 网页登录中";
+  }
+}
+
+export function getLoginSessionGuidance(
+  session: Pick<LoginSessionInfo, "status" | "login_mode" | "platform" | "can_complete">,
+): string {
+  if (session.status === "cancelling") {
+    return "正在结束本次登录并关闭相关窗口，请稍候。";
+  }
+  if (session.login_mode === "clean_native") {
+    if (session.status === "closing" || session.status === "verifying") {
+      return "正在退出原生浏览器并核验登录态，请稍候，无需其他操作。";
+    }
+    return session.can_complete
+      ? "在原生浏览器完成登录后，请点下方「我已完成登录，立即核验」（系统会自动关闭浏览器并保存登录态），也可手动关闭浏览器窗口触发自动核验。"
+      : "在原生浏览器完成登录后，请手动关闭浏览器窗口，关闭后系统会自动核验并保存登录态。";
+  }
+  if (session.platform === "bilibili") {
+    if (session.status === "verifying") {
+      return "系统正在保存并核验 B 站登录态，请稍候，无需手动操作。";
+    }
+    return "使用 B 站 App 扫码确认后，系统会自动识别并保存登录态，完成前请勿关闭登录终端。";
+  }
+  if (session.status === "verifying") {
+    return "系统正在自动保存登录态并关闭浏览器窗口，请稍候，无需手动操作。";
+  }
+  return "完成扫码或账号登录后请稍候几秒，系统会自动识别、保存登录态并自动关闭浏览器窗口，期间请勿手动关闭浏览器。";
+}
+
+export function mergeLoginSession(
+  prev: LoginSessionInfo | undefined,
+  incoming: LoginSessionInfo,
+): LoginSessionInfo {
+  if (!prev || prev.status === "idle") return incoming;
+  if (
+    prev.daemon_epoch &&
+    incoming.daemon_epoch &&
+    prev.daemon_epoch !== incoming.daemon_epoch
+  ) {
+    return incoming;
+  }
+  if (!incoming.session_id) return prev;
+  if (prev.session_id === incoming.session_id) {
+    const prevVer = prev.version ?? 0;
+    const nextVer = incoming.version ?? 0;
+    if (nextVer > prevVer) return incoming;
+    if (nextVer < prevVer) return prev;
+    return Date.parse(incoming.updated_at || "") >= Date.parse(prev.updated_at || "")
+      ? incoming
+      : prev;
+  }
+  const prevSeq = prev.session_seq ?? 0;
+  const nextSeq = incoming.session_seq ?? 0;
+  if (prevSeq > 0 && nextSeq > 0 && prevSeq !== nextSeq) {
+    return nextSeq > prevSeq ? incoming : prev;
+  }
+  const prevStart = Date.parse(prev.started_at || "");
+  const nextStart = Date.parse(incoming.started_at || "");
+  if (Number.isFinite(nextStart) && Number.isFinite(prevStart)) {
+    return nextStart >= prevStart ? incoming : prev;
+  }
+  return Date.parse(incoming.updated_at || "") >= Date.parse(prev.updated_at || "")
+    ? incoming
+    : prev;
 }
 
 export interface PreflightResult {
   ok: boolean;
-  accounts: Array<{
-    account_id: string;
-    display_name: string;
-    platform: string;
-    errors: string[];
-    warnings: string[];
-  }>;
+  accounts: PreflightAccountResult[];
+}
+
+export interface PublishTemplate {
+  id: string;
+  name: string;
+  content_type: ContentType;
+  group_ids: string[];
+  account_ids: string[];
+  category: string;
+  tags: string[];
+  description_suffix: string;
+  originality: string;
+  creation_statement: string;
+  default_publish_mode: string;
+  default_schedule_time: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LocalDraft {
+  id: string;
+  title: string;
+  content_type: ContentType;
+  data: Record<string, unknown>;
+  is_autosave: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export type JobStatus =
@@ -151,6 +403,7 @@ export interface PublishJob {
   platform: string;
   payload: Record<string, unknown>;
   status: JobStatus;
+  paused?: boolean;
   idempotency_key: string;
   work_id: string | null;
   work_url: string | null;
@@ -175,6 +428,7 @@ export interface PublishBatch {
   cover_map: Record<string, string>;
   scheduled_at: string | null;
   ai_declaration: boolean;
+  composer_snapshot?: Record<string, unknown>;
   created_at: string;
   jobs: PublishJob[];
 }
@@ -199,6 +453,13 @@ export interface AnalyticsCalendarItemJob {
   status: JobStatus;
   error_detail: string | null;
   work_url: string | null;
+  is_dry_run?: boolean;
+  paused?: boolean;
+  scheduled_at?: string | null;
+  schedule_strategy?: "platform" | "local" | null;
+  save_draft?: boolean;
+  draft_published?: boolean;
+  publish_mode?: string;
 }
 
 export interface AnalyticsCalendarItem {
@@ -220,6 +481,7 @@ export interface AnalyticsCalendarDay {
   day: number;
   total_works: number;
   total_jobs: number;
+  attention_jobs?: number;
   by_group: Array<{ group_id: string; group_name: string; works: number; jobs: number }>;
   by_content_type: Record<string, number>;
   items: AnalyticsCalendarItem[];
@@ -236,10 +498,29 @@ export interface AnalyticsOverview {
     prev_7d_works: number;
     prev_7d_jobs: number;
     success_rate: number;
+    has_terminal_jobs?: boolean;
+    terminal_jobs_total?: number;
+    success_jobs_total?: number;
+    unknown_jobs?: number;
     attention_jobs: number;
     active_jobs: number;
     total_works: number;
     total_jobs: number;
+    published_works?: number;
+    published_jobs?: number;
+    month_published_works?: number;
+    month_published_jobs?: number;
+    last_7d_published_works?: number;
+    last_7d_published_jobs?: number;
+    prev_7d_published_works?: number;
+    prev_7d_published_jobs?: number;
+    scheduled_jobs?: number;
+    platform_draft_jobs?: number;
+    cancelled_jobs?: number;
+    failed_jobs?: number;
+    paused_jobs?: number;
+    dry_run_works?: number;
+    dry_run_jobs?: number;
   };
   trend_range?: string;
   trend_granularity?: "day" | "week" | "month";
@@ -260,6 +541,22 @@ export interface JobLogEntry {
   message: string;
 }
 
+export interface SystemLogEntry {
+  id: number;
+  ts: string;
+  level: string;
+  category: string;
+  action: string;
+  platform?: string | null;
+  account_id?: string | null;
+  job_id?: string | null;
+  error_code?: string | null;
+  message: string;
+  detail: string;
+}
+
+const _recentClientErrors = new Map<string, number>();
+
 export interface AIProvider {
   id: string;
   name: string;
@@ -278,7 +575,13 @@ export interface EngineManifest {
   tested_chrome_major_range?: number[];
   platforms: Record<
     string,
-    { display_name: string; login_url: string; creator_url: string; supported_in_v01: boolean }
+    {
+      display_name: string;
+      login_url: string;
+      creator_url: string;
+      supported_in_v01: boolean;
+      selectable?: boolean;
+    }
   >;
 }
 
@@ -317,15 +620,34 @@ export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const conn = await getDaemonConnection();
-  const res = await fetch(`http://${conn.host}:${conn.port}${path}`, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${conn.token}`,
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(options.headers ?? {}),
-    },
-  });
+  const doFetch = (conn: DaemonConnection) =>
+    fetch(`http://${conn.host}:${conn.port}${path}`, {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${conn.token}`,
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...(options.headers ?? {}),
+      },
+    });
+
+  let conn = await getDaemonConnection();
+  let res: Response;
+  try {
+    res = await doFetch(conn);
+  } catch (err) {
+    if (isTauriRuntime() && err instanceof TypeError) {
+      resetDaemonConnectionCache();
+      conn = await getDaemonConnection();
+      res = await doFetch(conn);
+    } else {
+      throw err;
+    }
+  }
+  if (res.status === 401 && isTauriRuntime()) {
+    resetDaemonConnectionCache();
+    conn = await getDaemonConnection();
+    res = await doFetch(conn);
+  }
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
@@ -352,6 +674,7 @@ export async function subscribeEvents(
         signal,
       });
       if (!res.ok || !res.body) {
+        if (isTauriRuntime()) resetDaemonConnectionCache();
         onStatus(false);
         await new Promise((r) => setTimeout(r, 2000));
         continue;
@@ -388,17 +711,31 @@ export async function subscribeEvents(
       }
     } catch {
       if (signal.aborted) return;
+      if (isTauriRuntime()) resetDaemonConnectionCache();
       onStatus(false);
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
 }
 
+function normalizeGroup(group: AccountGroup): AccountGroup {
+  return {
+    ...group,
+    accounts: (group.accounts ?? []).map((m) => ({
+      ...m,
+      display_name: getAccountDisplayName(m),
+    })),
+  };
+}
+
 export const sauApi = {
   health: () => apiRequest<HealthInfo>("/health"),
   browsers: () => apiRequest<BrowserListResponse>("/api/v1/system/browsers"),
   manifest: () => apiRequest<EngineManifest>("/api/v1/system/manifest"),
-  listGroups: () => apiRequest<AccountGroup[]>("/api/v1/account-groups"),
+  listGroups: () =>
+    apiRequest<AccountGroup[]>("/api/v1/account-groups").then((list) =>
+      list.map(normalizeGroup),
+    ),
   createGroup: (body: {
     name: string;
     default_tags: string[];
@@ -409,19 +746,25 @@ export const sauApi = {
     apiRequest<AccountGroup>("/api/v1/account-groups", {
       method: "POST",
       body: JSON.stringify(body),
-    }),
+    }).then(normalizeGroup),
   setGroupMembers: (groupId: string, account_ids: string[]) =>
     apiRequest<AccountGroup>(`/api/v1/account-groups/${groupId}/members`, {
       method: "PUT",
       body: JSON.stringify({ account_ids }),
-    }),
+    }).then(normalizeGroup),
   removeGroupMember: (groupId: string, accountId: string) =>
     apiRequest<AccountGroup>(`/api/v1/account-groups/${groupId}/members/${accountId}`, {
       method: "DELETE",
-    }),
+    }).then(normalizeGroup),
   deleteGroup: (id: string) =>
     apiRequest<{ deleted: boolean }>(`/api/v1/account-groups/${id}`, { method: "DELETE" }),
-  listAccounts: () => apiRequest<Account[]>("/api/v1/accounts"),
+  listAccounts: () =>
+    apiRequest<Account[]>("/api/v1/accounts").then((list) =>
+      list.map((acc) => ({
+        ...acc,
+        display_name: getAccountDisplayName(acc),
+      })),
+    ),
   createAccount: (body: {
     platform: string;
     display_name: string;
@@ -441,12 +784,75 @@ export const sauApi = {
       group_id?: string | null;
       group_ids?: string[];
       proxy_url?: string | null;
+      clear_proxy?: boolean;
       notes?: string;
     },
   ) =>
     apiRequest<Account>(`/api/v1/accounts/${id}`, {
       method: "PATCH",
       body: JSON.stringify(body),
+    }),
+  clearAccountSession: (accountId: string) =>
+    apiRequest<{ account: Account; removed_files: string[]; message: string }>(
+      `/api/v1/accounts/${accountId}/clear-session`,
+      { method: "POST" },
+    ),
+  openAccountBrowser: (accountId: string, url?: string) =>
+    apiRequest<{
+      account_id: string;
+      platform: string;
+      ok: boolean;
+      already_open: boolean;
+      url: string;
+      pid?: number | null;
+      message: string;
+    }>(`/api/v1/accounts/${accountId}/open-browser`, {
+      method: "POST",
+      body: JSON.stringify(url ? { url } : {}),
+    }),
+  getXCredentials: (accountId: string) =>
+    apiRequest<XCredentialsStatus>(`/api/v1/accounts/${accountId}/x-credentials`),
+  saveXCredentials: (accountId: string, body: XCredentialsUpdateRequest) =>
+    apiRequest<XCredentialsStatus>(`/api/v1/accounts/${accountId}/x-credentials`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  authorizeXOAuth2: (
+    accountId: string,
+    body?: {
+      oauth2_client_id?: string | null;
+      oauth2_client_secret?: string | null;
+      port?: number;
+    },
+  ) =>
+    apiRequest<XCredentialsStatus>(`/api/v1/accounts/${accountId}/x-oauth2/authorize`, {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    }),
+  deleteXCredentials: (accountId: string) =>
+    apiRequest<XCredentialsStatus>(`/api/v1/accounts/${accountId}/x-credentials`, {
+      method: "DELETE",
+    }),
+  verifyAccountIdentity: (
+    accountId: string,
+    body?: {
+      platform_nickname?: string | null;
+      platform_uid?: string | null;
+      platform_avatar_url?: string | null;
+      source?: string | null;
+    },
+  ) =>
+    apiRequest<{
+      account: Account;
+      extracted: {
+        platform_uid: string | null;
+        platform_nickname: string | null;
+        platform_avatar_url: string | null;
+      };
+      message: string;
+    }>(`/api/v1/accounts/${accountId}/verify-identity`, {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
     }),
   setAccountGroups: (accountId: string, group_ids: string[]) =>
     apiRequest<Account>(`/api/v1/accounts/${accountId}/groups`, {
@@ -455,6 +861,7 @@ export const sauApi = {
     }),
   validateBatch: (body: {
     content_type?: ContentType;
+    video_path?: string;
     media_paths?: string[];
     content_body?: string;
     title: string;
@@ -465,10 +872,18 @@ export const sauApi = {
     description: string;
     tags: string[];
     cover_map: Record<string, string>;
+    publish_mode?: string;
+    save_draft?: boolean;
+    ai_declaration?: boolean;
+    channel_name?: string | null;
+    paid_promotion?: boolean;
+    schedule_strategy?: string | null;
     scheduled_at: string | null;
     platform_scheduled_at?: Record<string, string>;
+    per_account_overrides?: Record<string, Record<string, unknown>>;
     dry_run?: boolean;
     allow_high_risk_auto_publish?: boolean;
+    check_file_exists?: boolean;
     account_ids: string[];
   }) =>
     apiRequest<PreflightResult>("/api/v1/batches/validate", {
@@ -481,6 +896,7 @@ export const sauApi = {
     month?: string;
     group_id?: string;
     content_type?: string;
+    include_dry_run?: boolean;
   }) => {
     const qs = new URLSearchParams();
     if (params?.range) qs.set("range", params.range);
@@ -490,14 +906,104 @@ export const sauApi = {
     if (params?.content_type && params.content_type !== "all") {
       qs.set("content_type", params.content_type);
     }
+    if (params?.include_dry_run) qs.set("include_dry_run", "true");
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return apiRequest<AnalyticsOverview>(`/api/v1/analytics/overview${suffix}`);
   },
   getPolicies: () => apiRequest<Record<string, PlatformPolicyItem>>("/api/v1/system/policies"),
+  checkMediaExists: (path: string) =>
+    apiRequest<{ path: string; exists: boolean }>("/api/v1/media/exists", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+  expandLocalPaths: (paths: string[]) =>
+    apiRequest<{
+      files: string[];
+      had_directory: boolean;
+      directory_names: string[];
+    }>("/api/v1/media/expand-paths", {
+      method: "POST",
+      body: JSON.stringify({ paths }),
+    }),
+  pickLocalFiles: (opts?: {
+    multiple?: boolean;
+    directory?: boolean;
+    title?: string;
+    extensions?: string[];
+  }) =>
+    apiRequest<{
+      supported: boolean;
+      cancelled: boolean;
+      paths: string[];
+      root_dir?: string | null;
+    }>("/api/v1/system/pick-files", {
+      method: "POST",
+      body: JSON.stringify({
+        multiple: opts?.multiple ?? true,
+        directory: opts?.directory ?? false,
+        title: opts?.title ?? "选择本地文件",
+        extensions: opts?.extensions ?? [],
+      }),
+    }),
+  deleteBatch: (batchId: string) =>
+    apiRequest<{
+      deleted_batch_id: string;
+      deleted_jobs: number;
+      removed_artifacts?: number;
+    }>(`/api/v1/batches/${encodeURIComponent(batchId)}`, {
+      method: "DELETE",
+    }),
+  cleanupBatches: (body: {
+    scope: "dry_run" | "older_than_days" | "finished";
+    older_than_days?: number;
+    include_unknown?: boolean;
+  }) =>
+    apiRequest<{
+      deleted_batches: number;
+      deleted_jobs: number;
+      skipped_active: number;
+      skipped_unknown: number;
+      removed_artifacts?: number;
+    }>("/api/v1/batches/cleanup", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   inspectLocalMedia: (path: string) =>
     apiRequest<MediaFileInfo>("/api/v1/media/inspect", {
       method: "POST",
       body: JSON.stringify({ path }),
+    }),
+  async parseSpreadsheet(file: File): Promise<ParsedSpreadsheetResponse> {
+    const conn = await getDaemonConnection();
+    const res = await fetch(`http://${conn.host}:${conn.port}/api/v1/batch/parse-spreadsheet`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${conn.token}`,
+        "X-File-Name": encodeURIComponent(file.name),
+        "Content-Type": "application/octet-stream",
+      },
+      body: file,
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const parsed = (await res.json()) as { detail?: string };
+        if (parsed.detail) detail = parsed.detail;
+      } catch {
+        // ignore non-JSON
+      }
+      throw new Error(detail);
+    }
+    return (await res.json()) as ParsedSpreadsheetResponse;
+  },
+  extractMultiRatioCovers: (body: {
+    video_path: string;
+    at?: number;
+    ratios?: string[];
+  }) =>
+    apiRequest<ExtractedCoversResponse>("/api/v1/media/extract-covers", {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
   async intakeMediaFile(file: File): Promise<MediaFileInfo> {
     const conn = await getDaemonConnection();
@@ -523,17 +1029,83 @@ export const sauApi = {
     return (await res.json()) as MediaFileInfo;
   },
   storage: () => apiRequest<StorageSummary>("/api/v1/system/storage"),
+  cleanOrphanMedia: () =>
+    apiRequest<{
+      deleted_files: number;
+      deleted_thumbs: number;
+      cleaned_profile_caches?: number;
+      freed_profile_cache_bytes?: number;
+      skipped_locked_profiles?: number;
+      freed_bytes: number;
+    }>("/api/v1/system/storage/clean-media", { method: "POST" }),
+  openStorageDir: (target: "home" | "logs" | "profiles" = "home") =>
+    apiRequest<{ ok: boolean; path: string }>("/api/v1/system/storage/open-dir", {
+      method: "POST",
+      body: JSON.stringify({ target }),
+    }),
   pruneLogs: (retention_days = 7) =>
-    apiRequest<{ deleted_log_files: number; deleted_job_log_rows: number; retention_days: number }>(
-      "/api/v1/logs/prune",
-      { method: "POST", body: JSON.stringify({ retention_days }) },
-    ),
+    apiRequest<{
+      deleted_log_files: number;
+      deleted_daemon_log_files?: number;
+      deleted_engine_log_files?: number;
+      deleted_failure_files?: number;
+      deleted_job_log_rows: number;
+      deleted_system_log_rows?: number;
+      retention_days: number;
+    }>("/api/v1/logs/prune", { method: "POST", body: JSON.stringify({ retention_days }) }),
+  listSystemLogs: (params?: {
+    category?: string;
+    account_id?: string;
+    platform?: string;
+    job_id?: string;
+    level?: string;
+    q?: string;
+    limit?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.category && params.category !== "all") sp.set("category", params.category);
+    if (params?.account_id) sp.set("account_id", params.account_id);
+    if (params?.platform) sp.set("platform", params.platform);
+    if (params?.job_id) sp.set("job_id", params.job_id);
+    if (params?.level && params.level !== "all") sp.set("level", params.level);
+    if (params?.q && params.q.trim()) sp.set("q", params.q.trim());
+    if (params?.limit) sp.set("limit", String(params.limit));
+    const qs = sp.toString();
+    return apiRequest<SystemLogEntry[]>(`/api/v1/logs/system${qs ? `?${qs}` : ""}`);
+  },
+  reportClientError: (payload: {
+    source: string;
+    message: string;
+    stack?: string;
+    context?: Record<string, unknown>;
+  }) => {
+    const key = `${payload.source}:${payload.message}`.slice(0, 300);
+    const now = Date.now();
+    const prev = _recentClientErrors.get(key) ?? 0;
+    if (now - prev < 2000) return;
+    _recentClientErrors.set(key, now);
+    if (_recentClientErrors.size > 100) {
+      const firstKey = _recentClientErrors.keys().next().value;
+      if (firstKey !== undefined) _recentClientErrors.delete(firstKey);
+    }
+    void apiRequest<{ recorded: boolean }>("/api/v1/logs/client-error", {
+      method: "POST",
+      body: JSON.stringify({
+        source: payload.source,
+        message: payload.message.slice(0, 4000),
+        stack: (payload.stack ?? "").slice(0, 16000),
+        context: payload.context ?? {},
+      }),
+    }).catch(() => {
+      // Never throw from client error reporter.
+    });
+  },
   async downloadLogsZip(): Promise<void> {
     const conn = await getDaemonConnection();
     const res = await fetch(`http://${conn.host}:${conn.port}/api/v1/logs/export`, {
       headers: { Authorization: `Bearer ${conn.token}` },
     });
-    if (!res.ok) throw new Error(`导出日志失败: HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`导出脱敏日志包失败: HTTP ${res.status}`);
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -559,9 +1131,9 @@ export const sauApi = {
     }),
   deleteAccount: (id: string) =>
     apiRequest<{ deleted: boolean }>(`/api/v1/accounts/${id}`, { method: "DELETE" }),
-  checkAccount: (id: string) =>
+  checkAccount: (id: string, online = false) =>
     apiRequest<{ ok: boolean; health_status: string; message: string }>(
-      `/api/v1/accounts/${id}/check`,
+      `/api/v1/accounts/${id}/check${online ? "?online=true" : ""}`,
       { method: "POST" },
     ),
   loginAccount: (id: string) =>
@@ -569,6 +1141,29 @@ export const sauApi = {
       `/api/v1/accounts/${id}/login`,
       { method: "POST" },
     ),
+  startAccountLogin: (id: string, timeoutSeconds = 1200) =>
+    apiRequest<LoginSessionInfo>(`/api/v1/accounts/${id}/login/start`, {
+      method: "POST",
+      body: JSON.stringify({ timeout_seconds: timeoutSeconds }),
+    }),
+  getAccountLoginStatus: (id: string) =>
+    apiRequest<LoginSessionInfo>(`/api/v1/accounts/${id}/login/status`),
+  listLoginSessions: () => apiRequest<LoginSessionInfo[]>("/api/v1/accounts/login-sessions"),
+  focusAccountLogin: (id: string) =>
+    apiRequest<{ ok: boolean; focused: boolean; message: string }>(
+      `/api/v1/accounts/${id}/login/focus`,
+      { method: "POST" },
+    ),
+  completeAccountLogin: (id: string, sessionId?: string) =>
+    apiRequest<LoginSessionInfo>(`/api/v1/accounts/${id}/login/complete`, {
+      method: "POST",
+      body: JSON.stringify(sessionId ? { session_id: sessionId } : {}),
+    }),
+  cancelAccountLogin: (id: string, sessionId?: string) =>
+    apiRequest<LoginSessionInfo>(`/api/v1/accounts/${id}/login/cancel`, {
+      method: "POST",
+      body: JSON.stringify(sessionId ? { session_id: sessionId } : {}),
+    }),
   listBatches: () => apiRequest<PublishBatch[]>("/api/v1/batches"),
   createBatch: (body: Record<string, unknown>) =>
     apiRequest<PublishBatch>("/api/v1/batches", {
@@ -585,13 +1180,66 @@ export const sauApi = {
     apiRequest<Record<string, unknown>>(`/api/v1/jobs/${jobId}/diagnostic-bundle`, {
       method: "POST",
     }),
-  retryJob: (jobId: string) =>
-    apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/retry`, { method: "POST" }),
-  cancelJob: (jobId: string) =>
+  retryJob: (jobId: string, options?: { switch_to_immediate?: boolean }) =>
+    apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/retry`, {
+      method: "POST",
+      body: options?.switch_to_immediate ? JSON.stringify({ switch_to_immediate: true }) : undefined,
+    }),
+  cancelJob: (jobId: string, reason = "用户从桌面端取消") =>
     apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/cancel`, {
       method: "POST",
-      body: JSON.stringify({ reason: "用户从桌面端取消" }),
+      body: JSON.stringify({ reason }),
     }),
+  pauseJob: (jobId: string, reason = "用户暂停排期") =>
+    apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/pause`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  resumeJob: (jobId: string) =>
+    apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/resume`, {
+      method: "POST",
+    }),
+  listJobEvidence: (jobId: string) =>
+    apiRequest<JobEvidenceItem[]>(`/api/v1/jobs/${jobId}/evidence`),
+  async uploadJobEvidence(
+    jobId: string,
+    opts: { file?: File | null; verification_status?: string; note?: string },
+  ): Promise<PublishJob> {
+    const conn = await getDaemonConnection();
+    if (opts.file) {
+      const params = new URLSearchParams();
+      if (opts.verification_status) params.set("verification_status", opts.verification_status);
+      if (opts.note) params.set("note", opts.note);
+      const qs = params.toString() ? `?${params.toString()}` : "";
+      const res = await fetch(`http://${conn.host}:${conn.port}/api/v1/jobs/${jobId}/evidence${qs}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${conn.token}`,
+          "X-File-Name": encodeURIComponent(opts.file.name),
+          "Content-Type": "application/octet-stream",
+        },
+        body: opts.file,
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const parsed = (await res.json()) as { detail?: string };
+          if (parsed.detail) detail = parsed.detail;
+        } catch {
+          // ignore
+        }
+        throw new Error(detail);
+      }
+      return (await res.json()) as PublishJob;
+    }
+    return apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/evidence`, {
+      method: "POST",
+      body: JSON.stringify({
+        verification_status: opts.verification_status || null,
+        note: opts.note || "",
+      }),
+    });
+  },
   verifyJob: (jobId: string) =>
     apiRequest<{
       job_id: string;
@@ -610,6 +1258,11 @@ export const sauApi = {
       message: string;
       work_url?: string | null;
     }>(`/api/v1/jobs/${jobId}/publish-draft`, { method: "POST" }),
+  markDraftPublished: (jobId: string, body: { work_url?: string; work_id?: string; note?: string }) =>
+    apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/mark-draft-published`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   deleteJobWork: (jobId: string, permanent = false) =>
     apiRequest<{
       job_id: string;
@@ -636,12 +1289,145 @@ export const sauApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  async fetchMediaBlobUrl(path: string): Promise<string | null> {
+    if (!path) return null;
+    try {
+      const conn = await getDaemonConnection();
+      const res = await fetch(
+        `http://${conn.host}:${conn.port}/api/v1/media/file?path=${encodeURIComponent(path)}`,
+        { headers: { Authorization: `Bearer ${conn.token}` } },
+      );
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      return URL.createObjectURL(blob);
+    } catch {
+      return null;
+    }
+  },
+  async fetchVideoThumbBlobUrl(
+    path: string,
+    opts?: { at?: number; width?: number },
+  ): Promise<string | null> {
+    if (!path) return null;
+    try {
+      const conn = await getDaemonConnection();
+      const qs = new URLSearchParams({ path });
+      if (typeof opts?.at === "number" && Number.isFinite(opts.at)) {
+        qs.set("at", String(Math.max(0, opts.at)));
+      }
+      if (typeof opts?.width === "number" && Number.isFinite(opts.width)) {
+        qs.set("width", String(Math.max(160, Math.min(1280, Math.round(opts.width)))));
+      }
+      const res = await fetch(
+        `http://${conn.host}:${conn.port}/api/v1/media/thumbnail?${qs.toString()}`,
+        { headers: { Authorization: `Bearer ${conn.token}` } },
+      );
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      return URL.createObjectURL(blob);
+    } catch {
+      return null;
+    }
+  },
+  rescheduleJob: (
+    jobId: string,
+    body: { scheduled_at: string | null; publish_mode?: "automatic" | "scheduled" },
+  ) =>
+    apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/reschedule`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  relinkBatchMedia: (
+    batchId: string,
+    body: { video_path: string; video_sha256?: string; target_job_id?: string },
+  ) =>
+    apiRequest<PublishBatch>(`/api/v1/batches/${batchId}/relink-media`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listTemplates: () => apiRequest<PublishTemplate[]>("/api/v1/templates"),
+  createTemplate: (body: Omit<PublishTemplate, "id" | "created_at" | "updated_at">) =>
+    apiRequest<PublishTemplate>("/api/v1/templates", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateTemplate: (
+    id: string,
+    body: Partial<Omit<PublishTemplate, "id" | "created_at" | "updated_at">>,
+  ) =>
+    apiRequest<PublishTemplate>(`/api/v1/templates/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteTemplate: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/v1/templates/${id}`, { method: "DELETE" }),
+  listDrafts: () => apiRequest<LocalDraft[]>("/api/v1/drafts"),
+  saveDraft: (body: {
+    id?: string | null;
+    title: string;
+    content_type: ContentType;
+    data: Record<string, unknown>;
+    is_autosave?: boolean;
+    promote_autosave?: boolean;
+  }) =>
+    apiRequest<LocalDraft>(body.id ? `/api/v1/drafts/${body.id}` : "/api/v1/drafts", {
+      method: body.id ? "PUT" : "POST",
+      body: JSON.stringify(body),
+    }),
+  duplicateDraft: (id: string) =>
+    apiRequest<LocalDraft>(`/api/v1/drafts/${id}/duplicate`, { method: "POST" }),
+  listDraftVersions: (id: string) =>
+    apiRequest<LocalDraftVersion[]>(`/api/v1/drafts/${id}/versions`),
+  restoreDraftVersion: (id: string, versionId: string) =>
+    apiRequest<LocalDraft>(`/api/v1/drafts/${id}/versions/${versionId}/restore`, {
+      method: "POST",
+    }),
+  deleteDraft: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/v1/drafts/${id}`, { method: "DELETE" }),
+  async getKv<T = unknown>(key: string): Promise<{ key: string; value: T; schema_version: number; updated_at: string } | null> {
+    const conn = await getDaemonConnection();
+    const res = await fetch(`http://${conn.host}:${conn.port}/api/v1/kv/${encodeURIComponent(key)}`, {
+      headers: { Authorization: `Bearer ${conn.token}` },
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const payload = (await res.json()) as { detail?: string };
+        if (payload.detail) detail = payload.detail;
+      } catch {
+        // ignore non-JSON body
+      }
+      throw new Error(detail);
+    }
+    return (await res.json()) as { key: string; value: T; schema_version: number; updated_at: string };
+  },
+  setKv: <T = unknown>(key: string, value: T, schemaVersion = 1) =>
+    apiRequest<{ key: string; value: T; schema_version: number; updated_at: string }>(
+      `/api/v1/kv/${encodeURIComponent(key)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ value, schema_version: schemaVersion }),
+      },
+    ),
+  deleteKv: (key: string) =>
+    apiRequest<{ deleted: boolean; key: string }>(`/api/v1/kv/${encodeURIComponent(key)}`, {
+      method: "DELETE",
+    }),
   listAIProviders: () => apiRequest<AIProvider[]>("/api/v1/ai-providers"),
   upsertAIProvider: (body: Partial<AIProvider> & { name: string; kind: string }) =>
     apiRequest<AIProvider>("/api/v1/ai-providers", {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  async keychainSupported(): Promise<boolean> {
+    if (!isTauriRuntime()) return false;
+    try {
+      return await invoke<boolean>("keychain_supported");
+    } catch {
+      return false;
+    }
+  },
   async keychainSet(account: string, secret: string): Promise<void> {
     if (isTauriRuntime()) {
       await invoke("keychain_set", { account, secret });
@@ -652,26 +1438,374 @@ export const sauApi = {
       await invoke("keychain_delete", { account });
     }
   },
+  getUpdateState: () => apiRequest<UpdateStateResponse>("/api/v1/updates/state"),
+  saveUpdateSettings: (body: {
+    auto_check?: boolean;
+    auto_download_install?: boolean;
+    channel?: UpdateChannel;
+    skipped_version?: string;
+  }) =>
+    apiRequest<UpdateStateResponse>("/api/v1/updates/settings", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  checkForUpdates: (channel?: UpdateChannel) =>
+    apiRequest<UpdateStateResponse>("/api/v1/updates/check", {
+      method: "POST",
+      body: JSON.stringify(channel ? { channel } : {}),
+    }),
+  downloadUpdate: (wait = false) =>
+    apiRequest<UpdateStateResponse>("/api/v1/updates/download", {
+      method: "POST",
+      body: JSON.stringify({ wait }),
+    }),
+  installUpdate: (deferIfBusy = false) =>
+    apiRequest<{
+      launched: boolean;
+      deferred: boolean;
+      mode?: string;
+      should_quit_app?: boolean;
+      blocking_job_ids?: string[];
+      state: UpdateStateResponse;
+    }>("/api/v1/updates/install", {
+      method: "POST",
+      body: JSON.stringify({ defer_if_busy: deferIfBusy }),
+    }),
+  async quitApp(): Promise<void> {
+    if (isTauriRuntime()) {
+      await invoke("quit_app");
+    }
+  },
+  async openExternalUrl(rawUrl: string): Promise<void> {
+    const url = rawUrl.trim();
+    if (!/^https?:\/\//i.test(url)) return;
+    if (isTauriRuntime()) {
+      try {
+        await invoke("open_external_url", { url });
+        return;
+      } catch {
+        // Fallback to local daemon if Tauri binary hasn't been rebuilt yet
+      }
+      try {
+        await apiRequest<{ ok: boolean; url: string }>("/api/v1/system/open-url", {
+          method: "POST",
+          body: JSON.stringify({ url }),
+        });
+        return;
+      } catch {
+        // Fall through to window.open
+      }
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+  },
+  getTelemetryState: () => apiRequest<TelemetryStateResponse>("/api/v1/telemetry/state"),
+  saveTelemetrySettings: (body: {
+    check_platform_status?: boolean;
+    share_anonymous_telemetry?: boolean;
+    endpoint_url?: string;
+  }) =>
+    apiRequest<TelemetryStateResponse>("/api/v1/telemetry/settings", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  getPlatformStatus: (opts?: { window?: "24h" | "7d" | "30d"; refresh?: boolean }) => {
+    const q = new URLSearchParams();
+    if (opts?.window) q.set("window", opts.window);
+    if (opts?.refresh) q.set("refresh", "true");
+    const suffix = q.toString() ? `?${q.toString()}` : "";
+    return apiRequest<PlatformLiveStatusResponse>(`/api/v1/platform-status${suffix}`);
+  },
+  reportJobTelemetry: (jobId: string, enableTelemetry = true) =>
+    apiRequest<{
+      reported: boolean;
+      state: TelemetryStateResponse;
+      preview: {
+        publish_event: Record<string, unknown> | null;
+        crash_event: Record<string, unknown> | null;
+      };
+    }>("/api/v1/telemetry/report-job", {
+      method: "POST",
+      body: JSON.stringify({ job_id: jobId, enable_telemetry: enableTelemetry }),
+    }),
 };
+
+export const DEFAULT_STATUS_PAGE_URL = "https://sadou-status.makergain.com";
+
+export function buildStatusPageUrl(
+  baseUrl?: string | null,
+  clientVersion?: string | null,
+  extra?: { window?: string; version?: string },
+): string {
+  const cleanBase = (baseUrl || DEFAULT_STATUS_PAGE_URL).trim().replace(/\/+$/, "");
+  const qs = new URLSearchParams();
+  if (extra?.window) qs.set("window", extra.window);
+  if (extra?.version && extra.version !== "all") qs.set("version", extra.version);
+  if (clientVersion && clientVersion.trim()) {
+    qs.set("client", clientVersion.trim().replace(/^[vV]/, ""));
+  }
+  const suffix = qs.toString();
+  return suffix ? `${cleanBase}/?${suffix}` : cleanBase;
+}
+
+export function buildGithubIssueUrl(params: {
+  platform?: string;
+  errorCode?: string | null;
+  version?: string;
+  title?: string;
+  repo?: string;
+}): string {
+  const repo = params.repo ?? "makergain-labs/social-auto-upload-desktop";
+  const plat = params.platform ?? "unknown";
+  const err = params.errorCode ?? "unknown";
+  const ver = params.version ?? "unknown";
+  const title = params.title ?? `[反馈] ${plat} 投稿异常 (${err}) · v${ver}`;
+  const body = [
+    "## 环境信息",
+    `- 应用版本：v${ver}`,
+    `- 平台：${plat}`,
+    `- 错误分类：${err}`,
+    "",
+    "## 复现步骤",
+    "1. ",
+    "",
+    "## 脱敏诊断包",
+    "请将本任务导出的「脱敏诊断包」JSON 或「设置 → 运行日志 → 导出脱敏日志包」ZIP 拖拽至此处。",
+  ].join("\n");
+  const qs = new URLSearchParams({ title, body });
+  return `https://github.com/${repo}/issues/new?${qs.toString()}`;
+}
+
+export interface TelemetrySettings {
+  check_platform_status: boolean;
+  share_anonymous_telemetry: boolean;
+  endpoint_url: string;
+  last_status_fetched_at: string | null;
+  last_report_sent_at: string | null;
+  sent_publish_count: number;
+  sent_crash_count: number;
+  updated_at: string;
+}
+
+export interface TelemetryStateResponse {
+  app_version?: string;
+  settings: TelemetrySettings;
+  effective_endpoint: string;
+  status_page_url: string;
+  github_worker_source_url: string;
+  github_repo: string;
+  preview: {
+    publish_event: Record<string, unknown>;
+    crash_event: Record<string, unknown>;
+  };
+  last_error: string | null;
+}
+
+export interface PlatformLiveStatusEntry {
+  platform: string;
+  display_name: string;
+  region: "domestic" | "overseas";
+  high_risk: boolean;
+  status: "operational" | "degraded" | "outage" | "no_data" | "high_risk";
+  total_count: number;
+  effective_samples: number;
+  success_count: number;
+  failed_count: number;
+  unknown_count: number;
+  success_rate: number | null;
+  health_rate: number | null;
+  avg_duration_ms: number | null;
+  top_error_code: string | null;
+  errors: Record<string, number>;
+  by_content_type: Record<
+    string,
+    { total_count: number; success_count: number; failed_count: number; unknown_count: number }
+  >;
+  versions_seen?: string[];
+}
+
+export interface PlatformLiveStatusResponse {
+  enabled: boolean;
+  offline: boolean;
+  cached: boolean;
+  window: "24h" | "7d" | "30d";
+  selected_version?: string;
+  available_versions?: string[];
+  latest_release?: {
+    version: string;
+    release_url?: string;
+    published_at?: string | null;
+  } | null;
+  client_version?: string | null;
+  fetched_at: string | null;
+  status_page_url: string;
+  summary: {
+    operational: number;
+    degraded: number;
+    outage: number;
+    no_data: number;
+    high_risk: number;
+    total_samples: number;
+    effective_samples: number;
+    total_success: number;
+    total_crashes_7d: number;
+  };
+  platforms: Record<string, PlatformLiveStatusEntry>;
+  versions: Array<{
+    app_version: string;
+    platform: string;
+    display_name: string;
+    total_count: number;
+    effective_samples: number;
+    success_count: number;
+    failed_count: number;
+    unknown_count: number;
+    success_rate: number | null;
+    health_rate: number | null;
+  }>;
+  recent_crashes: Array<{
+    day_bucket: string;
+    app_version: string;
+    source: string;
+    platform: string | null;
+    error_code: string | null;
+    fingerprint: string;
+    summary: string;
+    os_arch: string;
+    occurrences: number;
+    last_seen_at: string;
+  }>;
+  error: string | null;
+}
+
+export type UpdateChannel = "stable" | "beta";
+
+export type UpdateStatusKind =
+  | "idle"
+  | "checking"
+  | "up_to_date"
+  | "available"
+  | "downloading"
+  | "downloaded"
+  | "waiting_idle"
+  | "installing"
+  | "error";
+
+export interface BuildInfo {
+  version: string;
+  build_number: number;
+  built_at: string;
+  channel_hint: UpdateChannel;
+  platform: string;
+  arch: string;
+  is_dev_build: boolean;
+}
+
+export interface UpdateSettings {
+  auto_check: boolean;
+  auto_download_install: boolean;
+  channel: UpdateChannel;
+  skipped_version: string;
+  last_checked_at: string | null;
+  updated_at: string;
+}
+
+export interface UpdateAsset {
+  platform_key: string;
+  filename: string;
+  url: string;
+  size_bytes: number;
+  sha256: string;
+  ed25519_signature: string;
+}
+
+export interface AvailableUpdate {
+  version: string;
+  build_number: number;
+  built_at: string;
+  channel: UpdateChannel;
+  is_prerelease: boolean;
+  published_at: string;
+  notes: string;
+  release_url: string;
+  asset: UpdateAsset;
+}
+
+export interface DownloadProgress {
+  downloaded_bytes: number;
+  total_bytes: number;
+  percent: number;
+  file_path: string | null;
+  verified_sha256: boolean;
+  verified_signature: boolean;
+}
+
+export interface UpdateStateResponse {
+  build: BuildInfo;
+  settings: UpdateSettings;
+  status: UpdateStatusKind;
+  available_update: AvailableUpdate | null;
+  download_progress: DownloadProgress;
+  active_blocking_jobs: string[];
+  deferred_install: boolean;
+  last_error: string | null;
+  github_repo: string;
+}
 
 export interface PlatformPolicyItem {
   key: string;
   label: string;
+  title_min_chars?: number | null;
   title_max_chars: number | null;
   description_max_chars: number | null;
   tag_max_count: number | null;
+  tag_max_chars?: number | null;
+  disallow_bare_urls_in_desc?: boolean;
+  required_covers?: string[];
   schedule_min_lead_seconds: number | null;
   schedule_max_lead_seconds: number | null;
   schedule_minute_step: number | null;
   schedule_max_calendar_months: number | null;
+  supports_platform_schedule?: boolean;
+  engine_supported?: boolean;
   auto_publish_enabled: boolean;
+  selectable?: boolean;
+  disabled_reason?: string;
   supported_content_types?: ContentType[];
   supports_verify?: boolean;
   supports_draft?: boolean;
+  draft_content_types?: ContentType[];
+  ai_declaration_content_types?: ContentType[];
+  supports_channel_name?: boolean;
+  supports_paid_promotion?: boolean;
+  supports_publish_draft?: boolean;
   supports_delete?: boolean;
   categories?: string[];
   risk_level: string;
   notes: string;
+}
+
+export interface XCredentialsStatus {
+  account_id: string;
+  configured: boolean;
+  has_oauth2_access_token: boolean;
+  has_oauth2_refresh_token: boolean;
+  oauth2_client_id_masked: string | null;
+  has_oauth2_client_secret: boolean;
+  callback_uri: string;
+  username: string | null;
+  user_id: string | null;
+  updated_at: string | null;
+  verified?: boolean | null;
+  verify_message?: string | null;
+  health_status?: string | null;
+}
+
+export interface XCredentialsUpdateRequest {
+  oauth2_client_id?: string | null;
+  oauth2_client_secret?: string | null;
+  oauth2_access_token?: string | null;
+  oauth2_refresh_token?: string | null;
+  verify_now?: boolean;
 }
 
 export interface PlatformCatalogEntry {
@@ -679,24 +1813,35 @@ export interface PlatformCatalogEntry {
   label: string;
   region: "domestic" | "overseas";
   supportedContentTypes: ContentType[];
+  engineSupported?: boolean;
+  selectable?: boolean;
+  disabledReason?: string;
   highRisk?: boolean;
 }
 
 export const PLATFORM_CATALOG: PlatformCatalogEntry[] = [
   { key: "douyin", label: "抖音", region: "domestic", supportedContentTypes: ["video", "image_note"] },
-  { key: "tencent", label: "视频号", region: "domestic", supportedContentTypes: ["video", "image_note"] },
-  { key: "bilibili", label: "B 站", region: "domestic", supportedContentTypes: ["video", "article"] },
+  { key: "tencent", label: "视频号", region: "domestic", supportedContentTypes: ["video"] },
+  { key: "bilibili", label: "B 站", region: "domestic", supportedContentTypes: ["video"] },
   { key: "kuaishou", label: "快手", region: "domestic", supportedContentTypes: ["video", "image_note"] },
-  { key: "baijiahao", label: "百家号", region: "domestic", supportedContentTypes: ["video", "article", "image_note"] },
+  { key: "baijiahao", label: "百家号", region: "domestic", supportedContentTypes: ["video"] },
   { key: "toutiao", label: "今日头条", region: "domestic", supportedContentTypes: ["video", "article", "image_note"] },
-  { key: "wechat", label: "微信公众号", region: "domestic", supportedContentTypes: ["article", "image_note", "video"] },
-  { key: "weibo", label: "微博", region: "domestic", supportedContentTypes: ["video", "image_note", "article"] },
+  { key: "wechat", label: "微信公众号", region: "domestic", supportedContentTypes: ["article"] },
+  { key: "weibo", label: "微博", region: "domestic", supportedContentTypes: ["video"] },
   { key: "dayu", label: "大鱼号", region: "domestic", supportedContentTypes: ["video", "article"] },
   { key: "zhihu", label: "知乎", region: "domestic", supportedContentTypes: ["video", "article"] },
-  { key: "alipay", label: "支付宝生活号", region: "domestic", supportedContentTypes: ["video", "image_note"] },
-  { key: "hupu", label: "虎扑", region: "domestic", supportedContentTypes: ["video", "image_note", "article"] },
-  { key: "xueqiu", label: "雪球", region: "domestic", supportedContentTypes: ["article", "image_note"] },
-  { key: "xiaohongshu", label: "小红书", region: "domestic", supportedContentTypes: ["video", "image_note"], highRisk: true },
+  { key: "alipay", label: "支付宝生活号", region: "domestic", supportedContentTypes: ["video"] },
+  { key: "hupu", label: "虎扑", region: "domestic", supportedContentTypes: ["video"] },
+  { key: "xueqiu", label: "雪球", region: "domestic", supportedContentTypes: ["article"] },
+  {
+    key: "xiaohongshu",
+    label: "小红书",
+    region: "domestic",
+    supportedContentTypes: ["video", "image_note"],
+    selectable: false,
+    disabledReason: "上游社区多起反馈小红书自动化风控极严，为保护账号安全，当前仅作展示、暂不可选",
+    highRisk: true,
+  },
   { key: "youtube", label: "YouTube", region: "overseas", supportedContentTypes: ["video"] },
   { key: "tiktok", label: "TikTok", region: "overseas", supportedContentTypes: ["video", "image_note"] },
   { key: "instagram", label: "Instagram", region: "overseas", supportedContentTypes: ["video", "image_note"] },
@@ -709,3 +1854,122 @@ export const PLATFORM_CATALOG: PlatformCatalogEntry[] = [
 export const PLATFORM_LABELS: Record<string, string> = Object.fromEntries(
   PLATFORM_CATALOG.map((p) => [p.key, p.label]),
 );
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function isPlaceholderAccountName(
+  platform: string,
+  displayName: string | null | undefined,
+): boolean {
+  const raw = (displayName ?? "").replace(/\s+/g, " ").trim();
+  if (!raw) return true;
+  const platKey = (platform ?? "").trim().toLowerCase();
+  const platLabel = (PLATFORM_LABELS[platKey] ?? "").trim().toLowerCase();
+  const prefixes = new Set<string>();
+  for (const base of [platKey, platLabel]) {
+    if (!base) continue;
+    prefixes.add(base);
+    const compact = base.replace(/\s+/g, "");
+    if (compact) prefixes.add(compact);
+  }
+  for (const prefix of prefixes) {
+    const pattern = new RegExp(`^${escapeRegex(prefix)}(?:\\s*账号|\\s+account)(?:\\s*#?\\d+)?$`, "i");
+    if (pattern.test(raw)) return true;
+  }
+  return false;
+}
+
+export function getAccountDisplayName(
+  acc: Pick<Account, "platform" | "display_name" | "platform_nickname">,
+): string {
+  const nick = (acc.platform_nickname ?? "").trim();
+  if (
+    nick &&
+    !isPlaceholderAccountName(acc.platform, nick) &&
+    isPlaceholderAccountName(acc.platform, acc.display_name)
+  ) {
+    return nick;
+  }
+  return acc.display_name;
+}
+
+const PLATFORM_CATALOG_MAP: Record<string, PlatformCatalogEntry> = Object.fromEntries(
+  PLATFORM_CATALOG.map((p) => [p.key, p]),
+);
+
+export function isPlatformSelectable(
+  platform: string,
+  policies?: Record<string, PlatformPolicyItem>,
+): boolean {
+  const polSelectable = policies?.[platform]?.selectable;
+  if (typeof polSelectable === "boolean") return polSelectable;
+  const catSelectable = PLATFORM_CATALOG_MAP[platform]?.selectable;
+  if (typeof catSelectable === "boolean") return catSelectable;
+  return true;
+}
+
+export function getPlatformDisabledReason(
+  platform: string,
+  policies?: Record<string, PlatformPolicyItem>,
+): string {
+  const polReason = policies?.[platform]?.disabled_reason?.trim();
+  if (polReason) return polReason;
+  const catReason = PLATFORM_CATALOG_MAP[platform]?.disabledReason?.trim();
+  if (catReason) return catReason;
+  return "该平台暂不可选";
+}
+
+export const PLATFORM_SEARCH_ALIASES: Record<string, string[]> = {
+  douyin: ["douyin", "抖音", "dy"],
+  tencent: ["tencent", "视频号", "微信视频号", "channels", "sph"],
+  bilibili: ["bilibili", "b站", "b 站", "哔哩哔哩", "bili"],
+  kuaishou: ["kuaishou", "快手", "ks"],
+  baijiahao: ["baijiahao", "百家号", "bjh", "百度"],
+  toutiao: ["toutiao", "今日头条", "头条"],
+  wechat: ["wechat", "公众号", "微信公众号", "mp"],
+  weibo: ["weibo", "微博", "wb"],
+  dayu: ["dayu", "大鱼号", "大鱼"],
+  zhihu: ["zhihu", "知乎", "zh"],
+  alipay: ["alipay", "支付宝", "生活号", "支付宝生活号"],
+  hupu: ["hupu", "虎扑"],
+  xueqiu: ["xueqiu", "雪球"],
+  xiaohongshu: ["xiaohongshu", "小红书", "xhs"],
+  youtube: ["youtube", "油管", "yt"],
+  tiktok: ["tiktok", "tt", "国际版抖音"],
+  instagram: ["instagram", "ins", "ig"],
+  facebook: ["facebook", "fb", "脸书", "facebook个人"],
+  "facebook-page": ["facebook-page", "facebook 专页", "facebook专页", "fb专页", "meta"],
+  x: ["x", "twitter", "推特", "x/twitter"],
+  threads: ["threads", "脆"],
+};
+
+export function matchesPlatformOrAccountSearch(
+  rawQuery: string,
+  parts: {
+    platform?: string;
+    accountName?: string;
+    title?: string;
+    id?: string;
+  },
+): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  const qCompact = q.replace(/\s+/g, "");
+  const tokens: string[] = [];
+  if (parts.title) tokens.push(parts.title);
+  if (parts.id) tokens.push(parts.id);
+  if (parts.accountName) tokens.push(parts.accountName);
+  if (parts.platform) {
+    tokens.push(parts.platform);
+    const label = PLATFORM_LABELS[parts.platform];
+    if (label) tokens.push(label);
+    const aliases = PLATFORM_SEARCH_ALIASES[parts.platform] ?? [];
+    tokens.push(...aliases);
+  }
+  return tokens.some((t) => {
+    const low = t.toLowerCase();
+    return low.includes(q) || low.replace(/\s+/g, "").includes(qCompact);
+  });
+}

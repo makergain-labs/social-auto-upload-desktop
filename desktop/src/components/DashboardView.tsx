@@ -1,27 +1,27 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertTriangle,
   ArrowRight,
   CalendarDays,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
   ExternalLink,
+  FileEdit,
   FileText,
   Film,
   Images,
+  Plus,
   RefreshCw,
-  ShieldAlert,
+  Sparkles,
   TrendingUp,
-  XCircle,
+  Users,
+  X,
 } from "lucide-react";
+import { AddAccountDialog } from "@/components/AddAccountDialog";
+import { PlatformIcon, getGroupColor } from "@/components/PlatformIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { TabsBar } from "@/components/ui/tabs";
 import {
   CONTENT_TYPE_LABELS,
@@ -29,13 +29,36 @@ import {
   sauApi,
   type Account,
   type AccountGroup,
-  type AnalyticsCalendarDay,
   type AnalyticsOverview,
   type ContentType,
+  type LocalDraft,
   type PublishBatch,
   type PublishJob,
+  type TelemetryStateResponse,
   type TrendRange,
 } from "@/lib/api";
+
+const TELEMETRY_INVITE_DISMISSED_KEY = "sau_telemetry_invite_dismissed_v1";
+const TELEMETRY_MILESTONE_ACK_KEY = "sau_telemetry_milestone_ack_v1";
+const AI_CONNECT_GUIDE_DISMISSED_KEY = "sau_ai_connect_guide_dismissed_v1";
+const CONTRIBUTION_MILESTONES = [100, 50, 10] as const;
+
+function dashboardDraftIcon(ct: ContentType) {
+  if (ct === "image_note") return Images;
+  if (ct === "article") return FileText;
+  return Film;
+}
+
+function resolveDashboardDraftTitle(draft: LocalDraft): string {
+  const t = draft.title?.trim();
+  if (t) return t;
+  if (draft.content_type === "article") {
+    const body = String(draft.data?.articleBody ?? "");
+    const m = body.match(/^\s*#\s+(.+)$/m);
+    if (m?.[1]?.trim()) return m[1].trim();
+  }
+  return "未命名草稿";
+}
 
 const TREND_RANGES: Array<{ key: TrendRange; label: string }> = [
   { key: "7d", label: "7天" },
@@ -49,15 +72,13 @@ type MetricMode = "works" | "jobs";
 type ChartMode = "total" | "group";
 
 const SERIES_PALETTE = [
-  "#2563eb", // blue-600
-  "#059669", // emerald-600
-  "#d97706", // amber-600
-  "#7c3aed", // violet-600
-  "#e11d48", // rose-600
-  "#0891b2", // cyan-600
+  "#2563eb",
+  "#059669",
+  "#d97706",
+  "#7c3aed",
+  "#e11d48",
+  "#0891b2",
 ];
-
-const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 
 function currentBeijingMonth(): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -70,91 +91,150 @@ function currentBeijingMonth(): string {
   return `${y}-${m}`;
 }
 
-function shiftMonth(ym: string, delta: number): string {
-  const [y, m] = ym.split("-").map(Number);
-  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-}
-
-function contentIcon(ct: ContentType) {
-  if (ct === "image_note") return Images;
-  if (ct === "article") return FileText;
-  return Film;
-}
-
-function statusMeta(status: PublishJob["status"]) {
-  switch (status) {
-    case "success":
-      return { label: "已发布", variant: "success" as const, icon: CheckCircle2 };
-    case "running":
-      return { label: "执行中", variant: "info" as const, icon: RefreshCw };
-    case "waiting_human":
-      return { label: "待验证", variant: "warning" as const, icon: ShieldAlert };
-    case "unknown":
-      return { label: "结果待确认", variant: "warning" as const, icon: AlertTriangle };
-    case "failed":
-      return { label: "失败", variant: "danger" as const, icon: XCircle };
-    case "cancelled":
-      return { label: "已取消", variant: "secondary" as const, icon: XCircle };
-    default:
-      return { label: "队列中", variant: "outline" as const, icon: Clock };
-  }
+function isJobDryRun(job: PublishJob): boolean {
+  if (Boolean(job.payload?.dry_run)) return true;
+  if (job.work_id?.startsWith("dryrun_")) return true;
+  if (job.work_url?.includes("dry-run.sau-desktop.local")) return true;
+  return false;
 }
 
 export function DashboardView({
   batches,
   groups,
   accounts,
+  drafts = [],
   progressMap,
+  telemetryState,
+  onTelemetryStateChange,
   onRefresh,
   onOpenLogsCenter,
-  onNavigatePublish,
+  onNavigateCalendar,
+  onOpenDraft,
+  onNavigateDrafts,
+  onOpenSettings,
+  onOpenAiSettings,
 }: {
   batches: PublishBatch[];
   groups: AccountGroup[];
   accounts: Account[];
+  drafts?: LocalDraft[];
   progressMap: Record<string, { percent: number; phase: string }>;
-  onRefresh: () => void;
-  onOpenLogsCenter: (batchId?: string, jobId?: string) => void;
-  onNavigatePublish: () => void;
+  telemetryState?: TelemetryStateResponse | null;
+  onTelemetryStateChange?: (next: TelemetryStateResponse) => void;
+  onRefresh: () => void | Promise<void>;
+  onOpenLogsCenter: (batchId?: string, jobId?: string, onlyAttention?: boolean) => void;
+  onNavigateCalendar: () => void;
+  onOpenDraft?: (draft: LocalDraft) => void;
+  onNavigateDrafts?: () => void;
+  onOpenSettings?: () => void;
+  onOpenAiSettings?: () => void;
 }) {
   const [metricMode, setMetricMode] = useState<MetricMode>("works");
   const [chartMode, setChartMode] = useState<ChartMode>("total");
   const [trendRange, setTrendRange] = useState<TrendRange>("30d");
   const [groupFilter, setGroupFilter] = useState<string>("all");
   const [contentFilter, setContentFilter] = useState<string>("all");
-  const [month, setMonth] = useState<string>(currentBeijingMonth);
   const [overview, setOverview] = useState<AnalyticsOverview | null>(null);
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const [resolveTarget, setResolveTarget] = useState<{
-    id: string;
-    platform: string;
-  } | null>(null);
-  const [workUrl, setWorkUrl] = useState("");
-  const [note, setNote] = useState("");
+  const [showAddAccount, setShowAddAccount] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [telemetryBusy, setTelemetryBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshSeq, setRefreshSeq] = useState(0);
+  const [refreshFeedback, setRefreshFeedback] = useState<"idle" | "done" | "error">("idle");
+  const mountedRef = useRef(true);
+  const feedbackTimerRef = useRef<number | null>(null);
 
-  const loadAnalytics = useCallback(async () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+        feedbackTimerRef.current = null;
+      }
+    };
+  }, []);
+  const [inviteDismissed, setInviteDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(TELEMETRY_INVITE_DISMISSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [aiGuideDismissed, setAiGuideDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(AI_CONNECT_GUIDE_DISMISSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [milestoneAck, setMilestoneAck] = useState<number>(() => {
+    try {
+      return Number(localStorage.getItem(TELEMETRY_MILESTONE_ACK_KEY) || "0") || 0;
+    } catch {
+      return 0;
+    }
+  });
+
+  const hasRealSuccess = useMemo(
+    () =>
+      batches.some((b) =>
+        b.jobs.some((j) => !isJobDryRun(j) && j.status === "success"),
+      ),
+    [batches],
+  );
+
+  const loadAnalytics = useCallback(async (): Promise<boolean> => {
     try {
       const data = await sauApi.getAnalyticsOverview({
         range: trendRange,
-        month,
+        month: currentBeijingMonth(),
         group_id: groupFilter,
         content_type: contentFilter,
       });
       setOverview(data);
-      setSelectedDate((prev) => {
-        if (prev && prev.startsWith(data.calendar.month)) return prev;
-        if (data.today.startsWith(data.calendar.month)) return data.today;
-        const firstActive = data.calendar.days.find((d) => d.total_works > 0);
-        return firstActive?.date ?? data.calendar.days[0]?.date ?? null;
-      });
+      return true;
     } catch {
       // handled gracefully by top-level banner
+      return false;
     }
-  }, [contentFilter, groupFilter, month, trendRange]);
+  }, [contentFilter, groupFilter, trendRange]);
+
+  const handleManualRefresh = useCallback(async () => {
+    if (refreshing) return;
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+    setHoveredIdx(null);
+    setRefreshFeedback("idle");
+    setRefreshing(true);
+    const startedAt = Date.now();
+    const [refreshRes, analyticsRes] = await Promise.allSettled([
+      Promise.resolve(onRefresh()),
+      loadAnalytics(),
+    ]);
+    const remaining = Math.max(0, 450 - (Date.now() - startedAt));
+    if (remaining > 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, remaining));
+    }
+    if (!mountedRef.current) return;
+    setRefreshing(false);
+    const ok =
+      refreshRes.status === "fulfilled" &&
+      analyticsRes.status === "fulfilled" &&
+      analyticsRes.value === true;
+    if (ok) {
+      setRefreshSeq((n) => n + 1);
+      setRefreshFeedback("done");
+    } else {
+      setRefreshFeedback("error");
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) setRefreshFeedback("idle");
+    }, 1800);
+  }, [loadAnalytics, onRefresh, refreshing]);
 
   useEffect(() => {
     void loadAnalytics();
@@ -168,19 +248,12 @@ export function DashboardView({
     return map;
   }, [groups]);
 
-  const accountNameMap = useMemo(() => {
-    const map: Record<string, string> = {};
-    accounts.forEach((a) => {
-      map[a.id] = a.display_name;
-    });
-    return map;
-  }, [accounts]);
-
-  const activeOrAttentionJobs = useMemo(() => {
+  const scheduledOrActiveJobs = useMemo(() => {
     const rows: Array<{ batch: PublishBatch; job: PublishJob }> = [];
     for (const b of batches) {
       for (const j of b.jobs) {
-        if (["running", "queued", "waiting_human", "unknown", "failed"].includes(j.status)) {
+        if (isJobDryRun(j)) continue;
+        if (["running", "queued"].includes(j.status)) {
           rows.push({ batch: b, job: j });
         }
       }
@@ -188,33 +261,116 @@ export function DashboardView({
     return rows;
   }, [batches]);
 
-  const handleResolve = async (resolution: "success" | "failed") => {
-    if (!resolveTarget) return;
-    setBusyId(resolveTarget.id);
-    try {
-      await sauApi.resolveUnknown(resolveTarget.id, {
-        resolution,
-        work_url: workUrl || undefined,
-        note: note || (resolution === "success" ? "已确认发布成功" : "已确认未发布"),
-      });
-      setResolveTarget(null);
-      setWorkUrl("");
-      setNote("");
-      onRefresh();
-      await loadAnalytics();
-    } finally {
-      setBusyId(null);
-    }
-  };
+  // First-time onboarding experience when no accounts exist yet
+  if (accounts.length === 0) {
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">欢迎使用撒豆自动投稿</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              所有账号登录态与草稿均保存在你的电脑本地，安全隔离不串号。
+            </p>
+          </div>
+        </div>
+
+        <Card className="border-primary/20 bg-gradient-to-br from-card to-surface-subtle">
+          <CardHeader className="pb-4">
+            <CardTitle className="text-xl">发布你的第一条作品</CardTitle>
+            <CardDescription className="text-sm">
+              只需三步，即可安全地把视频、图文或文章分发到多个平台。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="grid gap-4 md:grid-cols-3">
+              {[
+                {
+                  step: "1",
+                  title: "添加创作者账号",
+                  desc: "选择平台并扫码登录，每个账号拥有独立浏览器空间。",
+                  icon: Users,
+                },
+                {
+                  step: "2",
+                  title: "选择视频或图文",
+                  desc: "拖入素材自动填入标题与封面比例，支持随时自动保稿。",
+                  icon: CalendarDays,
+                },
+                {
+                  step: "3",
+                  title: "检查并确认发布",
+                  desc: "发布前自动检查标题、封面与登录状态，确认无误后一键多端发稿。",
+                  icon: CheckCircle2,
+                },
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div
+                    key={item.step}
+                    className="rounded-xl border border-border bg-card p-4 shadow-2xs"
+                  >
+                    <div className="mb-2.5 flex items-center gap-2">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
+                        {item.step}
+                      </span>
+                      <Icon className="h-4 w-4 text-muted-foreground" />
+                    </div>
+                    <div className="text-sm font-semibold">{item.title}</div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{item.desc}</p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Button size="lg" onClick={() => setShowAddAccount(true)}>
+                <Plus className="h-4 w-4" />
+                添加第一个账号
+              </Button>
+              {onOpenAiSettings && (
+                <Button variant="outline" size="lg" onClick={onOpenAiSettings}>
+                  <Sparkles className="h-4 w-4" />
+                  想用 Codex / Claude Code 自动发片？前往 AI 接入
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+
+        <AddAccountDialog
+          open={showAddAccount}
+          onClose={() => setShowAddAccount(false)}
+          groups={groups}
+          onCreated={() => onRefresh()}
+        />
+      </div>
+    );
+  }
 
   const kpi = overview?.kpi;
-  const monthValue = metricMode === "works" ? (kpi?.month_works ?? 0) : (kpi?.month_jobs ?? 0);
-  const last7Value = metricMode === "works" ? (kpi?.last_7d_works ?? 0) : (kpi?.last_7d_jobs ?? 0);
-  const prev7Value = metricMode === "works" ? (kpi?.prev_7d_works ?? 0) : (kpi?.prev_7d_jobs ?? 0);
+  const monthValue =
+    metricMode === "works"
+      ? (kpi?.month_published_works ?? 0)
+      : (kpi?.month_published_jobs ?? 0);
+  const totalPublishedValue =
+    metricMode === "works"
+      ? (kpi?.published_works ?? 0)
+      : (kpi?.published_jobs ?? 0);
+  const last7Value =
+    metricMode === "works"
+      ? (kpi?.last_7d_published_works ?? 0)
+      : (kpi?.last_7d_published_jobs ?? 0);
+  const prev7Value =
+    metricMode === "works"
+      ? (kpi?.prev_7d_published_works ?? 0)
+      : (kpi?.prev_7d_published_jobs ?? 0);
   const delta7 = last7Value - prev7Value;
   const metricUnit = metricMode === "works" ? "个作品" : "条分发";
+  const hasTerminal = Boolean(kpi?.has_terminal_jobs);
+  const scheduledCount = kpi?.scheduled_jobs ?? 0;
+  const platformDraftCount = kpi?.platform_draft_jobs ?? 0;
 
-  // SVG line chart math
   const trend = overview?.trend ?? [];
   const chartW = 760;
   const chartH = 220;
@@ -225,17 +381,16 @@ export function DashboardView({
   const innerW = chartW - padL - padR;
   const innerH = chartH - padT - padB;
 
-  const seriesList = useMemo(() => {
+  const seriesList = (() => {
     if (chartMode === "total") {
       const totalPts = trend.map((p) => (metricMode === "works" ? p.total_works : p.total_jobs));
       const okPts = trend.map((p) => (metricMode === "works" ? p.success_works : p.success_jobs));
       return [
-        { key: "total", label: metricMode === "works" ? "总提交作品" : "总平台分发", color: "#18181b", values: totalPts, dashed: false, area: true },
+        { key: "total", label: metricMode === "works" ? "正式提交" : "正式分发", color: "#18181b", values: totalPts, dashed: false, area: true },
         { key: "success", label: metricMode === "works" ? "全部成功" : "成功分发", color: "#059669", values: okPts, dashed: true, area: false },
       ];
     }
-    const visibleGroups =
-      groupFilter === "all" ? groups : groups.filter((g) => g.id === groupFilter);
+    const visibleGroups = groupFilter === "all" ? groups : groups.filter((g) => g.id === groupFilter);
     return visibleGroups.map((g) => ({
       key: g.id,
       label: g.name,
@@ -247,63 +402,23 @@ export function DashboardView({
       dashed: false,
       area: false,
     }));
-  }, [chartMode, groupColorMap, groupFilter, groups, metricMode, trend]);
+  })();
 
-  const maxVal = useMemo(() => {
-    let m = 0;
-    for (const s of seriesList) {
-      for (const v of s.values) {
-        if (v > m) m = v;
-      }
-    }
-    return Math.max(4, Math.ceil(m * 1.2));
-  }, [seriesList]);
-
+  let maxRaw = 0;
+  for (const s of seriesList) {
+    for (const v of s.values) if (v > maxRaw) maxRaw = v;
+  }
+  const maxVal = Math.max(4, Math.ceil(maxRaw * 1.2));
   const xPos = (idx: number) =>
     trend.length <= 1 ? padL + innerW / 2 : padL + (idx / (trend.length - 1)) * innerW;
   const yPos = (val: number) => padT + innerH - (val / maxVal) * innerH;
-
-  const yTicks = useMemo(() => {
-    const steps = 4;
-    return Array.from({ length: steps + 1 }, (_, i) => Math.round((maxVal * i) / steps));
-  }, [maxVal]);
-
+  const yTicks = Array.from({ length: 5 }, (_, i) => Math.round((maxVal * i) / 4));
   const buildPath = (values: number[]) =>
-    values
-      .map((v, i) => `${i === 0 ? "M" : "L"} ${xPos(i).toFixed(1)} ${yPos(v).toFixed(1)}`)
-      .join(" ");
-
+    values.map((v, i) => `${i === 0 ? "M" : "L"} ${xPos(i).toFixed(1)} ${yPos(v).toFixed(1)}`).join(" ");
   const buildAreaPath = (values: number[]) => {
     if (values.length === 0) return "";
-    const line = buildPath(values);
-    const lastX = xPos(values.length - 1).toFixed(1);
-    const firstX = xPos(0).toFixed(1);
-    const baseY = (padT + innerH).toFixed(1);
-    return `${line} L ${lastX} ${baseY} L ${firstX} ${baseY} Z`;
+    return `${buildPath(values)} L ${xPos(values.length - 1).toFixed(1)} ${(padT + innerH).toFixed(1)} L ${xPos(0).toFixed(1)} ${(padT + innerH).toFixed(1)} Z`;
   };
-
-  // Calendar layout (Monday start)
-  const calendarDays = overview?.calendar.days ?? [];
-  const leadingBlanks = useMemo(() => {
-    if (!overview) return 0;
-    const first = new Date(Date.UTC(overview.calendar.year, overview.calendar.month_num - 1, 1));
-    const dow = first.getUTCDay(); // 0=Sun..6=Sat
-    return (dow + 6) % 7;
-  }, [overview]);
-
-  const maxDayCount = useMemo(() => {
-    let m = 1;
-    for (const d of calendarDays) {
-      const val = metricMode === "works" ? d.total_works : d.total_jobs;
-      if (val > m) m = val;
-    }
-    return m;
-  }, [calendarDays, metricMode]);
-
-  const selectedDayObj: AnalyticsCalendarDay | undefined = calendarDays.find(
-    (d) => d.date === selectedDate,
-  );
-
   const hoveredPoint = hoveredIdx !== null ? trend[hoveredIdx] : undefined;
 
   return (
@@ -311,110 +426,309 @@ export function DashboardView({
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">发布看板</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">工作台</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            总览多平台投稿趋势与月度投放节奏；详细执行日志已统一收敛至左侧「日志中心」。
+            查看排期计划与正式发布趋势。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <TabsBar
-            layoutId="dashboard-metric-mode"
-            value={metricMode}
-            onChange={(v) => setMetricMode(v as MetricMode)}
-            options={[
-              { value: "works", label: "作品数" },
-              { value: "jobs", label: "平台分发数" },
-            ]}
-          />
           <Button
             variant="outline"
             size="sm"
-            onClick={() => {
-              onRefresh();
-              void loadAnalytics();
-            }}
+            disabled={refreshing}
+            aria-busy={refreshing}
+            className="min-w-[82px]"
+            onClick={() => void handleManualRefresh()}
           >
-            <RefreshCw className="h-3.5 w-3.5" />
-            刷新
-          </Button>
-          <Button size="sm" onClick={onNavigatePublish}>
-            新建投稿
+            {refreshing ? (
+              <>
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                刷新中
+              </>
+            ) : refreshFeedback === "done" ? (
+              <>
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                已刷新
+              </>
+            ) : refreshFeedback === "error" ? (
+              <>
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                刷新失败
+              </>
+            ) : (
+              <>
+                <RefreshCw className="h-3.5 w-3.5" />
+                刷新
+              </>
+            )}
           </Button>
         </div>
       </div>
 
-      {/* Global filter bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-xs text-muted-foreground">分组</span>
-          <button
-            type="button"
-            onClick={() => setGroupFilter("all")}
-            className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-              groupFilter === "all"
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-card text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            全部分组
-          </button>
-          {groups.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              onClick={() => setGroupFilter(g.id)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                groupFilter === g.id
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "border-border bg-card text-foreground hover:border-foreground/30"
-              }`}
-            >
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: groupColorMap[g.id] }}
-              />
-              {g.name}
-            </button>
-          ))}
-        </div>
+      {/* Golden Moment 1: First Real Publish Success Invitation */}
+      {hasRealSuccess &&
+        telemetryState &&
+        !telemetryState.settings.share_anonymous_telemetry &&
+        !inviteDismissed && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-100">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <div className="leading-relaxed">
+                <strong className="font-semibold">恭喜完成正式投稿！</strong>
+                开启匿名成功率统计，帮助大家及时发现平台异常，同时解锁 3 套专属文章排版主题。
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                disabled={telemetryBusy}
+                onClick={async () => {
+                  setTelemetryBusy(true);
+                  try {
+                    const next = await sauApi.saveTelemetrySettings({
+                      share_anonymous_telemetry: true,
+                    });
+                    onTelemetryStateChange?.(next);
+                  } finally {
+                    setTelemetryBusy(false);
+                  }
+                }}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                立即开启共建
+              </Button>
+              {onOpenSettings && (
+                <Button variant="outline" size="sm" onClick={onOpenSettings}>
+                  前往设置
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setInviteDismissed(true);
+                  try {
+                    localStorage.setItem(TELEMETRY_INVITE_DISMISSED_KEY, "1");
+                  } catch {
+                    // ignore
+                  }
+                }}
+              >
+                暂不提醒
+              </Button>
+            </div>
+          </div>
+        )}
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-xs text-muted-foreground">形态</span>
-          {(["all", "video", "image_note", "article"] as const).map((ct) => (
-            <button
-              key={ct}
-              type="button"
-              onClick={() => setContentFilter(ct)}
-              className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${
-                contentFilter === ct
-                  ? "border-foreground/40 bg-secondary font-medium text-foreground"
-                  : "border-border bg-card text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {ct === "all" ? "全部" : CONTENT_TYPE_LABELS[ct]}
-            </button>
-          ))}
-        </div>
-      </div>
+      {/* Milestone Thank-You Strip */}
+      {telemetryState?.settings.share_anonymous_telemetry && (() => {
+        const totalContrib =
+          (telemetryState.settings.sent_publish_count ?? 0) +
+          (telemetryState.settings.sent_crash_count ?? 0);
+        const reached = CONTRIBUTION_MILESTONES.find((m) => totalContrib >= m);
+        if (!reached || reached <= milestoneAck) return null;
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-4 py-2.5 text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-100">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span>
+                感谢你累计匿名守护 21 平台 <strong className="tabular-nums">{totalContrib}</strong> 次！你的信号正在帮助社区第一时间发现平台改版。
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <a
+                href={`https://github.com/${telemetryState.github_repo ?? "makergain-labs/social-auto-upload-desktop"}/discussions`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline"
+              >
+                共建者墙签名
+                <ExternalLink className="h-3 w-3" />
+              </a>
+              <button
+                type="button"
+                aria-label="关闭里程碑感谢"
+                className="rounded p-0.5 text-emerald-800/70 hover:bg-emerald-200/40 dark:text-emerald-200/70"
+                onClick={() => {
+                  setMilestoneAck(reached);
+                  try {
+                    localStorage.setItem(TELEMETRY_MILESTONE_ACK_KEY, String(reached));
+                  } catch {
+                    // ignore
+                  }
+                }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      <div
+        className={`space-y-6 transition-opacity duration-200 ${
+          refreshing ? "opacity-60" : "opacity-100"
+        }`}
+      >
+      {/* Normal scheduled & in-progress jobs kept strictly separate from anomalies */}
+      {scheduledOrActiveJobs.length > 0 && (
+        <Card>
+          <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <CalendarDays className="h-4 w-4 text-sky-600" />
+              今日与近期发布计划 / 进行中（{scheduledOrActiveJobs.length}）
+            </CardTitle>
+            <Button variant="ghost" size="sm" onClick={onNavigateCalendar}>
+              打开发布日历
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {scheduledOrActiveJobs.slice(0, 6).map(({ batch, job }) => {
+              const prog = progressMap[job.id];
+              const dueRaw = String(job.payload?.scheduled_at ?? batch.scheduled_at ?? "").trim();
+              const dueText = dueRaw
+                ? new Date(dueRaw).toLocaleString("zh-CN", {
+                    timeZone: "Asia/Shanghai",
+                    month: "2-digit",
+                    day: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                  })
+                : "";
+              const isPlatformSched = job.payload?.schedule_strategy === "platform";
+              return (
+                <div
+                  key={job.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface-subtle/40 px-3 py-2 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <PlatformIcon platform={job.platform} size="xs" />
+                    <Badge variant={job.status === "running" ? "info" : job.paused ? "warning" : "outline"}>
+                      {job.status === "running"
+                        ? "执行中"
+                        : job.paused
+                          ? "已暂停"
+                          : dueText
+                            ? "已排期"
+                            : "排队中"}
+                    </Badge>
+                    <span className="truncate font-medium">{batch.title_hint || "未命名稿件"}</span>
+                    <span className="text-muted-foreground">
+                      · {PLATFORM_LABELS[job.platform] ?? job.platform}
+                    </span>
+                    {dueText && (
+                      <span className="tabular-nums text-muted-foreground">
+                        {dueText}（{isPlatformSched ? "平台排期" : "本机排期"}）
+                      </span>
+                    )}
+                    {job.status === "running" && prog && (
+                      <span className="tabular-nums text-muted-foreground">{prog.percent}%</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {!job.clicked_publish && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busyId === job.id}
+                        onClick={async () => {
+                          setBusyId(job.id);
+                          try {
+                            await sauApi.cancelJob(job.id, "用户在工作台取消任务");
+                            onRefresh();
+                            await loadAnalytics();
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                      >
+                        取消
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onOpenLogsCenter(batch.id, job.id)}
+                    >
+                      查看详情
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Resume unfinished local drafts */}
+      {drafts.length > 0 && (
+        <Card>
+          <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <FileEdit className="h-4 w-4 text-muted-foreground" />
+              继续未完成草稿（{drafts.length}）
+            </CardTitle>
+            {onNavigateDrafts && (
+              <Button variant="ghost" size="sm" onClick={onNavigateDrafts}>
+                查看全部草稿
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {drafts.slice(0, 3).map((draft) => {
+              const Icon = dashboardDraftIcon(draft.content_type);
+              const updatedText = draft.updated_at
+                ? new Date(draft.updated_at).toLocaleString("zh-CN", {
+                    timeZone: "Asia/Shanghai",
+                    month: "2-digit",
+                    day: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                  })
+                : "";
+              return (
+                <div
+                  key={draft.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface-subtle/40 px-3 py-2 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate font-medium">
+                      {resolveDashboardDraftTitle(draft)}
+                    </span>
+                    <Badge variant="outline" className="text-[10px]">
+                      {CONTENT_TYPE_LABELS[draft.content_type] ?? draft.content_type}
+                    </Badge>
+                    {updatedText && (
+                      <span className="tabular-nums text-muted-foreground">{updatedText}</span>
+                    )}
+                  </div>
+                  {onOpenDraft && (
+                    <Button variant="outline" size="sm" onClick={() => onOpenDraft(draft)}>
+                      继续编辑
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </CardContent>
+        </Card>
+      )}
 
       {/* KPI Cards */}
-      <motion.div
-        initial="hidden"
-        animate="show"
-        variants={{
-          hidden: {},
-          show: { transition: { staggerChildren: 0.04 } },
-        }}
-        className="grid grid-cols-2 gap-4 lg:grid-cols-4"
-      >
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {[
           {
-            label: `${overview?.calendar.month_num ?? ""}月发布`,
+            label: `${overview?.calendar.month_num ?? ""}月已发布`,
             value: monthValue,
-            hint: `累计 ${metricMode === "works" ? (kpi?.total_works ?? 0) : (kpi?.total_jobs ?? 0)} ${metricUnit}`,
+            hint: `累计 ${totalPublishedValue} ${metricUnit} · 已排期 ${scheduledCount}${platformDraftCount > 0 ? ` · 平台草稿 ${platformDraftCount}` : ""}`,
           },
           {
-            label: "近 7 天发布",
+            label: "近 7 天已发布",
             value: last7Value,
             hint:
               delta7 === 0
@@ -424,73 +738,82 @@ export function DashboardView({
                   : `较前 7 天 ${delta7}`,
           },
           {
-            label: "整体成功率",
-            value: `${kpi?.success_rate ?? 0}%`,
-            hint: "按已完成平台分发统计",
+            label: "正式成功率",
+            value: hasTerminal ? `${kpi?.success_rate ?? 0}%` : "暂无数据",
+            hint: hasTerminal
+              ? `成功 ${kpi?.success_jobs_total ?? 0} / 共 ${kpi?.terminal_jobs_total ?? 0} 次${(kpi?.unknown_jobs ?? 0) > 0 ? `（含待确认 ${kpi?.unknown_jobs}）` : ""}`
+              : "仅统计正式公开发布结果",
+            onClick: () => onOpenLogsCenter(),
           },
           {
-            label: "需关注任务",
+            label: "需关注异常",
             value: kpi?.attention_jobs ?? 0,
-            hint: "失败 · 待验证 · 结果待确认",
+            hint: `另有 ${scheduledCount} 条正常排期 · 点击筛选异常`,
             highlight: (kpi?.attention_jobs ?? 0) > 0,
+            onClick: () => {
+              onOpenLogsCenter(undefined, undefined, true);
+            },
           },
         ].map((metric) => (
-          <motion.div
+          <Card
             key={metric.label}
-            variants={{
-              hidden: { opacity: 0, y: 10 },
-              show: { opacity: 1, y: 0 },
-            }}
-            whileHover={{ y: -2 }}
-            transition={{ type: "spring", stiffness: 400, damping: 28 }}
+            onClick={metric.onClick}
+            className={`${
+              metric.highlight
+                ? "border-amber-300/80 bg-amber-50/30 dark:border-amber-900 dark:bg-amber-950/15"
+                : "hover:border-foreground/20"
+            } ${metric.onClick ? "cursor-pointer" : ""}`}
           >
-            <Card
-              className={
-                metric.highlight
-                  ? "border-amber-300/80 bg-amber-50/30 dark:border-amber-900 dark:bg-amber-950/15"
-                  : "hover:border-foreground/20"
-              }
-            >
-              <CardHeader className="pb-2">
-                <CardDescription>{metric.label}</CardDescription>
-                <CardTitle className="text-3xl font-semibold tabular-nums tracking-tight">
+            <CardHeader className="pb-2">
+              <CardDescription>{metric.label}</CardDescription>
+              <CardTitle className="text-2xl font-semibold tabular-nums tracking-tight sm:text-3xl">
+                <motion.span
+                  key={refreshSeq}
+                  initial={refreshSeq > 0 ? { opacity: 0.4, y: 4 } : false}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.22, ease: "easeOut" }}
+                  className="inline-block"
+                >
                   {metric.value}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-[11px] text-muted-foreground">{metric.hint}</p>
-              </CardContent>
-            </Card>
-          </motion.div>
+                </motion.span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className="text-xs text-muted-foreground">{metric.hint}</p>
+            </CardContent>
+          </Card>
         ))}
-      </motion.div>
+      </div>
 
-      {/* Publishing Trend Line Chart */}
+      {/* Trend Line Chart */}
       <Card>
         <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-3">
           <div>
             <CardTitle className="flex items-center gap-2 text-base">
               <TrendingUp className="h-4 w-4" />
-              发布趋势折线图
+              正式发布趋势
             </CardTitle>
             <CardDescription className="mt-1">
-              当前口径：{metricMode === "works" ? "作品数（1 个批次算 1 个作品）" : "平台分发数（1 个平台账号算 1 条）"}
-              {" · "}
-              {overview?.trend_granularity === "month"
-                ? "按月汇总"
-                : overview?.trend_granularity === "week"
-                  ? "按周汇总"
-                  : "按日汇总"}
+              {metricMode === "works" ? "按作品数统计" : "按平台分发数统计"} · 按北京时间汇总
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <TabsBar
+              layoutId="dashboard-metric-mode"
+              value={metricMode}
+              onChange={(v) => setMetricMode(v as MetricMode)}
+              options={[
+                { value: "works", label: "作品数" },
+                { value: "jobs", label: "分发数" },
+              ]}
+            />
             <TabsBar
               layoutId="chart-series-mode"
               value={chartMode}
               onChange={(v) => setChartMode(v as ChartMode)}
               options={[
                 { value: "total", label: "总趋势" },
-                { value: "group", label: "按分组对比" },
+                { value: "group", label: "按分组" },
               ]}
             />
             <div className="inline-flex rounded-lg border border-border bg-muted/60 p-0.5 text-xs">
@@ -513,42 +836,67 @@ export function DashboardView({
         </CardHeader>
 
         <CardContent className="space-y-3">
-          {/* Legend */}
-          <div className="flex flex-wrap items-center gap-4 text-[11px] text-muted-foreground">
-            {seriesList.length === 0 ? (
-              <span>暂无分组数据</span>
-            ) : (
-              seriesList.map((s) => (
-                <span key={s.key} className="inline-flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setGroupFilter("all")}
+                className={`rounded-full border px-2.5 py-0.5 ${
+                  groupFilter === "all"
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-card text-muted-foreground"
+                }`}
+              >
+                全部分组
+              </button>
+              {groups.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => setGroupFilter(g.id)}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 ${
+                    groupFilter === g.id
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-muted-foreground"
+                  }`}
+                >
                   <span
-                    className="inline-block h-2 w-4 rounded-full"
-                    style={{
-                      backgroundColor: s.dashed ? "transparent" : s.color,
-                      borderTop: s.dashed ? `2px dashed ${s.color}` : undefined,
-                    }}
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: groupFilter === g.id ? "currentColor" : getGroupColor(g.id) }}
                   />
-                  <span>{s.label}</span>
-                </span>
-              ))
-            )}
+                  {g.name}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {(["all", "video", "image_note", "article"] as const).map((ct) => (
+                <button
+                  key={ct}
+                  type="button"
+                  onClick={() => setContentFilter(ct)}
+                  className={`rounded border px-2 py-0.5 ${
+                    contentFilter === ct
+                      ? "border-foreground/40 bg-secondary font-medium"
+                      : "border-border text-muted-foreground"
+                  }`}
+                >
+                  {ct === "all" ? "全部" : CONTENT_TYPE_LABELS[ct]}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div
             className="relative w-full overflow-x-auto"
             onMouseLeave={() => setHoveredIdx(null)}
           >
-            <svg
-              viewBox={`0 0 ${chartW} ${chartH}`}
-              className="h-[220px] w-full min-w-[520px] select-none"
-            >
+            <svg viewBox={`0 0 ${chartW} ${chartH}`} className="h-[220px] w-full min-w-[520px] select-none">
               <defs>
                 <linearGradient id="sauTrendGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="currentColor" stopOpacity="0.14" />
                   <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
                 </linearGradient>
               </defs>
-
-              {/* Horizontal grid lines */}
               {yTicks.map((tick) => {
                 const y = yPos(tick);
                 return (
@@ -562,34 +910,20 @@ export function DashboardView({
                       strokeOpacity="0.08"
                       strokeDasharray={tick === 0 ? undefined : "3 3"}
                     />
-                    <text
-                      x={padL - 8}
-                      y={y + 3}
-                      textAnchor="end"
-                      className="fill-muted-foreground text-[10px] tabular-nums"
-                    >
+                    <text x={padL - 8} y={y + 3} textAnchor="end" className="fill-muted-foreground text-[10px] tabular-nums">
                       {tick}
                     </text>
                   </g>
                 );
               })}
-
-              {/* Area fill for total series */}
               {seriesList
                 .filter((s) => s.area && s.values.length > 0)
                 .map((s) => (
-                  <path
-                    key={`${s.key}-area`}
-                    d={buildAreaPath(s.values)}
-                    fill="url(#sauTrendGrad)"
-                    className="text-foreground"
-                  />
+                  <path key={`${s.key}-area`} d={buildAreaPath(s.values)} fill="url(#sauTrendGrad)" className="text-foreground" />
                 ))}
-
-              {/* Lines */}
               {seriesList.map((s) => (
                 <motion.path
-                  key={`${s.key}-${trendRange}-${metricMode}`}
+                  key={`${s.key}-${trendRange}-${metricMode}-${refreshSeq}`}
                   d={buildPath(s.values)}
                   fill="none"
                   stroke={s.key === "total" ? "currentColor" : s.color}
@@ -600,64 +934,18 @@ export function DashboardView({
                   className={s.key === "total" ? "text-foreground" : undefined}
                   initial={{ pathLength: 0, opacity: 0.4 }}
                   animate={{ pathLength: 1, opacity: 1 }}
-                  transition={{ duration: 0.55, ease: "easeOut" }}
+                  transition={{ duration: 0.5, ease: "easeOut" }}
                 />
               ))}
-
-              {/* Hover vertical crosshair */}
-              {hoveredIdx !== null && trend[hoveredIdx] && (
-                <line
-                  x1={xPos(hoveredIdx)}
-                  y1={padT}
-                  x2={xPos(hoveredIdx)}
-                  y2={padT + innerH}
-                  stroke="currentColor"
-                  strokeOpacity="0.2"
-                  strokeDasharray="3 3"
-                />
-              )}
-
-              {/* Data points */}
-              {seriesList.map((s) =>
-                s.values.map((v, i) => {
-                  const isHovered = hoveredIdx === i;
-                  return (
-                    <circle
-                      key={`${s.key}-pt-${i}`}
-                      cx={xPos(i)}
-                      cy={yPos(v)}
-                      r={isHovered ? 4.5 : v > 0 ? 3 : 2}
-                      fill={s.key === "total" ? "currentColor" : s.color}
-                      stroke="var(--background)"
-                      strokeWidth="1.5"
-                      className={s.key === "total" ? "text-foreground" : undefined}
-                    />
-                  );
-                }),
-              )}
-
-              {/* X-axis labels */}
               {trend.map((pt, i) => {
                 const step = trend.length <= 14 ? 1 : Math.ceil(trend.length / 8);
-                const isLast = i === trend.length - 1;
-                const tooCloseToLast = !isLast && trend.length - 1 - i < step;
-                const showLabel =
-                  i === 0 || isLast || (i % step === 0 && !tooCloseToLast);
-                if (!showLabel) return null;
+                if (i !== 0 && i !== trend.length - 1 && i % step !== 0) return null;
                 return (
-                  <text
-                    key={pt.date}
-                    x={xPos(i)}
-                    y={chartH - 8}
-                    textAnchor="middle"
-                    className="fill-muted-foreground text-[10px] tabular-nums"
-                  >
+                  <text key={pt.date} x={xPos(i)} y={chartH - 8} textAnchor="middle" className="fill-muted-foreground text-[10px] tabular-nums">
                     {pt.label}
                   </text>
                 );
               })}
-
-              {/* Interactive hit columns */}
               {trend.map((pt, i) => {
                 const colW = trend.length <= 1 ? innerW : innerW / (trend.length - 1);
                 return (
@@ -673,469 +961,61 @@ export function DashboardView({
                 );
               })}
             </svg>
-
-            {/* Hover Tooltip */}
             {hoveredPoint && hoveredIdx !== null && (
               <div
                 className="pointer-events-none absolute top-2 z-20 min-w-[160px] rounded-lg border border-border bg-card/95 px-3 py-2 text-[11px] shadow-md backdrop-blur-sm"
                 style={{
-                  left:
-                    hoveredIdx > trend.length * 0.65
-                      ? undefined
-                      : `${Math.min(82, ((hoveredIdx + 0.5) / Math.max(1, trend.length)) * 100)}%`,
+                  left: hoveredIdx > trend.length * 0.65 ? undefined : `${Math.min(82, ((hoveredIdx + 0.5) / Math.max(1, trend.length)) * 100)}%`,
                   right: hoveredIdx > trend.length * 0.65 ? "16px" : undefined,
                 }}
               >
-                <div className="font-medium text-foreground">
-                  {hoveredPoint.range_label ?? hoveredPoint.date}
-                </div>
+                <div className="font-medium text-foreground">{hoveredPoint.range_label ?? hoveredPoint.date}</div>
                 <div className="mt-1 flex justify-between gap-4 text-muted-foreground">
-                  <span>作品数</span>
-                  <span className="font-medium tabular-nums text-foreground">
-                    {hoveredPoint.total_works}（成功 {hoveredPoint.success_works}）
-                  </span>
+                  <span>正式作品</span>
+                  <span className="font-medium tabular-nums text-foreground">{hoveredPoint.total_works}</span>
                 </div>
                 <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>平台分发</span>
-                  <span className="font-medium tabular-nums text-foreground">
-                    {hoveredPoint.total_jobs}（成功 {hoveredPoint.success_jobs}）
-                  </span>
+                  <span className="font-medium tabular-nums text-foreground">{hoveredPoint.total_jobs}</span>
                 </div>
-                {chartMode === "group" &&
-                  groups.map((g) => {
-                    const stat = hoveredPoint.by_group[g.id];
-                    if (!stat || (stat.works === 0 && stat.jobs === 0)) return null;
-                    return (
-                      <div key={g.id} className="mt-0.5 flex items-center justify-between gap-3">
-                        <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                          <span
-                            className="h-1.5 w-1.5 rounded-full"
-                            style={{ backgroundColor: groupColorMap[g.id] }}
-                          />
-                          {g.name}
-                        </span>
-                        <span className="tabular-nums font-medium">
-                          {metricMode === "works" ? stat.works : stat.jobs}
-                        </span>
-                      </div>
-                    );
-                  })}
               </div>
             )}
           </div>
         </CardContent>
       </Card>
-
-      {/* Monthly Publishing Calendar Table (by Group) */}
-      <Card>
-        <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-3">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <CalendarDays className="h-4 w-4" />
-              投放日历表（按分组统计）
-            </CardTitle>
-            <CardDescription className="mt-1">
-              点击任意日期可查看当天发布的稿件明细；按北京时间统计。
-            </CardDescription>
+      {/* Lightweight dismissible AI connect tip */}
+      {onOpenAiSettings && !aiGuideDismissed && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/80 px-4 py-2.5 text-xs text-muted-foreground">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" />
+            <span>
+              支持通过 <strong className="font-medium text-foreground">MCP / CLI</strong> 接入 Codex、Claude Code、Cursor 等外部 AI 助手，用自然语言批量发片。
+            </span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={() => setMonth((m) => shiftMonth(m, -1))}
-              title="上个月"
-            >
-              <ChevronLeft className="h-4 w-4" />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button variant="outline" size="sm" onClick={onOpenAiSettings}>
+              查看接入指南
+              <ArrowRight className="h-3.5 w-3.5" />
             </Button>
-            <div className="min-w-[96px] text-center text-sm font-medium tabular-nums">
-              {overview ? `${overview.calendar.year} 年 ${overview.calendar.month_num} 月` : month}
-            </div>
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={() => setMonth((m) => shiftMonth(m, 1))}
-              title="下个月"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
+            <button
+              type="button"
+              aria-label="关闭 AI 接入提示"
               onClick={() => {
-                const cur = currentBeijingMonth();
-                setMonth(cur);
-                if (overview?.today) setSelectedDate(overview.today);
+                setAiGuideDismissed(true);
+                try {
+                  localStorage.setItem(AI_CONNECT_GUIDE_DISMISSED_KEY, "1");
+                } catch {
+                  // ignore
+                }
               }}
+              className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              今天
-            </Button>
-          </div>
-        </CardHeader>
-
-        <CardContent className="space-y-4">
-          <div className="overflow-x-auto">
-            <div className="min-w-[640px]">
-              <div className="grid grid-cols-7 gap-1.5 pb-1.5 text-center text-[11px] font-medium text-muted-foreground">
-                {WEEKDAYS.map((w) => (
-                  <div key={w}>周{w}</div>
-                ))}
-              </div>
-              <div className="grid grid-cols-7 gap-1.5">
-                {Array.from({ length: leadingBlanks }).map((_, i) => (
-                  <div
-                    key={`blank-${i}`}
-                    className="min-h-[82px] rounded-lg border border-transparent bg-muted/20"
-                  />
-                ))}
-                {calendarDays.map((dayCell) => {
-                  const val = metricMode === "works" ? dayCell.total_works : dayCell.total_jobs;
-                  const isToday = dayCell.date === overview?.today;
-                  const isSelected = dayCell.date === selectedDate;
-                  const intensity = val === 0 ? 0 : Math.min(1, val / maxDayCount);
-
-                  return (
-                    <button
-                      key={dayCell.date}
-                      type="button"
-                      onClick={() => setSelectedDate(dayCell.date)}
-                      className={`flex min-h-[82px] flex-col justify-between rounded-lg border p-2 text-left transition-all ${
-                        isSelected
-                          ? "border-primary ring-1 ring-primary/40"
-                          : "border-border hover:border-foreground/30"
-                      }`}
-                      style={
-                        val > 0
-                          ? {
-                              backgroundColor: `rgba(16, 185, 129, ${(0.06 + intensity * 0.14).toFixed(2)})`,
-                            }
-                          : undefined
-                      }
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span
-                          className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-medium tabular-nums ${
-                            isToday
-                              ? "bg-primary text-primary-foreground"
-                              : "text-foreground"
-                          }`}
-                        >
-                          {dayCell.day}
-                        </span>
-                        {val > 0 && (
-                          <span className="rounded bg-card/85 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground shadow-2xs">
-                            {val}
-                          </span>
-                        )}
-                      </div>
-
-                      {val > 0 && (
-                        <div className="mt-1.5 space-y-0.5">
-                          {groupFilter === "all" ? (
-                            <>
-                              {dayCell.by_group.slice(0, 2).map((g) => (
-                                <div
-                                  key={g.group_id}
-                                  className="flex items-center justify-between gap-1 rounded bg-card/80 px-1.5 py-0.5 text-[10px]"
-                                >
-                                  <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                                    <span
-                                      className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                      style={{
-                                        backgroundColor: groupColorMap[g.group_id] ?? "#64748b",
-                                      }}
-                                    />
-                                    <span className="truncate">{g.group_name}</span>
-                                  </span>
-                                  <span className="shrink-0 tabular-nums font-medium">
-                                    {metricMode === "works" ? g.works : g.jobs}
-                                  </span>
-                                </div>
-                              ))}
-                              {dayCell.by_group.length > 2 && (
-                                <div className="px-1 text-[10px] text-muted-foreground">
-                                  +{dayCell.by_group.length - 2} 组
-                                </div>
-                              )}
-                            </>
-                          ) : (
-                            <div className="flex flex-wrap gap-1">
-                              {(["video", "image_note", "article"] as ContentType[]).map((ct) => {
-                                const c = dayCell.by_content_type[ct] ?? 0;
-                                if (c <= 0) return null;
-                                return (
-                                  <span
-                                    key={ct}
-                                    className="rounded bg-card/85 px-1.5 py-0.5 text-[10px] tabular-nums"
-                                  >
-                                    {CONTENT_TYPE_LABELS[ct]} {c}
-                                  </span>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* Selected Day Detail Panel (no raw logs!) */}
-          <div className="rounded-xl border border-border bg-surface-subtle/50 p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-sm font-medium">
-                {selectedDayObj ? `${selectedDayObj.date} 投放明细` : "选择日期查看投放明细"}
-              </div>
-              {selectedDayObj && (
-                <div className="text-xs text-muted-foreground">
-                  {selectedDayObj.total_works} 个作品 · {selectedDayObj.total_jobs} 条平台分发
-                </div>
-              )}
-            </div>
-            {actionNotice && (
-              <div className="mb-3 rounded-md border border-border bg-card px-3 py-1.5 text-[11px] text-foreground">
-                {actionNotice}
-              </div>
-            )}
-
-            {!selectedDayObj || selectedDayObj.items.length === 0 ? (
-              <div className="py-4 text-center text-xs text-muted-foreground">
-                当天暂无投稿记录
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {selectedDayObj.items.map((item) => {
-                  const Icon = contentIcon(item.content_type);
-                  return (
-                    <div
-                      key={item.batch_id}
-                      className="rounded-lg border border-border bg-card p-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                          <span className="truncate text-sm font-medium">{item.title_hint}</span>
-                          <Badge variant="outline">
-                            {CONTENT_TYPE_LABELS[item.content_type] ?? item.content_type}
-                          </Badge>
-                          {item.group_names.map((gn) => (
-                            <Badge key={gn} variant="secondary" className="font-normal">
-                              {gn}
-                            </Badge>
-                          ))}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => onOpenLogsCenter(item.batch_id)}
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                        >
-                          查看日志
-                          <ArrowRight className="h-3 w-3" />
-                        </button>
-                      </div>
-
-                      <div className="mt-2.5 flex flex-wrap gap-2">
-                        {item.jobs.map((j) => {
-                          const meta = statusMeta(j.status);
-                          const StatusIcon = meta.icon;
-                          return (
-                            <div
-                              key={j.id}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-subtle/60 px-2.5 py-1 text-[11px]"
-                            >
-                              <span className="font-medium">
-                                {PLATFORM_LABELS[j.platform] ?? j.platform}
-                              </span>
-                              <span className="text-muted-foreground">
-                                {accountNameMap[j.account_id] ?? j.account_id}
-                              </span>
-                              <Badge variant={meta.variant} className="px-1.5 py-0 text-[10px]">
-                                <StatusIcon className="h-2.5 w-2.5" />
-                                {meta.label}
-                              </Badge>
-                              {j.work_url && (
-                                <a
-                                  href={j.work_url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-muted-foreground hover:text-foreground"
-                                  title="查看回执"
-                                >
-                                  <ExternalLink className="h-3 w-3" />
-                                </a>
-                              )}
-                              {j.status === "success" && (
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    const res = await sauApi.verifyJob(j.id);
-                                    setActionNotice(`${PLATFORM_LABELS[j.platform] ?? j.platform}：${res.message}`);
-                                    onRefresh();
-                                    await loadAnalytics();
-                                  }}
-                                  className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                                >
-                                  核验
-                                </button>
-                              )}
-                              {j.status === "unknown" && (
-                                <button
-                                  type="button"
-                                  onClick={() => setResolveTarget({ id: j.id, platform: j.platform })}
-                                  className="font-medium text-amber-700 underline underline-offset-2 dark:text-amber-300"
-                                >
-                                  核对
-                                </button>
-                              )}
-                              {j.status === "failed" && (
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    await sauApi.retryJob(j.id);
-                                    onRefresh();
-                                    await loadAnalytics();
-                                  }}
-                                  className="font-medium text-foreground underline underline-offset-2"
-                                >
-                                  补投
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Compact active / attention queue (only shown when non-empty) */}
-      {activeOrAttentionJobs.length > 0 && (
-        <Card className="border-amber-200/80 dark:border-amber-900">
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <AlertTriangle className="h-4 w-4 text-amber-600" />
-              进行中与待处理任务（{activeOrAttentionJobs.length}）
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {activeOrAttentionJobs.slice(0, 6).map(({ batch, job }) => {
-              const meta = statusMeta(job.status);
-              const prog = progressMap[job.id];
-              return (
-                <div
-                  key={job.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface-subtle/60 px-3 py-2 text-xs"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Badge variant={meta.variant}>{meta.label}</Badge>
-                    <span className="truncate font-medium">
-                      {batch.title_hint || "未命名稿件"}
-                    </span>
-                    <span className="text-muted-foreground">
-                      · {PLATFORM_LABELS[job.platform] ?? job.platform}
-                    </span>
-                    {job.status === "running" && prog && (
-                      <span className="tabular-nums text-muted-foreground">
-                        {prog.percent}%
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {job.status === "unknown" && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setResolveTarget({ id: job.id, platform: job.platform })}
-                      >
-                        人工核对
-                      </Button>
-                    )}
-                    {job.status === "failed" && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={async () => {
-                          await sauApi.retryJob(job.id);
-                          onRefresh();
-                          await loadAnalytics();
-                        }}
-                      >
-                        补投
-                      </Button>
-                    )}
-                    {["queued", "running", "waiting_human"].includes(job.status) && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={async () => {
-                          await sauApi.cancelJob(job.id);
-                          onRefresh();
-                          await loadAnalytics();
-                        }}
-                      >
-                        取消
-                      </Button>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => onOpenLogsCenter(batch.id, job.id)}
-                    >
-                      去日志中心
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Manual resolution dialog for unknown state */}
-      <Dialog
-        open={Boolean(resolveTarget)}
-        onClose={() => setResolveTarget(null)}
-        title="确认发布结果"
-        description="这条任务在点击发布后遇到中断或超时。请先打开创作者后台看一眼是否已发布成功，再选择状态，以免重复发稿。"
-      >
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium">作品链接（可选）</label>
-            <Input
-              value={workUrl}
-              onChange={(e) => setWorkUrl(e.target.value)}
-              placeholder="https://..."
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium">核对备注</label>
-            <Input
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="已在创作者中心核对..."
-            />
-          </div>
-          <div className="flex items-center justify-end gap-2 pt-2">
-            <Button
-              variant="outline"
-              disabled={Boolean(busyId)}
-              onClick={() => handleResolve("failed")}
-            >
-              确认未发布（允许补投）
-            </Button>
-            <Button disabled={Boolean(busyId)} onClick={() => handleResolve("success")}>
-              确认已发布
-            </Button>
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
-      </Dialog>
+      )}
+      </div>
     </div>
   );
 }

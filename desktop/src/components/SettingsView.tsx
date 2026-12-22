@@ -1,32 +1,59 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  Activity,
   Bell,
-  Check,
-  Copy,
-  Cpu,
+  CheckCircle2,
   Download,
+  ExternalLink,
+  FileText,
+  FolderOpen,
   HardDrive,
-  KeyRound,
+  Loader2,
   Plus,
+  RefreshCw,
+  Search,
   Send,
   ShieldCheck,
-  Terminal,
+  Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
+import { AiConnectSection } from "@/components/AiConnectSection";
+import { BrandLogo } from "@/components/BrandLogo";
+import { DISCLAIMER_ITEMS } from "@/components/DisclaimerDialog";
+import { MarkdownPreview } from "@/components/MarkdownPreview";
+import { PlatformHealthOverview } from "@/components/PlatformHealthOverview";
+import { PlatformIcon } from "@/components/PlatformIcon";
+import { PlatformStatusBadge } from "@/components/PlatformStatusBadge";
+import { SystemLogsSection } from "@/components/SystemLogsSection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { InfoTooltip } from "@/components/ui/info-tooltip";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { TabsBar } from "@/components/ui/tabs";
-import { DISCLAIMER_ITEMS } from "@/components/DisclaimerDialog";
 import {
+  CONTENT_TYPE_LABELS,
+  DEFAULT_STATUS_PAGE_URL,
+  getPlatformDisabledReason,
+  isPlatformSelectable,
+  matchesPlatformOrAccountSearch,
   PLATFORM_CATALOG,
   sauApi,
+  type Account,
   type AIProvider,
   type EngineManifest,
   type NotificationSettings,
+  type PlatformLiveStatusResponse,
+  type PlatformPolicyItem,
+  type PublishBatch,
   type StorageSummary,
+  type TelemetryStateResponse,
+  type UpdateChannel,
+  type UpdateStateResponse,
   type WebhookTarget,
 } from "@/lib/api";
 
@@ -41,7 +68,7 @@ const WEBHOOK_KIND_META: Record<
   slack: { label: "Slack", badge: "warning" },
   bark: { label: "Bark", badge: "warning" },
   serverchan: { label: "Server酱", badge: "secondary" },
-  generic: { label: "通用 Webhook", badge: "outline" },
+  generic: { label: "群机器人", badge: "outline" },
 };
 
 function detectWebhookKindClient(rawUrl: string): string {
@@ -81,14 +108,21 @@ function detectWebhookKindClient(rawUrl: string): string {
   return "generic";
 }
 
-const MCP_SNIPPET = `{
-  "mcpServers": {
-    "sau-desktop": {
-      "command": "sau-mcp",
-      "args": []
-    }
+function friendlyUpdateError(raw: string | null | undefined): string {
+  const msg = String(raw ?? "").trim();
+  if (!msg) return "检查更新失败，请稍后重试。";
+  if (
+    /urlopen|Operation not permitted|timed out|timeout|Connection|Network|nodename|Name or service|SSLError|Errno/i.test(
+      msg,
+    )
+  ) {
+    return "暂时无法连接更新服务器，请检查网络后重试。";
   }
-}`;
+  if (/[<>]|Traceback/i.test(msg)) {
+    return "检查更新失败，请稍后重试。";
+  }
+  return msg;
+}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -98,26 +132,200 @@ function formatBytes(bytes: number): string {
 
 export function SettingsView({
   manifest,
-  providers,
-  onRefresh,
-  onOpenLogsCenter,
+  policies,
+  accounts = [],
+  batches = [],
+  updateState,
+  onUpdateStateChange,
+  telemetryState,
+  onTelemetryStateChange,
+  platformStatus,
+  onPlatformStatusChange,
+  initialTab,
+  onConsumedInitialTab,
+  initialLogAccountId,
+  onClearInitialLogAccount,
 }: {
   manifest: EngineManifest | null;
+  policies?: Record<string, PlatformPolicyItem>;
+  accounts?: Account[];
+  batches?: PublishBatch[];
   providers: AIProvider[];
   onRefresh: () => void;
-  onOpenLogsCenter?: () => void;
+  updateState?: UpdateStateResponse | null;
+  onUpdateStateChange?: (next: UpdateStateResponse) => void;
+  telemetryState?: TelemetryStateResponse | null;
+  onTelemetryStateChange?: (next: TelemetryStateResponse) => void;
+  platformStatus?: PlatformLiveStatusResponse | null;
+  onPlatformStatusChange?: (next: PlatformLiveStatusResponse) => void;
+  initialTab?: string;
+  onConsumedInitialTab?: () => void;
+  initialLogAccountId?: string | null;
+  onClearInitialLogAccount?: () => void;
 }) {
-  const [tab, setTab] = useState("general");
-  const [copied, setCopied] = useState(false);
-  const [name, setName] = useState("");
-  const [model, setModel] = useState("gemini-2.5-flash");
-  const [apiKey, setApiKey] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [tab, setTab] = useState(initialTab || "general");
+  useEffect(() => {
+    if (initialTab) {
+      setTab(initialTab);
+      onConsumedInitialTab?.();
+    }
+  }, [initialTab, onConsumedInitialTab]);
   const [storage, setStorage] = useState<StorageSummary | null>(null);
+  const [cleaningMedia, setCleaningMedia] = useState(false);
   const [notif, setNotif] = useState<NotificationSettings | null>(null);
   const [newWebhookName, setNewWebhookName] = useState("");
   const [newWebhookUrl, setNewWebhookUrl] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [telemetryBusy, setTelemetryBusy] = useState(false);
+  const [compatSearch, setCompatSearch] = useState("");
+  const [compatRegion, setCompatRegion] = useState<"all" | "domestic" | "overseas">("all");
+  const [compatEngine, setCompatEngine] = useState<"all" | "live" | "protected">("all");
+
+  const showNotice = useCallback((msg: string) => {
+    setNotice(msg);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setNotice(null);
+      noticeTimerRef.current = null;
+    }, 4000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const hasUpdateBadge = Boolean(
+    updateState && ["available", "downloaded", "waiting_idle"].includes(updateState.status),
+  );
+
+  const applyUpdateState = (next: UpdateStateResponse) => {
+    onUpdateStateChange?.(next);
+  };
+
+  const handleTelemetryToggle = async (patch: {
+    check_platform_status?: boolean;
+    share_anonymous_telemetry?: boolean;
+  }) => {
+    setTelemetryBusy(true);
+    try {
+      const next = await sauApi.saveTelemetrySettings(patch);
+      onTelemetryStateChange?.(next);
+      if (patch.check_platform_status !== undefined) {
+        const st = await sauApi.getPlatformStatus({ window: "24h", refresh: patch.check_platform_status });
+        onPlatformStatusChange?.(st);
+      }
+    } catch {
+      showNotice("保存失败，请稍后重试");
+    } finally {
+      setTelemetryBusy(false);
+    }
+  };
+
+  const handleRefreshPlatformStatus = async () => {
+    setTelemetryBusy(true);
+    try {
+      const st = await sauApi.getPlatformStatus({ window: "24h", refresh: true });
+      onPlatformStatusChange?.(st);
+      showNotice(
+        st.offline
+          ? "暂时无法连接状态页，请稍后重试。"
+          : `已刷新（正常 ${st.summary.operational} · 波动 ${st.summary.degraded} · 异常 ${st.summary.outage}）`,
+      );
+    } catch {
+      showNotice("暂时无法连接状态页，请稍后重试。");
+    } finally {
+      setTelemetryBusy(false);
+    }
+  };
+
+  const handleUpdateSetting = async (patch: {
+    auto_check?: boolean;
+    channel?: UpdateChannel;
+    skipped_version?: string;
+  }) => {
+    setUpdateBusy(true);
+    try {
+      const next = await sauApi.saveUpdateSettings(patch);
+      applyUpdateState(next);
+      if (patch.skipped_version) {
+        showNotice(`已跳过版本 v${patch.skipped_version}`);
+      }
+    } catch {
+      showNotice("保存失败，请稍后重试");
+    } finally {
+      setUpdateBusy(false);
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    setUpdateBusy(true);
+    try {
+      const next = await sauApi.checkForUpdates();
+      applyUpdateState(next);
+    } catch {
+      showNotice("暂时无法连接更新服务器，请检查网络后重试。");
+    } finally {
+      setUpdateBusy(false);
+    }
+  };
+
+  const handleDownloadUpdate = async () => {
+    setUpdateBusy(true);
+    try {
+      const next = await sauApi.downloadUpdate(false);
+      applyUpdateState(next);
+    } catch {
+      showNotice("下载更新失败，请稍后重试。");
+    } finally {
+      setUpdateBusy(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    setUpdateBusy(true);
+    try {
+      const res = await sauApi.installUpdate(false);
+      applyUpdateState(res.state);
+      if (res.launched && res.should_quit_app) {
+        showNotice("正在启动安装器，软件即将重启…");
+        setTimeout(() => {
+          void sauApi.quitApp();
+        }, 400);
+      } else if (res.launched) {
+        showNotice("已打开安装包，请按提示完成更新。");
+      }
+    } catch {
+      showNotice("安装失败，请稍后重试。");
+      try {
+        applyUpdateState(await sauApi.getUpdateState());
+      } catch {
+        // ignore
+      }
+    } finally {
+      setUpdateBusy(false);
+    }
+  };
+
+  const formatBuildTime = (raw: string | null | undefined) => {
+    if (!raw) return "";
+    const dt = new Date(raw);
+    if (Number.isNaN(dt.getTime())) return raw;
+    return dt.toLocaleString("zh-CN", {
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
 
   const loadMeta = async () => {
     try {
@@ -133,58 +341,56 @@ export function SettingsView({
     void loadMeta();
   }, []);
 
-  const handleCopy = async () => {
-    await navigator.clipboard.writeText(MCP_SNIPPET);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
-  };
-
-  const handleAddProvider = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
-    setSaving(true);
+  const handleOpenDir = async (target: "home" | "logs" | "profiles") => {
     try {
-      const keychainRef = `sau_desktop_ai_${name.trim().toLowerCase().replace(/[^a-z0-9]/g, "_")}`;
-      if (apiKey.trim()) {
-        await sauApi.keychainSet(keychainRef, apiKey.trim());
-      }
-      await sauApi.upsertAIProvider({
-        name: name.trim(),
-        kind: "openai_compatible",
-        model: model.trim(),
-        keychain_ref: keychainRef,
-        enabled: true,
-      });
-      setName("");
-      setApiKey("");
-      onRefresh();
-    } finally {
-      setSaving(false);
+      await sauApi.openStorageDir(target);
+    } catch {
+      showNotice("无法打开本机目录，请稍后重试。");
     }
   };
 
-  const handlePrune = async () => {
-    const res = await sauApi.pruneLogs(7);
-    setNotice(
-      `已清理 ${res.deleted_log_files} 个旧日志文件与 ${res.deleted_job_log_rows} 条过期记录（仅保留最近 ${res.retention_days} 天）。`,
-    );
-    await loadMeta();
+  const handleCleanOrphanMedia = async () => {
+    setCleaningMedia(true);
+    try {
+      const res = await sauApi.cleanOrphanMedia();
+      const profileCacheFreed = res.freed_profile_cache_bytes ?? 0;
+      const skippedLocked = res.skipped_locked_profiles ?? 0;
+      if (res.freed_bytes > 0 && profileCacheFreed > 0) {
+        showNotice(
+          `已释放 ${formatBytes(res.freed_bytes)} 空间（含 ${formatBytes(profileCacheFreed)} 浏览器缓存，登录态不受影响）`,
+        );
+      } else if (res.freed_bytes > 0) {
+        showNotice(`已释放 ${formatBytes(res.freed_bytes)} 缓存空间`);
+      } else if (skippedLocked > 0) {
+        showNotice(`有 ${skippedLocked} 个账号浏览器正在运行，已跳过清理`);
+      } else {
+        showNotice("当前暂无可清理的缓存");
+      }
+      await loadMeta();
+    } catch {
+      showNotice("清理缓存失败，请稍后重试");
+    } finally {
+      setCleaningMedia(false);
+    }
   };
 
   const handleSaveNotif = async (nextState?: NotificationSettings) => {
     const target = nextState ?? notif;
     if (!target) return;
-    const saved = await sauApi.saveNotificationSettings({
-      desktop_enabled: target.desktop_enabled,
-      webhook_url: target.webhooks.find((w) => w.enabled)?.url ?? "",
-      webhook_kind: target.webhooks.find((w) => w.enabled)?.kind ?? "generic",
-      webhooks: target.webhooks,
-      notify_on_complete: true,
-      notify_on_waiting_human: true,
-      notify_on_unknown: true,
-    });
-    setNotif(saved);
-    setNotice("提醒设置已保存。");
+    try {
+      const saved = await sauApi.saveNotificationSettings({
+        desktop_enabled: target.desktop_enabled,
+        webhook_url: target.webhooks.find((w) => w.enabled)?.url ?? "",
+        webhook_kind: target.webhooks.find((w) => w.enabled)?.kind ?? "generic",
+        webhooks: target.webhooks,
+        notify_on_complete: true,
+        notify_on_waiting_human: true,
+        notify_on_unknown: true,
+      });
+      setNotif(saved);
+    } catch {
+      showNotice("保存提醒设置失败，请稍后重试");
+    }
   };
 
   const handleAddWebhook = async () => {
@@ -192,10 +398,11 @@ export function SettingsView({
     const url = newWebhookUrl.trim();
     if (!url) return;
     if (!/^https?:\/\//i.test(url)) {
-      setNotice("通知地址必须以 http:// 或 https:// 开头。");
+      showNotice("请输入以 http:// 或 https:// 开头的链接");
       return;
     }
     const kind = detectWebhookKindClient(url);
+    const meta = WEBHOOK_KIND_META[kind] ?? WEBHOOK_KIND_META.generic;
     const entry: WebhookTarget = {
       id: `wh_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 6)}`,
       name: newWebhookName.trim(),
@@ -211,7 +418,7 @@ export function SettingsView({
     setNewWebhookUrl("");
     setNotif(next);
     await handleSaveNotif(next);
-    setNotice(`已添加 ${WEBHOOK_KIND_META[kind]?.label ?? kind} 通知通道并保存。`);
+    showNotice(`已添加 ${meta.label} 通知`);
   };
 
   const handleToggleWebhook = async (id: string, enabled: boolean) => {
@@ -232,19 +439,36 @@ export function SettingsView({
     };
     setNotif(next);
     await handleSaveNotif(next);
-    setNotice("已移除该通知地址。");
+    showNotice("已移除该通知");
   };
 
-  const domesticList = PLATFORM_CATALOG.filter((p) => p.region === "domestic");
-  const overseasList = PLATFORM_CATALOG.filter((p) => p.region === "overseas");
+  const filteredCompatPlatforms = PLATFORM_CATALOG.filter((entry) => {
+    if (compatRegion !== "all" && entry.region !== compatRegion) return false;
+    const pol = policies?.[entry.key];
+    const selectable = isPlatformSelectable(entry.key, policies);
+    const engineOk = pol?.engine_supported ?? entry.engineSupported ?? true;
+    if (compatEngine === "live" && (!engineOk || !selectable)) return false;
+    if (compatEngine === "protected" && selectable) return false;
+    if (compatSearch.trim()) {
+      return matchesPlatformOrAccountSearch(compatSearch, {
+        platform: entry.key,
+        accountName: entry.label,
+      });
+    }
+    return true;
+  });
+
+  const totalContribCount = telemetryState
+    ? telemetryState.settings.sent_publish_count + telemetryState.settings.sent_crash_count
+    : 0;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">设置</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            管理通知提醒、本地数据与 7 天日志保留、免责声明以及高级接入选项。
+            提醒方式、AI 接入、存储、运行日志与软件更新。
           </p>
         </div>
         <TabsBar
@@ -252,116 +476,70 @@ export function SettingsView({
           value={tab}
           onChange={setTab}
           options={[
-            { value: "general", label: "常规与提醒" },
-            { value: "legal", label: "隐私与免责声明" },
-            { value: "developer", label: "开发者与 AI 接入" },
+            { value: "general", label: "常规" },
+            { value: "advanced", label: "AI 接入" },
+            { value: "platforms", label: "平台状态" },
+            { value: "logs", label: "运行日志" },
+            { value: "about", label: "关于与更新", dot: hasUpdateBadge },
           ]}
         />
       </div>
 
       {notice && (
-        <div className="rounded-lg border border-border bg-card px-4 py-2.5 text-xs text-foreground">
-          {notice}
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2 text-xs text-foreground shadow-2xs">
+          <span>{notice}</span>
+          <button
+            type="button"
+            aria-label="关闭提示"
+            onClick={() => setNotice(null)}
+            className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
       {tab === "general" && (
-        <div className="space-y-6">
-          {/* Storage & 7-day log center */}
-          <Card>
-            <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0">
+        <div className="space-y-4">
+          {/* Card 1: Notifications (Apple-style grouped list) */}
+          <Card className="overflow-hidden">
+            <CardHeader className="flex-row items-center justify-between gap-3 space-y-0 border-b border-border/70 px-5 py-3.5">
               <div>
-                <CardTitle className="flex items-center gap-2">
-                  <HardDrive className="h-4 w-4" />
-                  本地数据与日志
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Bell className="h-4 w-4 text-muted-foreground" />
+                  发布提醒
                 </CardTitle>
-                <CardDescription className="mt-1">
-                  所有数据仅保存在你自己的电脑上；运行日志自动仅保留最近{" "}
-                  <strong className="text-foreground">{storage?.log_retention_days ?? 7} 天</strong>（发布记录本身不会删除）。
-                </CardDescription>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {onOpenLogsCenter && (
-                  <Button variant="outline" size="sm" onClick={onOpenLogsCenter}>
-                    前往日志中心
-                  </Button>
-                )}
-                <Button variant="outline" size="sm" onClick={handlePrune}>
-                  <Trash2 className="h-3.5 w-3.5" />
-                  清理旧日志
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={async () => {
-                    await sauApi.downloadLogsZip();
-                    setNotice("已导出脱敏日志包 sau-desktop-logs.zip");
-                  }}
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  导出日志包
-                </Button>
-              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  const res = await sauApi.testNotification();
+                  const total = res.webhook_results?.length ?? 0;
+                  const okCount = res.webhook_results?.filter((r) => r.ok).length ?? 0;
+                  showNotice(
+                    total > 0
+                      ? `测试已发送，机器人成功 ${okCount}/${total}`
+                      : "已发送桌面测试提醒",
+                  );
+                }}
+              >
+                <Send className="h-3.5 w-3.5" />
+                测试提醒
+              </Button>
             </CardHeader>
-            <CardContent className="text-xs">
-              {storage ? (
-                <div className="grid gap-3 md:grid-cols-3">
-                  <div className="rounded-lg border border-border bg-surface-subtle/60 p-3">
-                    <div className="text-[11px] text-muted-foreground">数据存放位置</div>
-                    <div className="mt-1 truncate font-mono text-[11px]" title={storage.home_dir}>
-                      {storage.home_dir}
-                    </div>
-                    <div className="mt-1 text-[11px] text-muted-foreground">
-                      发布记录占用 {formatBytes(storage.db_size_bytes)}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-border bg-surface-subtle/60 p-3">
-                    <div className="text-[11px] text-muted-foreground">运行日志（自动保留 7 天）</div>
-                    <div className="mt-1 truncate font-mono text-[11px]" title={storage.logs_dir}>
-                      {storage.logs_dir}
-                    </div>
-                    <div className="mt-1 text-[11px] text-muted-foreground">
-                      {storage.log_file_count} 个文件 · {formatBytes(storage.logs_size_bytes)}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-border bg-surface-subtle/60 p-3">
-                    <div className="text-[11px] text-muted-foreground">账号独立空间</div>
-                    <div className="mt-1 truncate font-mono text-[11px]" title={storage.profiles_dir}>
-                      {storage.profiles_dir}
-                    </div>
-                    <div className="mt-1 text-[11px] text-muted-foreground">
-                      登录态仅存本机，绝不上云
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="text-muted-foreground">正在读取本地存储信息...</div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Notifications */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Bell className="h-4 w-4" />
-                发布提醒
-              </CardTitle>
-              <CardDescription>
-                开启后，发布完成、扫码验证与结果待确认都会自动提醒你；下方可添加多个免密群机器人或 Webhook 地址。
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-5">
+            <CardContent className="divide-y divide-border p-0">
               {notif && (
                 <>
-                  {/* Single master desktop toggle */}
-                  <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-surface-subtle/60 px-4 py-3">
+                  <div className="flex items-center justify-between gap-4 px-5 py-3.5">
                     <div>
-                      <div className="text-sm font-medium">系统桌面通知</div>
+                      <div className="text-sm font-medium">桌面弹窗提醒</div>
                       <div className="mt-0.5 text-xs text-muted-foreground">
-                        仅保留一个总开关：开启后将自动提醒发布完成、需人工扫码验证及结果待确认事件
+                        发布完成、需扫码或待确认时弹窗提醒
                       </div>
                     </div>
                     <Switch
+                      aria-label="桌面弹窗提醒"
                       checked={notif.desktop_enabled}
                       onCheckedChange={async (v) => {
                         const next = { ...notif, desktop_enabled: v };
@@ -371,48 +549,27 @@ export function SettingsView({
                     />
                   </div>
 
-                  {/* Multi-URL auto-detect webhooks */}
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="text-xs font-medium">群机器人与 Webhook 通知通道（可添加多个）</div>
-                        <div className="mt-0.5 text-[11px] text-muted-foreground">
-                          粘贴链接自动识别：飞书、企业微信、钉钉、Discord、Slack、Bark、Server酱及通用 Webhook（均免 AK/SK）
-                        </div>
+                  <div className="space-y-3 px-5 py-3.5">
+                    <div>
+                      <div className="text-sm font-medium">群机器人通知</div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">
+                        粘贴飞书、企业微信、钉钉等机器人链接自动识别，支持多个
                       </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={async () => {
-                          const res = await sauApi.testNotification();
-                          const total = res.webhook_results?.length ?? 0;
-                          const okCount = res.webhook_results?.filter((r) => r.ok).length ?? 0;
-                          setNotice(
-                            total > 0
-                              ? `已触发测试提醒：桌面通知${res.desktop_sent ? "已发送" : "已跳过"}，通道成功 ${okCount}/${total}。`
-                              : "已发送桌面测试提醒。",
-                          );
-                        }}
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                        测试全部提醒
-                      </Button>
                     </div>
 
-                    {/* Add new webhook row with live auto-detection badge */}
-                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-border bg-surface-subtle/40 p-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Input
-                        className="w-full sm:w-36"
+                        className="h-8 w-full text-xs sm:w-32"
                         value={newWebhookName}
                         onChange={(e) => setNewWebhookName(e.target.value)}
-                        placeholder="备注（如：运营群）"
+                        placeholder="备注（选填）"
                       />
-                      <div className="relative flex min-w-[240px] flex-1 items-center gap-2">
+                      <div className="relative flex min-w-[200px] flex-1 items-center">
                         <Input
-                          className="pr-24"
+                          className="h-8 pr-20 text-xs"
                           value={newWebhookUrl}
                           onChange={(e) => setNewWebhookUrl(e.target.value)}
-                          placeholder="粘贴机器人 Webhook 地址（https://...）"
+                          placeholder="粘贴机器人链接（https://...）"
                         />
                         {newWebhookUrl.trim() && (() => {
                           const detected = detectWebhookKindClient(newWebhookUrl);
@@ -420,7 +577,7 @@ export function SettingsView({
                           return (
                             <Badge
                               variant={meta.badge}
-                              className="pointer-events-none absolute right-2 text-[10px]"
+                              className="pointer-events-none absolute right-1.5 text-[10px]"
                             >
                               {meta.label}
                             </Badge>
@@ -430,16 +587,15 @@ export function SettingsView({
                       <Button
                         size="sm"
                         disabled={!newWebhookUrl.trim()}
-                        onClick={handleAddWebhook}
+                        onClick={() => void handleAddWebhook()}
                       >
                         <Plus className="h-3.5 w-3.5" />
-                        添加通道
+                        添加
                       </Button>
                     </div>
 
-                    {/* Configured webhooks list */}
-                    {notif.webhooks && notif.webhooks.length > 0 ? (
-                      <div className="space-y-2">
+                    {notif.webhooks && notif.webhooks.length > 0 && (
+                      <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
                         {notif.webhooks.map((wh) => {
                           const resolvedKind =
                             wh.kind && wh.kind !== "auto" ? wh.kind : detectWebhookKindClient(wh.url);
@@ -447,9 +603,9 @@ export function SettingsView({
                           return (
                             <div
                               key={wh.id}
-                              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5 text-xs"
+                              className="flex flex-wrap items-center justify-between gap-3 bg-surface-subtle/40 px-3 py-2 text-xs"
                             >
-                              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                              <div className="flex min-w-0 flex-1 items-center gap-2">
                                 <Badge variant={meta.badge} className="shrink-0">
                                   {meta.label}
                                 </Badge>
@@ -469,27 +625,30 @@ export function SettingsView({
                                 <Button
                                   variant="ghost"
                                   size="sm"
+                                  className="h-7 px-2 text-xs"
                                   onClick={async () => {
                                     const res = await sauApi.testNotification(wh.id);
                                     const r = res.webhook_results?.[0];
-                                    setNotice(
+                                    showNotice(
                                       r
-                                        ? `${wh.name || meta.label} 测试${r.ok ? "成功" : "失败"}（${r.detail}）`
-                                        : "未找到该通道。",
+                                        ? `${wh.name || meta.label} 测试${r.ok ? "成功" : "失败"}`
+                                        : "未找到该通知",
                                     );
                                   }}
                                 >
                                   测试
                                 </Button>
                                 <Switch
+                                  aria-label={`启用 ${wh.name || meta.label}`}
                                   checked={wh.enabled}
-                                  onCheckedChange={(v) => handleToggleWebhook(wh.id, v)}
+                                  onCheckedChange={(v) => void handleToggleWebhook(wh.id, v)}
                                 />
                                 <Button
                                   variant="ghost"
                                   size="icon"
-                                  title="移除此通知地址"
-                                  onClick={() => handleDeleteWebhook(wh.id)}
+                                  className="h-7 w-7"
+                                  aria-label={`移除 ${wh.name || meta.label}`}
+                                  onClick={() => void handleDeleteWebhook(wh.id)}
                                 >
                                   <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
                                 </Button>
@@ -498,10 +657,6 @@ export function SettingsView({
                           );
                         })}
                       </div>
-                    ) : (
-                      <div className="rounded-lg border border-border/60 bg-surface-subtle/30 px-4 py-3 text-center text-xs text-muted-foreground">
-                        暂未添加群机器人或 Webhook 地址，可上方粘贴链接自动识别添加（支持同时添加多个飞书 / 企业微信 / 钉钉机器人）。
-                      </div>
                     )}
                   </div>
                 </>
@@ -509,36 +664,233 @@ export function SettingsView({
             </CardContent>
           </Card>
 
-          {/* Supported platforms overview */}
+          {/* Card 2: Local Storage (clickable folder tiles) */}
           <Card>
-            <CardHeader>
-              <CardTitle>支持平台一览（共 {PLATFORM_CATALOG.length} 个）</CardTitle>
-              <CardDescription>覆盖主流国内与海外内容平台；高风控平台默认保护不自动发稿。</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 text-xs">
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b border-border/70 px-5 py-3.5">
               <div>
-                <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
-                  国内平台（{domesticList.length}）
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {domesticList.map((p) => (
-                    <Badge key={p.key} variant={p.highRisk ? "warning" : "outline"}>
-                      {p.label}
-                      {p.highRisk ? " · 高风控保护" : ""}
-                    </Badge>
-                  ))}
-                </div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <HardDrive className="h-4 w-4 text-muted-foreground" />
+                  本地存储
+                </CardTitle>
+                <CardDescription className="mt-0.5 text-xs">
+                  日志与缩略图自动保留{" "}
+                  <strong className="text-foreground">{storage?.log_retention_days ?? 7} 天</strong>
+                  ；浏览器缓存自动隔离回收，账号登录态仅存本机
+                </CardDescription>
               </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={cleaningMedia}
+                  onClick={() => void handleCleanOrphanMedia()}
+                >
+                  {cleaningMedia && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  清理缓存
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-3 px-5 py-4 text-xs">
+              {storage ? (
+                <>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <button
+                      type="button"
+                      title="在文件夹中打开数据目录"
+                      onClick={() => void handleOpenDir("home")}
+                      className="group rounded-lg border border-border bg-surface-subtle/50 p-3 text-left transition-colors hover:border-foreground/25 hover:bg-surface-subtle"
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
+                        <span>发布记录</span>
+                        <FolderOpen className="h-3 w-3 opacity-45 transition-opacity group-hover:opacity-100" />
+                      </div>
+                      <div className="mt-1 text-sm font-semibold tabular-nums text-foreground">
+                        {formatBytes(storage.db_size_bytes)}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-muted-foreground">点击打开</div>
+                    </button>
+                    <button
+                      type="button"
+                      title="前往「运行日志」查看与导出脱敏日志包"
+                      onClick={() => setTab("logs")}
+                      className="group rounded-lg border border-border bg-surface-subtle/50 p-3 text-left transition-colors hover:border-foreground/25 hover:bg-surface-subtle"
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
+                        <span>运行日志</span>
+                        <FileText className="h-3 w-3 opacity-45 transition-opacity group-hover:opacity-100" />
+                      </div>
+                      <div className="mt-1 text-sm font-semibold tabular-nums text-foreground">
+                        {formatBytes(storage.logs_size_bytes)}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+                        {storage.log_file_count} 个文件 · 查看
+                      </div>
+                    </button>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      title="在文件夹中打开账号目录"
+                      onClick={() => void handleOpenDir("profiles")}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          void handleOpenDir("profiles");
+                        }
+                      }}
+                      className="group cursor-pointer rounded-lg border border-border bg-surface-subtle/50 p-3 text-left transition-colors hover:border-foreground/25 hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
+                        <span className="inline-flex items-center gap-1">
+                          <span>账号数据</span>
+                          <InfoTooltip label="账号数据说明" title="账号数据说明">
+                            <ul className="space-y-1.5 text-[11px] text-muted-foreground">
+                              <li>
+                                • 每个需要浏览器的账号均保存独立登录态与隔离环境（Cookie、本地存储、防关联状态），仅存本机不上传；B 站 / X 等接口平台仅存轻量凭证。
+                              </li>
+                              <li>
+                                • 网页缓存与组件已自动分离至临时目录并在关闭后裁剪，避免长期膨胀。
+                              </li>
+                              {(storage.profiles_cache_bytes ?? 0) > 0 && (
+                                <li className="rounded-md bg-surface-subtle px-2 py-1.5 text-foreground">
+                                  当前含约{" "}
+                                  <strong className="tabular-nums">
+                                    {formatBytes(storage.profiles_cache_bytes ?? 0)}
+                                  </strong>{" "}
+                                  可安全清理的浏览器缓存，点击右上角「清理缓存」即可释放（不影响登录态）。
+                                </li>
+                              )}
+                            </ul>
+                          </InfoTooltip>
+                        </span>
+                        <FolderOpen className="h-3 w-3 opacity-45 transition-opacity group-hover:opacity-100" />
+                      </div>
+                      <div className="mt-1 text-sm font-semibold tabular-nums text-foreground">
+                        {formatBytes(storage.profiles_size_bytes ?? 0)}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+                        {(storage.profiles_cache_bytes ?? 0) >= 1024 * 1024
+                          ? `仅存本机 · 可释放 ${formatBytes(storage.profiles_cache_bytes ?? 0)}`
+                          : "仅存本机"}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-border bg-surface-subtle/50 p-3">
+                      <div className="text-[11px] text-muted-foreground">临时缓存</div>
+                      <div className="mt-1 text-sm font-semibold tabular-nums text-foreground">
+                        {formatBytes((storage.media_size_bytes ?? 0) + (storage.thumbs_size_bytes ?? 0))}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+                        {(storage.orphan_media_count ?? 0) > 0
+                          ? `可清理 ${storage.orphan_media_count} 项`
+                          : "7 天自动清理"}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end text-[11px] text-muted-foreground">
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenDir("home")}
+                      className="inline-flex items-center gap-1 font-medium text-foreground/80 transition-colors hover:text-foreground"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      打开数据目录
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="text-muted-foreground">正在读取存储信息...</div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Card 3: Platform Health & Optional Sharing */}
+          <Card className="overflow-hidden">
+            <CardHeader className="flex-row items-center justify-between gap-3 space-y-0 border-b border-border/70 px-5 py-3.5">
               <div>
-                <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
-                  海外平台（{overseasList.length}）
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Activity className="h-4 w-4 text-muted-foreground" />
+                  平台状态提醒
+                </CardTitle>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={telemetryBusy}
+                  onClick={() => void handleRefreshPlatformStatus()}
+                >
+                  {telemetryBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  刷新
+                </Button>
+                <a
+                  href={telemetryState?.status_page_url ?? DEFAULT_STATUS_PAGE_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                >
+                  状态页
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            </CardHeader>
+            <CardContent className="divide-y divide-border p-0">
+              <div className="flex items-center justify-between gap-4 px-5 py-3.5">
+                <div>
+                  <div className="text-sm font-medium">显示平台实时状态</div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    在
+                    <button
+                      type="button"
+                      onClick={() => setTab("platforms")}
+                      className="mx-0.5 font-medium text-foreground underline-offset-2 hover:underline"
+                    >
+                      支持平台
+                    </button>
+                    与选号时提示平台异常
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {overseasList.map((p) => (
-                    <Badge key={p.key} variant="outline">
-                      {p.label}
-                    </Badge>
-                  ))}
+                <Switch
+                  aria-label="显示平台实时状态"
+                  checked={telemetryState?.settings.check_platform_status ?? true}
+                  disabled={!telemetryState || telemetryBusy}
+                  onCheckedChange={(checked) =>
+                    void handleTelemetryToggle({ check_platform_status: checked })
+                  }
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-4 px-5 py-3.5">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium">匿名共享发布成功率</span>
+                    {telemetryState?.settings.share_anonymous_telemetry && (
+                      <Badge variant="success" className="px-1.5 py-0 text-[10px]">
+                        已解锁专属主题
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    默认关闭，仅统计各平台成功率，开启后解锁 3 套文章主题
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-3">
+                  {telemetryState?.settings.share_anonymous_telemetry && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50/70 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                      <Sparkles className="h-3 w-3 shrink-0" />
+                      社区共建者 · 已守护 {totalContribCount} 次
+                    </span>
+                  )}
+                  <Switch
+                    aria-label="匿名共享发布成功率"
+                    checked={telemetryState?.settings.share_anonymous_telemetry ?? false}
+                    disabled={!telemetryState || telemetryBusy}
+                    onCheckedChange={(checked) =>
+                      void handleTelemetryToggle({ share_anonymous_telemetry: checked })
+                    }
+                  />
                 </div>
               </div>
             </CardContent>
@@ -546,125 +898,455 @@ export function SettingsView({
         </div>
       )}
 
-      {tab === "legal" && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4" />
-              免责声明与隐私承诺
-            </CardTitle>
-            <CardDescription>本软件遵循 MIT 开源协议，永久免费，默认零遥测、零云端上传。</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3 text-xs leading-relaxed">
-            {DISCLAIMER_ITEMS.map((item) => (
-              <div key={item.title} className="rounded-lg border border-border bg-surface-subtle/60 p-4">
-                <div className="text-sm font-medium text-foreground">{item.title}</div>
-                <p className="mt-1.5 text-muted-foreground">{item.body}</p>
+      {tab === "platforms" && (
+        <div className="space-y-4">
+          <PlatformHealthOverview
+            batches={batches}
+            platformStatus={platformStatus}
+            telemetryState={telemetryState}
+            refreshing={telemetryBusy}
+            onRefreshStatus={() => void handleRefreshPlatformStatus()}
+            onOpenStatusSettings={() => setTab("general")}
+          />
+          <Card>
+            <CardHeader className="px-5 py-4">
+              <CardTitle>支持平台（{PLATFORM_CATALOG.length} 个）</CardTitle>
+              <CardDescription>查看各平台实时健康状态、支持的内容类型、草稿与定时功能。</CardDescription>
+            </CardHeader>
+          <CardContent className="space-y-3 px-5 pb-5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={compatSearch}
+                  onChange={(e) => setCompatSearch(e.target.value)}
+                  placeholder="搜索平台名称（如 抖音 / 视频号 / B站）"
+                  className="h-8 pl-8 text-xs"
+                />
               </div>
-            ))}
+              <Select
+                aria-label="按地区筛选平台"
+                size="sm"
+                value={compatRegion}
+                onChange={(v) => setCompatRegion(v as "all" | "domestic" | "overseas")}
+                className="min-w-[104px]"
+                options={[
+                  { value: "all", label: "全部地区" },
+                  { value: "domestic", label: "国内平台" },
+                  { value: "overseas", label: "海外平台" },
+                ]}
+              />
+              <Select
+                aria-label="按状态筛选平台"
+                size="sm"
+                value={compatEngine}
+                onChange={(v) => setCompatEngine(v as "all" | "live" | "protected")}
+                className="min-w-[116px]"
+                options={[
+                  { value: "all", label: "全部状态" },
+                  { value: "live", label: "可发布" },
+                  { value: "protected", label: "高风控保护" },
+                ]}
+              />
+            </div>
+            <div className="overflow-x-auto rounded-lg border border-border">
+              <table className="w-full min-w-[660px] border-collapse text-left text-xs">
+                <thead className="bg-surface-subtle/70 text-[11px] text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">平台</th>
+                    <th className="px-3 py-2 font-medium">状态</th>
+                    <th className="px-3 py-2 font-medium">当前健康</th>
+                    <th className="px-3 py-2 font-medium">支持内容</th>
+                    <th className="px-3 py-2 font-medium">平台草稿</th>
+                    <th className="px-3 py-2 font-medium">AI 声明</th>
+                    <th className="px-3 py-2 font-medium">定时方式</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {filteredCompatPlatforms.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">
+                        没有匹配的平台
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredCompatPlatforms.map((entry) => {
+                      const pol = policies?.[entry.key];
+                      const selectable = isPlatformSelectable(entry.key, policies);
+                      const engineOk = pol?.engine_supported ?? entry.engineSupported ?? true;
+                      const types = pol?.supported_content_types ?? entry.supportedContentTypes;
+                      const draftTypes = pol?.draft_content_types ?? [];
+                      const aiTypes = pol?.ai_declaration_content_types ?? [];
+                      const scheduleLabel = pol?.supports_platform_schedule ? "平台定时" : "本机定时";
+                      return (
+                        <tr key={entry.key} className="hover:bg-muted/25">
+                          <td className="px-3 py-2 font-medium whitespace-nowrap">
+                            <div className="flex items-center gap-2">
+                              <PlatformIcon platform={entry.key} size="sm" />
+                              <span>{entry.label}</span>
+                              {entry.highRisk && (
+                                <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
+                                  高风控
+                                </Badge>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {!selectable ? (
+                              <Badge
+                                variant="warning"
+                                title={getPlatformDisabledReason(entry.key, policies)}
+                              >
+                                暂不可用
+                              </Badge>
+                            ) : (
+                              <Badge variant={engineOk ? "success" : "secondary"}>
+                                {engineOk ? "可发布" : "暂未开放"}
+                              </Badge>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <PlatformStatusBadge
+                              entry={platformStatus?.enabled ? platformStatus.platforms?.[entry.key] : null}
+                            />
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {types.map((t) => CONTENT_TYPE_LABELS[t] ?? t).join(" / ")}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {draftTypes.length > 0 ? (
+                              <span className="text-emerald-700 dark:text-emerald-300">
+                                {draftTypes.map((t) => CONTENT_TYPE_LABELS[t] ?? t).join(" / ")}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">不支持</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {aiTypes.length > 0 ? (
+                              <span className="text-emerald-700 dark:text-emerald-300">
+                                {aiTypes.map((t) => CONTENT_TYPE_LABELS[t] ?? t).join(" / ")}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">不支持</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap text-muted-foreground">
+                            {scheduleLabel}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </CardContent>
         </Card>
+        </div>
       )}
 
-      {tab === "developer" && (
-        <div className="space-y-6">
-          <div className="grid gap-6 lg:grid-cols-2">
-            <Card>
-              <CardHeader className="flex-row items-center justify-between space-y-0">
-                <div>
-                  <CardTitle className="flex items-center gap-2">
-                    <Terminal className="h-4 w-4" />
-                    AI Agent 接入（MCP stdio）
-                  </CardTitle>
-                  <CardDescription className="mt-1">本地安全通信，可接入 Claude Code / Codex / Cursor / Antigravity。</CardDescription>
-                </div>
-                <Button variant="outline" size="sm" onClick={handleCopy}>
-                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copied ? "已复制" : "复制配置"}
-                </Button>
-              </CardHeader>
-              <CardContent>
-                <pre className="overflow-x-auto rounded-lg border border-border bg-muted/60 p-3 font-mono text-xs leading-relaxed">
-                  {MCP_SNIPPET}
-                </pre>
-              </CardContent>
-            </Card>
+      {tab === "logs" && (
+        <SystemLogsSection
+          accounts={accounts}
+          storage={storage}
+          initialAccountId={initialLogAccountId}
+          onClearInitialAccount={onClearInitialLogAccount}
+          onNotice={showNotice}
+        />
+      )}
 
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <KeyRound className="h-4 w-4" />
-                  自定义 AI 服务密钥
-                </CardTitle>
-                <CardDescription>密钥仅写入系统钥匙串，本地数据库只记录引用名称。</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <form onSubmit={handleAddProvider} className="space-y-2.5">
-                  <div className="grid grid-cols-2 gap-2">
-                    <Input
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder="名称（如 Gemini）"
-                    />
-                    <Input
-                      value={model}
-                      onChange={(e) => setModel(e.target.value)}
-                      placeholder="模型名称"
-                    />
+      {tab === "about" && (
+        <div className="space-y-4">
+          {/* Compact horizontal brand card */}
+          <Card>
+            <CardContent className="flex flex-wrap items-center gap-4 px-5 py-4">
+              <BrandLogo size={48} animated interactivePreview />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-semibold tracking-tight">撒豆自动投稿</h2>
+                  <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                    v{updateState?.build.version ?? manifest?.adapter_version ?? "0.1.0"}
+                  </span>
+                  {(updateState?.settings.channel === "beta" ||
+                    updateState?.build.channel_hint === "beta") && (
+                    <Badge variant="warning">尝鲜版</Badge>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  本地多平台自动发片工具，账号与数据只留在你的电脑上。
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="overflow-hidden">
+            <CardHeader className="border-b border-border/70 px-5 py-3.5">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <RefreshCw className="h-4 w-4 text-muted-foreground" />
+                软件更新
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="divide-y divide-border p-0">
+              <div className="flex items-center justify-between gap-4 px-5 py-3">
+                <div>
+                  <div className="text-sm font-medium">自动检查更新</div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">有新版本时自动提醒</div>
+                </div>
+                <Switch
+                  aria-label="自动检查更新"
+                  checked={updateState?.settings.auto_check ?? true}
+                  disabled={!updateState || updateBusy}
+                  onCheckedChange={(checked) => void handleUpdateSetting({ auto_check: checked })}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3">
+                <div>
+                  <div className="text-sm font-medium">更新版本</div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    {(updateState?.settings.channel ?? "stable") === "beta"
+                      ? "抢先体验新功能"
+                      : "只接收稳定正式版本"}
                   </div>
-                  <div className="flex gap-2">
-                    <Input
-                      type="password"
-                      value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
-                      placeholder="API Key"
-                    />
-                    <Button type="submit" size="sm" disabled={saving}>
-                      保存
-                    </Button>
+                </div>
+                <Select
+                  aria-label="更新版本"
+                  size="sm"
+                  value={updateState?.settings.channel ?? "stable"}
+                  disabled={!updateState || updateBusy}
+                  onChange={(v) => void handleUpdateSetting({ channel: v as UpdateChannel })}
+                  className="min-w-[104px] font-medium"
+                  options={[
+                    { value: "stable", label: "正式版" },
+                    { value: "beta", label: "尝鲜版" },
+                  ]}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3">
+                <div>
+                  <div className="text-sm font-medium tabular-nums">
+                    当前版本 v{updateState?.build.version ?? manifest?.adapter_version ?? "0.1.0"}
                   </div>
-                </form>
-                {providers.length > 0 && (
-                  <div className="space-y-1.5">
-                    {providers.map((p) => (
-                      <div
-                        key={p.id}
-                        className="flex items-center justify-between rounded-md border border-border px-3 py-1.5 text-xs"
-                      >
-                        <span className="font-medium">{p.name}</span>
-                        <span className="font-mono text-[11px] text-muted-foreground">{p.model}</span>
-                      </div>
-                    ))}
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    {updateState?.settings.last_checked_at
+                      ? `上次检查：${formatBuildTime(updateState.settings.last_checked_at)}`
+                      : "尚未检查"}
+                  </div>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!updateState || updateBusy || updateState.status === "checking"}
+                  onClick={() => void handleCheckUpdates()}
+                >
+                  {updateState?.status === "checking" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  检查更新
+                </Button>
+              </div>
+            </CardContent>
+
+            {updateState && updateState.status !== "idle" && updateState.status !== "checking" && (
+              <div className="border-t border-border px-5 py-3.5">
+                {updateState.status === "up_to_date" && (
+                  <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>当前已是最新版本（v{updateState.build.version}）。</span>
                   </div>
                 )}
-              </CardContent>
-            </Card>
-          </div>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Cpu className="h-4 w-4" />
-                运行环境与兼容信息
+                {updateState.status === "available" && updateState.available_update && (
+                  <div className="space-y-3 rounded-lg border border-sky-200 bg-sky-50/50 p-3.5 dark:border-sky-900/60 dark:bg-sky-950/30">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold">
+                          发现新版本 v{updateState.available_update.version}
+                        </span>
+                        <Badge
+                          variant={
+                            updateState.available_update.channel === "beta" ? "warning" : "info"
+                          }
+                        >
+                          {updateState.available_update.channel === "beta" ? "尝鲜版" : "正式版"}
+                        </Badge>
+                      </div>
+                      {updateState.available_update.published_at && (
+                        <span className="text-[11px] text-muted-foreground">
+                          {formatBuildTime(updateState.available_update.published_at)}
+                        </span>
+                      )}
+                    </div>
+                    {updateState.available_update.notes && (
+                      <div className="max-h-44 overflow-y-auto rounded-md border border-border bg-background/80 p-3 text-xs">
+                        <MarkdownPreview content={updateState.available_update.notes} />
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        disabled={updateBusy}
+                        onClick={() => void handleDownloadUpdate()}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        下载更新
+                        {updateState.available_update.asset.size_bytes > 0
+                          ? `（${formatBytes(updateState.available_update.asset.size_bytes)}）`
+                          : ""}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={updateBusy}
+                        onClick={() =>
+                          void handleUpdateSetting({
+                            skipped_version: updateState.available_update!.version,
+                          })
+                        }
+                      >
+                        跳过此版本
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {updateState.status === "downloading" && (
+                  <div className="space-y-2 rounded-lg border border-border bg-surface-subtle/60 p-3.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="flex items-center gap-2 font-medium">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        正在下载更新 v{updateState.available_update?.version ?? ""}…
+                      </span>
+                      <span className="tabular-nums text-muted-foreground">
+                        {updateState.download_progress.percent.toFixed(0)}%
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full bg-primary transition-all duration-200"
+                        style={{ width: `${Math.min(100, updateState.download_progress.percent)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {updateState.status === "downloaded" && updateState.available_update && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5 dark:border-emerald-900/60 dark:bg-emerald-950/40">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 text-sm font-medium text-emerald-900 dark:text-emerald-200">
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                        v{updateState.available_update.version} 已下载完成
+                      </div>
+                      {(updateState.download_progress.verified_sha256 ||
+                        updateState.download_progress.verified_signature) && (
+                        <Badge variant="success">安全校验已通过</Badge>
+                      )}
+                    </div>
+                    <Button size="sm" disabled={updateBusy} onClick={() => void handleInstallUpdate()}>
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      立即安装并重启
+                    </Button>
+                  </div>
+                )}
+
+                {updateState.status === "waiting_idle" && (
+                  <div className="flex items-center gap-2.5 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>
+                      当前有 {updateState.active_blocking_jobs.length} 个投稿进行中，完成后将自动安装。
+                    </span>
+                  </div>
+                )}
+
+                {updateState.status === "installing" && (
+                  <div className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-200">
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                    <span>正在启动安装器，软件即将重启…</span>
+                  </div>
+                )}
+
+                {updateState.status === "error" && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50/70 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle className="h-4 w-4 shrink-0" />
+                      <span>{friendlyUpdateError(updateState.last_error)}</span>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={updateBusy}
+                      onClick={() => void handleCheckUpdates()}
+                    >
+                      重试
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </Card>
+
+          <Card className="overflow-hidden">
+            <CardHeader className="border-b border-border/70 px-5 py-3.5">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <ShieldCheck className="h-4 w-4 text-muted-foreground" />
+                隐私与免责声明
               </CardTitle>
-              <CardDescription>
-                版本 v{manifest?.adapter_version ?? "0.1.0"} · 浏览器自动驱动：
-                {storage?.patchright_installed ? "已安装" : "未安装（试跑模式可用）"} · 发布执行引擎：
-                {storage?.upstream_sau_installed
-                  ? `已连接（${storage.upstream_sau_bin ?? "sau"}）`
-                  : "未检测到本地 sau 命令（可设置 SAU_UPSTREAM_BIN）"}
-              </CardDescription>
             </CardHeader>
-            <CardContent className="flex flex-wrap gap-2">
-              {manifest &&
-                Object.entries(manifest.platforms).map(([key, info]) => (
-                  <Badge key={key} variant="outline">
-                    {info.display_name}
-                  </Badge>
-                ))}
+            <CardContent className="divide-y divide-border p-0 text-xs leading-relaxed">
+              {DISCLAIMER_ITEMS.map((item) => (
+                <div key={item.title} className="px-5 py-3">
+                  <div className="text-sm font-medium text-foreground">{item.title}</div>
+                  <p className="mt-0.5 text-muted-foreground">{item.body}</p>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card className="overflow-hidden">
+            <CardHeader className="border-b border-border/70 px-5 py-3.5">
+              <CardTitle className="text-base">相关链接</CardTitle>
+            </CardHeader>
+            <CardContent className="divide-y divide-border p-0">
+              {[
+                {
+                  label: "平台状态页",
+                  url: telemetryState?.status_page_url ?? DEFAULT_STATUS_PAGE_URL,
+                },
+                {
+                  label: "项目主页",
+                  url: `https://github.com/${updateState?.github_repo ?? "makergain-labs/social-auto-upload-desktop"}`,
+                },
+                {
+                  label: "更新日志",
+                  url: `https://github.com/${updateState?.github_repo ?? "makergain-labs/social-auto-upload-desktop"}/releases`,
+                },
+                {
+                  label: "问题反馈",
+                  url: `https://github.com/${updateState?.github_repo ?? "makergain-labs/social-auto-upload-desktop"}/issues`,
+                },
+              ].map((item) => (
+                <a
+                  key={item.url}
+                  href={item.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center justify-between px-5 py-3 text-sm transition-colors hover:bg-muted/50"
+                >
+                  <span>{item.label}</span>
+                  <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
+                </a>
+              ))}
             </CardContent>
           </Card>
         </div>
+      )}
+
+      {tab === "advanced" && (
+        <AiConnectSection storage={storage} manifest={manifest} onNotice={showNotice} />
       )}
     </div>
   );

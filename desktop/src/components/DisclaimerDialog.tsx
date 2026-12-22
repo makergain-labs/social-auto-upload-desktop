@@ -6,16 +6,16 @@ export const DISCLAIMER_STORAGE_KEY = "sau_desktop_disclaimer_ack_v1";
 
 export const DISCLAIMER_ITEMS: Array<{ title: string; body: string }> = [
   {
-    title: "1. 工具定位",
-    body: "撒豆自动投稿 为社区开源的多平台内容发布辅助工具（MIT 协议），仅用于帮助创作者管理自己合法拥有的账号与原创内容，不提供任何批量营销、代发或绕过平台验证的能力。",
+    title: "1. 工具用途",
+    body: "用于把你的原创内容同步发到自己的各平台账号，不支持批量营销或绕过平台验证。",
   },
   {
     title: "2. 隐私与本地安全",
-    body: "你的账号登录状态、浏览器环境、稿件记录及运行日志均仅保存在你自己的电脑本地，绝不上传至任何第三方服务器。日志仅保留最近 7 天，导出诊断包时自动隐藏敏感信息。",
+    body: "账号登录态、稿件与日志仅保存在你的电脑本地，绝不上传。平台状态仅公开只读查看，匿名共享默认关闭。",
   },
   {
-    title: "3. 合规与风险自担",
-    body: "各内容平台的规则与风控策略可能随时调整。使用前请遵守所在平台的服务条款与当地法律法规；因违规内容、高频操作或平台规则变化导致的限流、封禁等风险由使用者自行承担。",
+    title: "3. 合规提醒",
+    body: "请遵守各平台规则与法律法规；因违规内容或平台风控导致的限流、封禁等风险需自行承担。",
   },
 ];
 
@@ -34,8 +34,9 @@ export function DisclaimerDialog({
     <Dialog
       open={open}
       onClose={requireAck ? () => {} : onClose}
+      hideCloseButton={requireAck}
       title="免责声明与隐私承诺"
-      description="首次使用前请花 10 秒钟了解本工具的定位与安全边界。"
+      description="首次使用前，花 5 秒了解一下使用边界。"
     >
       <div className="space-y-3 text-xs leading-relaxed">
         {DISCLAIMER_ITEMS.map((item) => (

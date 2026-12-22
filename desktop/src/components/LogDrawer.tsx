@@ -1,19 +1,44 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Download, Terminal, X } from "lucide-react";
+import { Download, ExternalLink, Loader2, Sparkles, Terminal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { sauApi, type JobLogEntry, type PublishJob } from "@/lib/api";
+import { formatLogMessage } from "@/lib/logFormat";
+import {
+  buildGithubIssueUrl,
+  sauApi,
+  type JobLogEntry,
+  type PublishJob,
+  type TelemetryStateResponse,
+} from "@/lib/api";
+
+function formatBeijingTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleString("zh-CN", {
+      timeZone: "Asia/Shanghai",
+      hour12: false,
+    });
+  } catch {
+    return iso;
+  }
+}
 
 export function LogDrawer({
   job,
   onClose,
+  telemetryState,
+  onTelemetryStateChange,
 }: {
   job: PublishJob | null;
   onClose: () => void;
+  telemetryState?: TelemetryStateResponse | null;
+  onTelemetryStateChange?: (next: TelemetryStateResponse) => void;
 }) {
   const [logs, setLogs] = useState<JobLogEntry[]>([]);
   const [loading, setLoading] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const [reportMsg, setReportMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!job) return;
@@ -74,9 +99,24 @@ export function LogDrawer({
                 </div>
               </div>
               <div className="flex items-center gap-2">
+                {(job.status === "failed" || job.status === "unknown") && (
+                  <a
+                    href={buildGithubIssueUrl({
+                      platform: job.platform,
+                      errorCode: job.error_code,
+                    })}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                    title="打开反馈页面"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    反馈 Issue
+                  </a>
+                )}
                 <Button variant="outline" size="sm" onClick={handleExportDiagnostic}>
                   <Download className="h-3.5 w-3.5" />
-                  脱敏诊断包
+                  导出诊断
                 </Button>
                 <Button variant="ghost" size="icon" onClick={onClose}>
                   <X className="h-4 w-4" />
@@ -84,6 +124,41 @@ export function LogDrawer({
               </div>
             </div>
             <div className="flex-1 overflow-y-auto bg-surface-subtle/60 p-4 font-mono text-xs">
+              {job.status === "failed" &&
+                job.error_code === "engine_bug" &&
+                telemetryState &&
+                !telemetryState.settings.share_anonymous_telemetry && (
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3 py-2 font-sans text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-100">
+                    <span className="flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      遇到平台发布异常？上报此问题帮助我们更快修复。
+                    </span>
+                    <Button
+                      size="sm"
+                      disabled={reporting}
+                      onClick={async () => {
+                        setReporting(true);
+                        try {
+                          const res = await sauApi.reportJobTelemetry(job.id, true);
+                          onTelemetryStateChange?.(res.state);
+                          setReportMsg("已上报本次异常，感谢反馈！");
+                        } catch (err) {
+                          setReportMsg(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setReporting(false);
+                        }
+                      }}
+                    >
+                      {reporting && <Loader2 className="h-3 w-3 animate-spin" />}
+                      开启共建并上报此异常
+                    </Button>
+                  </div>
+                )}
+              {reportMsg && (
+                <div className="mb-3 rounded-lg border border-border bg-card px-3 py-2 font-sans text-xs text-foreground">
+                  {reportMsg}
+                </div>
+              )}
               {loading ? (
                 <div className="text-muted-foreground">正在加载日志...</div>
               ) : logs.length === 0 ? (
@@ -96,11 +171,11 @@ export function LogDrawer({
                       className="rounded-lg border border-border/70 bg-card px-3 py-2"
                     >
                       <div className="mb-1 flex items-center justify-between text-[10px] text-muted-foreground">
-                        <span>{entry.ts}</span>
+                        <span>{formatBeijingTime(entry.ts)}</span>
                         <span className="uppercase">{entry.level}</span>
                       </div>
                       <div className="whitespace-pre-wrap break-words leading-relaxed text-foreground">
-                        {entry.message}
+                        {formatLogMessage(entry.message)}
                       </div>
                     </div>
                   ))}

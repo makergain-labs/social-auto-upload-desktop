@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { AlertTriangle, CalendarClock, Clock, Zap } from "lucide-react";
+import { DateTimePicker } from "@/components/ui/date-time-picker";
 import { Switch } from "@/components/ui/switch";
 import { TabsBar } from "@/components/ui/tabs";
 import type { PlatformPolicyItem } from "@/lib/api";
@@ -8,43 +9,56 @@ export type PublishMode = "automatic" | "scheduled" | "manual";
 
 const SCHEDULE_MEMORY_KEY = "sau_desktop_last_schedule_v1";
 
-const beijingFormatter = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Asia/Shanghai",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
 
-export function toBeijingParts(iso: string | null): { date: string; hour: string; minute: string } {
+export function toLocalParts(iso: string | null): { date: string; hour: string; minute: string } {
   const target = iso ? new Date(iso) : new Date(Date.now() + 2 * 3600_000 + 5 * 60_000);
   const safe = Number.isNaN(target.getTime()) ? new Date(Date.now() + 2 * 3600_000) : target;
-  const parts = Object.fromEntries(
-    beijingFormatter.formatToParts(safe).map((p) => [p.type, p.value]),
-  );
   return {
-    date: `${parts.year}-${parts.month}-${parts.day}`,
-    hour: parts.hour ?? "18",
-    minute: parts.minute ?? "00",
+    date: `${safe.getFullYear()}-${pad2(safe.getMonth() + 1)}-${pad2(safe.getDate())}`,
+    hour: pad2(safe.getHours()),
+    minute: pad2(safe.getMinutes()),
   };
 }
 
-export function fromBeijingParts(date: string, hour: string, minute: string): string | null {
+export function fromLocalParts(date: string, hour: string, minute: string): string | null {
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-  const hh = hour.padStart(2, "0");
-  const mm = minute.padStart(2, "0");
-  const d = new Date(`${date}T${hh}:${mm}:00+08:00`);
-  if (Number.isNaN(d.getTime())) return null;
+  const [year, month, day] = date.split("-").map(Number);
+  const hh = Number.parseInt(hour, 10);
+  const mm = Number.parseInt(minute, 10);
+  if (
+    Number.isNaN(hh) ||
+    Number.isNaN(mm) ||
+    hh < 0 ||
+    hh > 23 ||
+    mm < 0 ||
+    mm > 59
+  ) {
+    return null;
+  }
+  const d = new Date(year, month - 1, day, hh, mm, 0, 0);
+  if (
+    Number.isNaN(d.getTime()) ||
+    d.getFullYear() !== year ||
+    d.getMonth() !== month - 1 ||
+    d.getDate() !== day
+  ) {
+    return null;
+  }
   return d.toISOString();
 }
 
-export function formatBeijingDisplay(iso: string | null): string {
+export function formatLocalDisplay(iso: string | null): string {
   if (!iso) return "未设置时间";
-  const { date, hour, minute } = toBeijingParts(iso);
-  return `${date} ${hour}:${minute}（北京时间）`;
+  const { date, hour, minute } = toLocalParts(iso);
+  return `${date} ${hour}:${minute}`;
 }
+
+export const toBeijingParts = toLocalParts;
+export const fromBeijingParts = fromLocalParts;
+export const formatBeijingDisplay = formatLocalDisplay;
 
 export function saveLastScheduleTime(iso: string): void {
   try {
@@ -60,9 +74,9 @@ export function readDefaultScheduleIso(minLeadSeconds = 7200): string {
   try {
     const saved = localStorage.getItem(SCHEDULE_MEMORY_KEY);
     if (saved) {
-      const { hour, minute } = toBeijingParts(saved);
-      const today = toBeijingParts(new Date(nowMs).toISOString()).date;
-      const candidate = fromBeijingParts(today, hour, minute);
+      const { hour, minute } = toLocalParts(saved);
+      const today = toLocalParts(new Date(nowMs).toISOString()).date;
+      const candidate = fromLocalParts(today, hour, minute);
       if (candidate && new Date(candidate).getTime() >= minMs) {
         return candidate;
       }
@@ -80,18 +94,20 @@ interface QuickPreset {
 }
 
 function buildQuickPresets(): QuickPreset[] {
-  const nowMs = Date.now();
-  const today = toBeijingParts(new Date(nowMs).toISOString()).date;
-  const tomorrow = toBeijingParts(new Date(nowMs + 86400_000).toISOString()).date;
+  const now = new Date();
+  const nowMs = now.getTime();
+  const today = toLocalParts(now.toISOString()).date;
+  const tomorrowDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const tomorrow = `${tomorrowDate.getFullYear()}-${pad2(tomorrowDate.getMonth() + 1)}-${pad2(tomorrowDate.getDate())}`;
   const inTwoHours = new Date(Math.ceil((nowMs + 2 * 3600_000 + 60_000) / (5 * 60_000)) * (5 * 60_000));
 
   const candidates: Array<{ label: string; iso: string | null }> = [
     { label: "2 小时后", iso: inTwoHours.toISOString() },
-    { label: "今天 18:00", iso: fromBeijingParts(today, "18", "00") },
-    { label: "今天 20:00", iso: fromBeijingParts(today, "20", "00") },
-    { label: "明天 08:00", iso: fromBeijingParts(tomorrow, "08", "00") },
-    { label: "明天 12:00", iso: fromBeijingParts(tomorrow, "12", "00") },
-    { label: "明天 18:00", iso: fromBeijingParts(tomorrow, "18", "00") },
+    { label: "今天 18:00", iso: fromLocalParts(today, "18", "00") },
+    { label: "今天 20:00", iso: fromLocalParts(today, "20", "00") },
+    { label: "明天 08:00", iso: fromLocalParts(tomorrow, "08", "00") },
+    { label: "明天 12:00", iso: fromLocalParts(tomorrow, "12", "00") },
+    { label: "明天 18:00", iso: fromLocalParts(tomorrow, "18", "00") },
   ];
 
   return candidates.filter(
@@ -109,7 +125,7 @@ function checkScheduleIssues(
   const deltaSec = (targetMs - Date.now()) / 1000;
   if (deltaSec <= 0) return ["发布时间必须晚于当前时间"];
   const issues: string[] = [];
-  const { minute } = toBeijingParts(iso);
+  const { minute } = toLocalParts(iso);
   const minuteNum = Number(minute);
   for (const plat of selectedPlatforms) {
     const p = policies[plat];
@@ -131,60 +147,32 @@ function checkScheduleIssues(
   return Array.from(new Set(issues));
 }
 
-const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0"));
-const MINUTES_1 = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, "0"));
-const MINUTES_5 = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0"));
-
 function DateTimeRow({
   value,
   onChange,
   step5,
+  size = "md",
 }: {
   value: string | null;
   onChange: (nextIso: string | null) => void;
   step5: boolean;
+  size?: "sm" | "md";
 }) {
-  const parts = toBeijingParts(value);
-  const minutes = step5 ? MINUTES_5 : MINUTES_1;
+  const parts = toLocalParts(value);
   const snappedMinute =
     step5 && Number(parts.minute) % 5 !== 0
       ? String(Math.floor(Number(parts.minute) / 5) * 5).padStart(2, "0")
       : parts.minute;
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <input
-        type="date"
-        value={parts.date}
-        onChange={(e) => onChange(fromBeijingParts(e.target.value, parts.hour, snappedMinute))}
-        className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-      />
-      <select
-        value={parts.hour}
-        onChange={(e) => onChange(fromBeijingParts(parts.date, e.target.value, snappedMinute))}
-        className="h-9 rounded-md border border-input bg-background px-2.5 text-sm shadow-2xs"
-        aria-label="小时"
-      >
-        {HOURS.map((h) => (
-          <option key={h} value={h}>
-            {h} 时
-          </option>
-        ))}
-      </select>
-      <select
-        value={snappedMinute}
-        onChange={(e) => onChange(fromBeijingParts(parts.date, parts.hour, e.target.value))}
-        className="h-9 rounded-md border border-input bg-background px-2.5 text-sm shadow-2xs"
-        aria-label="分钟"
-      >
-        {minutes.map((m) => (
-          <option key={m} value={m}>
-            {m} 分
-          </option>
-        ))}
-      </select>
-      <span className="text-xs text-muted-foreground">北京时间</span>
-    </div>
+    <DateTimePicker
+      date={parts.date}
+      hour={parts.hour}
+      minute={snappedMinute}
+      step5={step5}
+      size={size}
+      onChange={({ date, hour, minute }) => onChange(fromLocalParts(date, hour, minute))}
+    />
   );
 }
 
@@ -195,6 +183,7 @@ export function SchedulePicker({
   onScheduledAtChange,
   selectedPlatforms,
   policies,
+  hideModeTabs = false,
 }: {
   mode: PublishMode;
   onModeChange: (mode: PublishMode) => void;
@@ -202,6 +191,7 @@ export function SchedulePicker({
   onScheduledAtChange: (iso: string | null) => void;
   selectedPlatforms: string[];
   policies: Record<string, PlatformPolicyItem>;
+  hideModeTabs?: boolean;
 }) {
   const presets = useMemo(() => buildQuickPresets(), []);
   const needStep5 = selectedPlatforms.some((p) => policies[p]?.schedule_minute_step === 5);
@@ -229,18 +219,20 @@ export function SchedulePicker({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs font-medium">
           <CalendarClock className="h-4 w-4 text-muted-foreground" />
-          <span>发布方式与时间</span>
+          <span>{hideModeTabs ? "选择定时发布时间" : "发布方式与时间"}</span>
         </div>
-        <TabsBar
-          layoutId="publish-mode-tab"
-          value={mode}
-          onChange={handleModeChange}
-          options={[
-            { value: "automatic", label: "立即发布" },
-            { value: "scheduled", label: "定时发布" },
-            { value: "manual", label: "仅填表手动发" },
-          ]}
-        />
+        {!hideModeTabs && (
+          <TabsBar
+            layoutId="publish-mode-tab"
+            value={mode}
+            onChange={handleModeChange}
+            options={[
+              { value: "automatic", label: "立即发布" },
+              { value: "scheduled", label: "定时发布" },
+              { value: "manual", label: "仅填表手动发" },
+            ]}
+          />
+        )}
       </div>
 
       {mode === "automatic" && (
@@ -285,8 +277,21 @@ export function SchedulePicker({
             })}
           </div>
 
-          <div className="text-[11px] text-muted-foreground">
-            现在上传并设定排期，到点自动发布；在右侧「目标账号」里可为单个账号单独调整时间。
+          <div className="text-xs text-muted-foreground">
+            {(() => {
+              const platformList = selectedPlatforms.filter((p) => policies[p]?.supports_platform_schedule);
+              const localList = selectedPlatforms.filter((p) => !policies[p]?.supports_platform_schedule);
+              if (platformList.length > 0 && localList.length === 0) {
+                return "所选平台支持原生定时：提交后立即上传到平台排期，拿到平台确认后即可关闭电脑。";
+              }
+              if (localList.length > 0 && platformList.length === 0) {
+                return "所选平台将由本机到点开始上传，请保持电脑开机、联网且软件处于运行状态。";
+              }
+              if (platformList.length > 0 && localList.length > 0) {
+                return "已按平台能力自动区分：支持原生定时的平台立即上传排期，其余平台由本机到点上传（需保持软件运行）。";
+              }
+              return "选择目标账号后，会自动显示每个账号采用「平台提前排期」还是「本机到点上传」。";
+            })()}
           </div>
 
           {issues.length > 0 && (
@@ -317,12 +322,13 @@ export function AccountScheduleOverride({
     <div className="mt-2 space-y-2 border-t border-border/60 pt-2">
       <div className="flex items-center justify-between text-[11px]">
         <span className="text-muted-foreground">
-          {isCustom ? "单独时间" : `跟随统一：${common ? formatBeijingDisplay(common).replace("（北京时间）", "") : "未设置"}`}
+          {isCustom ? "单独时间" : `跟随统一：${common ? formatLocalDisplay(common) : "未设置"}`}
         </span>
         <div className="flex items-center gap-1.5">
           <span className="text-[10px] text-muted-foreground">单独设</span>
           <Switch
             checked={isCustom}
+            aria-label="为该账号单独设置发布时间"
             onCheckedChange={(checked) => onChange(checked ? common || readDefaultScheduleIso() : undefined)}
           />
         </div>
@@ -332,6 +338,7 @@ export function AccountScheduleOverride({
           value={override}
           onChange={(iso) => onChange(iso ?? undefined)}
           step5={step5}
+          size="sm"
         />
       )}
     </div>

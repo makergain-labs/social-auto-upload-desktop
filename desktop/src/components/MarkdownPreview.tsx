@@ -1,13 +1,28 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-export type ArticleTheme = "modern" | "grace" | "simple" | "plain";
+export type ArticleTheme =
+  | "modern"
+  | "grace"
+  | "simple"
+  | "plain"
+  | "editorial"
+  | "finance"
+  | "jade";
 
-export const ARTICLE_THEMES: Array<{ key: ArticleTheme; label: string; hint: string }> = [
+export const ARTICLE_THEMES: Array<{
+  key: ArticleTheme;
+  label: string;
+  hint: string;
+  contributorOnly?: boolean;
+}> = [
   { key: "modern", label: "现代", hint: "醒目标题与色块引用" },
   { key: "grace", label: "优雅", hint: "衬线感阅读排版" },
   { key: "simple", label: "简约", hint: "克制留白与细分割线" },
   { key: "plain", label: "素雅", hint: "接近原生纯文稿" },
+  { key: "editorial", label: "杂志", hint: "共建者专属 · 极简报刊与深红强调", contributorOnly: true },
+  { key: "finance", label: "研报", hint: "共建者专属 · 财经深蓝数据排版", contributorOnly: true },
+  { key: "jade", label: "青豆", hint: "共建者专属 · 翡翠清透科技风", contributorOnly: true },
 ];
 
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
@@ -83,6 +98,9 @@ export function MarkdownPreview({
     theme === "grace" && "font-serif tracking-[0.01em]",
     theme === "simple" && "space-y-2.5 leading-6",
     theme === "plain" && "space-y-2 bg-surface-subtle/40 leading-6",
+    theme === "editorial" && "font-serif tracking-[0.015em] leading-8 border-t-2 border-t-rose-900/80 dark:border-t-rose-400/70",
+    theme === "finance" && "tabular-nums leading-7 border-t-2 border-t-blue-900 dark:border-t-blue-400",
+    theme === "jade" && "leading-7 border-t-2 border-t-emerald-600 dark:border-t-emerald-400",
   );
 
   const headingAccent =
@@ -92,14 +110,26 @@ export function MarkdownPreview({
         ? "border-b border-border/80 pb-1.5"
         : theme === "simple"
           ? "border-b border-dashed border-border pb-1"
-          : "";
+          : theme === "editorial"
+            ? "border-b border-border pb-1.5 text-rose-950 dark:text-rose-200"
+            : theme === "finance"
+              ? "border-l-4 border-blue-900 pl-3 text-blue-950 dark:border-blue-400 dark:text-blue-200"
+              : theme === "jade"
+                ? "border-l-4 border-emerald-600 pl-3 text-emerald-950 dark:border-emerald-400 dark:text-emerald-200"
+                : "";
 
   const quoteStyle =
     theme === "modern"
       ? "border-l-4 border-[var(--brand)]/70 bg-[var(--brand)]/5 px-3.5 py-2 text-muted-foreground rounded-r-md"
       : theme === "grace"
         ? "border-l-2 border-amber-500/70 bg-amber-50/40 px-3.5 py-2 italic text-muted-foreground dark:bg-amber-950/20"
-        : "border-l-2 border-border pl-3 text-muted-foreground";
+        : theme === "editorial"
+          ? "border-l-3 border-rose-800/80 bg-rose-50/60 px-3.5 py-2 italic text-rose-950/80 dark:border-rose-400/70 dark:bg-rose-950/25 dark:text-rose-100/90"
+          : theme === "finance"
+            ? "border-l-3 border-slate-700 bg-slate-100/80 px-3.5 py-2 text-slate-800 rounded-r-sm dark:border-blue-400 dark:bg-slate-900/60 dark:text-slate-200"
+            : theme === "jade"
+              ? "border-l-3 border-emerald-500 bg-emerald-50/70 px-3.5 py-2 text-emerald-950 rounded-r-md dark:border-emerald-400 dark:bg-emerald-950/30 dark:text-emerald-100"
+              : "border-l-2 border-border pl-3 text-muted-foreground";
 
   if (!content.trim() && !title?.trim()) {
     return (

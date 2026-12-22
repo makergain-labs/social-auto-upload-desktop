@@ -5,6 +5,7 @@ export interface TabOption {
   value: string;
   label: string;
   count?: number;
+  dot?: boolean;
 }
 
 export function TabsBar({
@@ -48,6 +49,9 @@ export function TabsBar({
             )}
             <span className="relative z-10 inline-flex items-center gap-1.5">
               {opt.label}
+              {opt.dot && (
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+              )}
               {typeof opt.count === "number" && (
                 <span className="rounded-full bg-muted px-1.5 py-0 text-[10px] text-muted-foreground">
                   {opt.count}

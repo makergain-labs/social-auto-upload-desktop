@@ -1,136 +1,433 @@
 import { motion } from "framer-motion";
 import {
-  LayoutDashboard,
+  FileEdit,
+  Home,
+  Layers,
+  ListTodo,
   Moon,
-  PlusSquare,
-  ScrollText,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
   Settings,
-  ShieldCheck,
   Sun,
   Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { BrandLogo } from "@/components/BrandLogo";
-import type { HealthInfo } from "@/lib/api";
+import { BrandLogo, type BrandLogoMood } from "@/components/BrandLogo";
+import {
+  FontScalePopover,
+  type UiFontScalePreset,
+} from "@/components/FontScalePopover";
+import type { HealthInfo, TelemetryStateResponse } from "@/lib/api";
 
-export type NavKey = "dashboard" | "publish" | "accounts" | "logs" | "settings";
+export type NavKey =
+  | "dashboard"
+  | "publish"
+  | "batch"
+  | "drafts"
+  | "logs"
+  | "accounts"
+  | "settings";
 
-const NAV_ITEMS: Array<{ key: NavKey; label: string; icon: typeof LayoutDashboard }> = [
-  { key: "dashboard", label: "发布看板", icon: LayoutDashboard },
-  { key: "publish", label: "新建投稿", icon: PlusSquare },
+const PRIMARY_NAV_ITEMS: Array<{ key: NavKey; label: string; icon: typeof Home }> = [
+  { key: "dashboard", label: "工作台", icon: Home },
+  { key: "drafts", label: "草稿箱", icon: FileEdit },
+  { key: "logs", label: "任务中心", icon: ListTodo },
+];
+
+const MANAGE_NAV_ITEMS: Array<{ key: NavKey; label: string; icon: typeof Home }> = [
   { key: "accounts", label: "账号与分组", icon: Users },
-  { key: "logs", label: "日志中心", icon: ScrollText },
-  { key: "settings", label: "设置", icon: Settings },
 ];
 
 export function Sidebar({
   active,
   onSelect,
+  onOpenAttentionLogs,
   health,
   sseConnected,
   dark,
   onToggleTheme,
-  onOpenDisclaimer,
+  collapsed,
+  onToggleCollapse,
+  draftCount = 0,
+  attentionCount = 0,
+  expiredAccountCount = 0,
+  hasUpdateAvailable = false,
+  publishingCount = 0,
+  publishBurstKey = 0,
+  logoMood = "idle",
+  fontScalePreset = "auto",
+  onSelectFontScale,
 }: {
   active: NavKey;
   onSelect: (key: NavKey) => void;
+  onOpenAttentionLogs?: () => void;
   health: HealthInfo | null;
   sseConnected: boolean;
   dark: boolean;
   onToggleTheme: () => void;
-  onOpenDisclaimer: () => void;
+  onOpenDisclaimer?: () => void;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  draftCount?: number;
+  attentionCount?: number;
+  expiredAccountCount?: number;
+  hasUpdateAvailable?: boolean;
+  publishingCount?: number;
+  publishBurstKey?: number;
+  logoMood?: BrandLogoMood;
+  telemetryState?: TelemetryStateResponse | null;
+  fontScalePreset?: UiFontScalePreset;
+  onSelectFontScale?: (preset: UiFontScalePreset) => void;
 }) {
-  return (
-    <aside className="flex h-screen w-60 shrink-0 flex-col border-r border-border bg-surface-subtle/70 px-3 py-4 backdrop-blur-sm">
-      {/* Brand mark */}
-      <div className="mb-6 flex items-center justify-between px-2">
-        <div className="flex items-center gap-2.5">
-          <BrandLogo size={34} animated />
-          <div className="leading-tight">
-            <div className="text-sm font-semibold tracking-tight">撒豆自动投稿</div>
-            <div className="text-[11px] text-muted-foreground">本地多端发片台</div>
-          </div>
+  const brandTooltip =
+    logoMood === "publishing"
+      ? `正在撒豆投稿（${publishingCount} 个任务进行中）`
+      : logoMood === "harvest"
+        ? "投稿完成，收获金豆！"
+        : "点击预览撒豆变金豆动效";
+  const browserStatusText = health
+    ? health.browser_detected
+      ? "浏览器已就绪"
+      : "未找到浏览器"
+    : "正在检测浏览器";
+  const statusTooltip = `${sseConnected ? "本机服务在线" : "正在连接服务"} · 本地运行 · ${browserStatusText}`;
+
+  const renderNavItem = ({ key, label, icon: Icon }: { key: NavKey; label: string; icon: typeof Home }) => {
+    const isActive = active === key;
+    const showDraftBadge = key === "drafts" && draftCount > 0;
+    const showAttentionBadge = key === "logs" && attentionCount > 0;
+    const showExpiredDot = key === "accounts" && expiredAccountCount > 0;
+    const showUpdateDot = key === "settings" && hasUpdateAvailable;
+
+    if (key === "logs" && showAttentionBadge && !collapsed) {
+      return (
+        <div
+          key={key}
+          className={cn(
+            "relative flex w-full items-center rounded-lg pr-2 transition-colors",
+            isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {isActive && (
+            <motion.span
+              layoutId="sidebar-active-pill"
+              transition={{ type: "spring", stiffness: 450, damping: 34 }}
+              className="pointer-events-none absolute inset-0 rounded-lg border border-border bg-card shadow-2xs"
+            />
+          )}
+          <button
+            type="button"
+            onClick={() => onSelect(key)}
+            aria-current={isActive ? "page" : undefined}
+            className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-2 pl-3 pr-1.5 text-sm font-medium text-inherit"
+          >
+            <Icon className="h-4 w-4 shrink-0" />
+            <span className="flex-1 truncate text-left">{label}</span>
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onOpenAttentionLogs) {
+                onOpenAttentionLogs();
+              } else {
+                onSelect("logs");
+              }
+            }}
+            title={`查看 ${attentionCount} 个待处理异常任务`}
+            aria-label={`查看 ${attentionCount} 个待处理异常任务`}
+            className="relative z-10 shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums leading-none text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
+          >
+            {attentionCount}
+          </button>
         </div>
+      );
+    }
+
+    return (
+      <button
+        key={key}
+        type="button"
+        onClick={() => onSelect(key)}
+        title={
+          collapsed
+            ? showAttentionBadge
+              ? `${label}（${attentionCount} 个待处理）`
+              : showExpiredDot
+                ? `${label}（${expiredAccountCount} 个账号需重登）`
+                : label
+            : undefined
+        }
+        aria-current={isActive ? "page" : undefined}
+        className={cn(
+          "relative flex w-full items-center rounded-lg py-2 text-sm font-medium transition-colors",
+          collapsed ? "justify-center px-2" : "gap-2.5 px-3",
+          isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        {isActive && (
+          <motion.span
+            layoutId="sidebar-active-pill"
+            transition={{ type: "spring", stiffness: 450, damping: 34 }}
+            className="pointer-events-none absolute inset-0 rounded-lg border border-border bg-card shadow-2xs"
+          />
+        )}
+        <Icon className="relative z-10 h-4 w-4 shrink-0" />
+        {!collapsed && <span className="relative z-10 flex-1 truncate text-left">{label}</span>}
+        {showDraftBadge && !collapsed && (
+          <span className="relative z-10 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold tabular-nums leading-none text-muted-foreground">
+            {draftCount}
+          </span>
+        )}
+        {showDraftBadge && collapsed && (
+          <span className="pointer-events-none absolute right-1.5 top-1.5 z-10 h-2 w-2 rounded-full bg-muted-foreground/60" />
+        )}
+        {showAttentionBadge && collapsed && (
+          <span className="pointer-events-none absolute right-1.5 top-1.5 z-10 h-2 w-2 rounded-full bg-amber-500" />
+        )}
+        {showExpiredDot && !collapsed && (
+          <span
+            title={`${expiredAccountCount} 个账号需要重新登录`}
+            className="relative z-10 h-2 w-2 shrink-0 rounded-full bg-amber-500"
+          />
+        )}
+        {showExpiredDot && collapsed && (
+          <span
+            title={`${expiredAccountCount} 个账号需要重新登录`}
+            className="pointer-events-none absolute right-1.5 top-1.5 z-10 h-2 w-2 rounded-full bg-amber-500"
+          />
+        )}
+        {showUpdateDot && !collapsed && (
+          <span
+            title="发现新版本"
+            className="relative z-10 h-2 w-2 shrink-0 rounded-full bg-emerald-500"
+          />
+        )}
+        {showUpdateDot && collapsed && (
+          <span
+            title="发现新版本"
+            className="pointer-events-none absolute right-1.5 top-1.5 z-10 h-2 w-2 rounded-full bg-emerald-500"
+          />
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <aside
+      className={cn(
+        "sticky top-0 z-30 flex h-screen shrink-0 flex-col border-r border-border bg-surface-subtle/75 py-4 backdrop-blur-sm transition-all duration-200",
+        collapsed ? "w-[68px] px-2" : "w-56 px-3",
+      )}
+    >
+      {/* Brand mark + top collapse toggle */}
+      {!collapsed ? (
+        <div className="mb-4 flex items-center justify-between gap-1.5 px-1">
+          <div className="flex min-w-0 items-center gap-2.5 overflow-visible" title={brandTooltip}>
+            <BrandLogo
+              size={34}
+              animated
+              mood={logoMood}
+              burstKey={publishBurstKey}
+              interactivePreview
+            />
+            <div className="min-w-0 leading-tight">
+              <div className="truncate text-sm font-semibold tracking-tight">撒豆自动投稿</div>
+              <div
+                className={cn(
+                  "truncate text-[11px] transition-colors",
+                  logoMood === "publishing"
+                    ? "font-medium text-emerald-600 dark:text-emerald-400"
+                    : logoMood === "harvest"
+                      ? "font-medium text-amber-600 dark:text-amber-400"
+                      : "text-muted-foreground",
+                )}
+              >
+                {logoMood === "publishing"
+                  ? `正在撒豆投稿 · ${publishingCount}`
+                  : logoMood === "harvest"
+                    ? "投稿完成 · 收获金豆"
+                    : "本地多端发片台"}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            aria-label="收起侧边栏"
+            title="收起侧边栏"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+          >
+            <PanelLeftClose className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : (
+        <div className="mb-4 flex flex-col items-center gap-2">
+          <div className="flex items-center justify-center overflow-visible" title={brandTooltip}>
+            <BrandLogo
+              size={34}
+              animated
+              mood={logoMood}
+              burstKey={publishBurstKey}
+              interactivePreview
+            />
+          </div>
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            aria-label="展开侧边栏"
+            title="展开侧边栏"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+          >
+            <PanelLeftOpen className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Creation CTA Zone: 1 primary + 1 secondary */}
+      <div className={cn("space-y-1.5", collapsed && "flex flex-col items-center")}>
         <button
           type="button"
-          onClick={onToggleTheme}
-          title={dark ? "切换浅色模式" : "切换深色模式"}
-          className="flex h-7 w-7 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:text-foreground"
+          onClick={() => onSelect("publish")}
+          title={collapsed ? "新建投稿" : undefined}
+          aria-label="新建投稿"
+          aria-current={active === "publish" ? "page" : undefined}
+          className={cn(
+            "flex h-9 items-center justify-center gap-2 rounded-lg bg-primary text-sm font-medium text-primary-foreground shadow-xs transition-all hover:bg-primary/90",
+            collapsed ? "w-9" : "w-full px-3",
+            active === "publish" && "ring-2 ring-primary/30 ring-offset-1 ring-offset-background",
+          )}
         >
-          <motion.span
-            key={dark ? "sun" : "moon"}
-            initial={{ rotate: -45, opacity: 0, scale: 0.8 }}
-            animate={{ rotate: 0, opacity: 1, scale: 1 }}
-            transition={{ type: "spring", stiffness: 400, damping: 22 }}
-          >
-            {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          </motion.span>
+          <Plus className="h-4 w-4 shrink-0" />
+          {!collapsed && <span className="truncate">新建投稿</span>}
+        </button>
+        <button
+          type="button"
+          onClick={() => onSelect("batch")}
+          title={collapsed ? "批量投稿" : undefined}
+          aria-label="批量投稿"
+          aria-current={active === "batch" ? "page" : undefined}
+          className={cn(
+            "flex h-9 items-center justify-center gap-2 rounded-lg border text-sm font-medium transition-colors",
+            collapsed ? "w-9" : "w-full px-3",
+            active === "batch"
+              ? "border-primary/60 bg-primary/8 font-semibold text-foreground shadow-2xs"
+              : "border-border bg-card text-foreground hover:bg-muted/60",
+          )}
+        >
+          <Layers className="h-4 w-4 shrink-0" />
+          {!collapsed && <span className="truncate">批量投稿</span>}
         </button>
       </div>
 
+      <div className="my-3 border-t border-border/60" />
+
       {/* Navigation */}
-      <nav className="flex-1 space-y-1">
-        {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
-          const isActive = active === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => onSelect(key)}
-              className={cn(
-                "relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {isActive && (
-                <motion.span
-                  layoutId="sidebar-active-pill"
-                  transition={{ type: "spring", stiffness: 450, damping: 34 }}
-                  className="absolute inset-0 rounded-lg border border-border bg-card shadow-2xs"
-                />
-              )}
-              <Icon className="relative z-10 h-4 w-4 shrink-0" />
-              <span className="relative z-10">{label}</span>
-            </button>
-          );
-        })}
+      <nav className="flex-1 overflow-y-auto" aria-label="主导航">
+        <div className="space-y-1">
+          {PRIMARY_NAV_ITEMS.map(renderNavItem)}
+        </div>
+
+        <div className="my-3 border-t border-border/60" />
+
+        <div className="space-y-1">
+          {MANAGE_NAV_ITEMS.map(renderNavItem)}
+        </div>
       </nav>
 
-      {/* Bottom status + disclaimer link */}
-      <div className="mt-auto space-y-2">
-        <div className="rounded-xl border border-border bg-card p-3 text-xs">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 font-medium">
-              <span className="relative flex h-2 w-2">
-                {sseConnected && (
-                  <span className="pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
-                )}
-                <span
-                  className={cn(
-                    "relative inline-flex h-2 w-2 rounded-full",
-                    sseConnected ? "bg-emerald-500" : "bg-amber-500",
-                  )}
+      {/* Bottom pinned settings + utility controls + status */}
+      <div className="mt-auto space-y-2 border-t border-border/60 pt-2.5">
+        {renderNavItem({ key: "settings", label: "设置", icon: Settings })}
+
+        {!collapsed ? (
+          <>
+            {/* Utility bar */}
+            <div className="flex items-center justify-between gap-1 px-0.5">
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label={dark ? "切换浅色模式" : "切换深色模式"}
+                title={dark ? "切换浅色模式" : "切换深色模式"}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+              >
+                <motion.span
+                  key={dark ? "sun" : "moon"}
+                  initial={{ rotate: -45, opacity: 0, scale: 0.8 }}
+                  animate={{ rotate: 0, opacity: 1, scale: 1 }}
+                  transition={{ type: "spring", stiffness: 400, damping: 22 }}
+                  className="flex items-center justify-center"
+                >
+                  {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                </motion.span>
+                <span>{dark ? "浅色模式" : "深色模式"}</span>
+              </button>
+              {onSelectFontScale && (
+                <FontScalePopover
+                  value={fontScalePreset}
+                  onChange={onSelectFontScale}
                 />
-              </span>
-              <span>{sseConnected ? "本机服务在线" : "正在连接服务"}</span>
+              )}
             </div>
-            <span className="text-[10px] text-muted-foreground">
-              {health ? `v${health.version}` : "..."}
-            </span>
+
+            {/* Status & version */}
+            <div className="flex items-center justify-between gap-1.5 px-2 text-[11px] text-muted-foreground">
+              <div className="flex min-w-0 items-center gap-1.5" title={statusTooltip}>
+                <span className="relative flex h-2 w-2 shrink-0">
+                  {sseConnected && (
+                    <span className="pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
+                  )}
+                  <span
+                    className={cn(
+                      "relative inline-flex h-2 w-2 rounded-full",
+                      sseConnected ? "bg-emerald-500" : "bg-amber-500",
+                    )}
+                  />
+                </span>
+                <span className="truncate text-foreground/80">
+                  {sseConnected ? "本机服务在线" : "正在连接服务"}
+                </span>
+              </div>
+              <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/80">
+                {health ? `v${health.version}` : "..."}
+              </span>
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-col items-center gap-1.5 pt-0.5">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={dark ? "切换浅色模式" : "切换深色模式"}
+              title={dark ? "切换浅色模式" : "切换深色模式"}
+              className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+            >
+              <motion.span
+                key={dark ? "sun" : "moon"}
+                initial={{ rotate: -45, opacity: 0, scale: 0.8 }}
+                animate={{ rotate: 0, opacity: 1, scale: 1 }}
+                transition={{ type: "spring", stiffness: 400, damping: 22 }}
+                className="flex items-center justify-center"
+              >
+                {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </motion.span>
+            </button>
+            {onSelectFontScale && (
+              <FontScalePopover
+                value={fontScalePreset}
+                onChange={onSelectFontScale}
+                collapsed
+              />
+            )}
+            <span
+              title={statusTooltip}
+              className={cn(
+                "h-2 w-2 rounded-full",
+                sseConnected ? "bg-emerald-500" : "bg-amber-500",
+              )}
+            />
           </div>
-          <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>本地数据安全</span>
-            <span>{health?.browser_detected ? "浏览器已就绪" : "未找到浏览器"}</span>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={onOpenDisclaimer}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-        >
-          <ShieldCheck className="h-3.5 w-3.5" />
-          <span>隐私与免责声明</span>
-        </button>
+        )}
       </div>
     </aside>
   );

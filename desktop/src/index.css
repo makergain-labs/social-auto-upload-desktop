@@ -7,6 +7,8 @@
 /* 撒豆自动投稿 (Sadou) Original "Studio Prism" Design System (built on shadcn/ui + OKLCH) */
 :root {
   --radius: 0.7rem;
+  --ui-font-scale: 1;
+  --ui-root-size: clamp(16px, calc(12.2px + 0.30vw), 20px);
   --background: oklch(0.986 0.003 260);
   --foreground: oklch(0.16 0.015 268);
   --card: oklch(1 0 0);
@@ -91,6 +93,9 @@
   * {
     @apply border-border outline-ring/50;
   }
+  html {
+    font-size: calc(var(--ui-root-size) * var(--ui-font-scale));
+  }
   body {
     @apply m-0 min-w-[360px] bg-background font-sans text-foreground antialiased;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
@@ -98,6 +103,20 @@
   button {
     cursor: pointer;
   }
+}
+
+/* Convert hardcoded px text utilities to rem so every label scales with window resolution */
+.text-\[9px\] {
+  font-size: 0.625rem;
+}
+.text-\[10px\] {
+  font-size: 0.6875rem;
+}
+.text-\[11px\] {
+  font-size: 0.725rem;
+}
+.text-\[15px\] {
+  font-size: 0.9375rem;
 }
 
 /* Signature SAU Studio backdrop: delicate radial prism glow + crisp hairline grid */
