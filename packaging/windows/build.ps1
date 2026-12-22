@@ -5,6 +5,8 @@
 #>
 param(
     [string]$Version = "0.1.0",
+    [int]$BuildNumber = -1,
+    [string]$BuiltAt = "",
     [string]$PythonArchive = "",
     [switch]$SkipFrontend
 )
@@ -45,12 +47,24 @@ if (-not $SkipFrontend) {
     Write-Host "==> [2/5] Skipping frontend build" -ForegroundColor DarkGray
 }
 
+$CleanVer = $Version.TrimStart('v', 'V')
+
 Write-Host "==> [3/5] Building Tauri v2 Windows binary" -ForegroundColor Cyan
+$TempTauriConfig = $null
 Push-Location $DesktopDir
 try {
-    npx --yes @tauri-apps/cli@2 build --no-bundle
+    $tauriArgs = @("--yes", "@tauri-apps/cli@2", "build", "--no-bundle")
+    if ($CleanVer -match '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+        $TempTauriConfig = Join-Path ([System.IO.Path]::GetTempPath()) ("sau-tauri-version-" + [guid]::NewGuid().ToString("N") + ".json")
+        @{ version = $CleanVer } | ConvertTo-Json | Set-Content -Path $TempTauriConfig -Encoding UTF8
+        $tauriArgs += @("--config", $TempTauriConfig)
+    }
+    npx @tauriArgs
     if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
 } finally {
+    if ($TempTauriConfig -and (Test-Path $TempTauriConfig)) {
+        Remove-Item $TempTauriConfig -Force -ErrorAction SilentlyContinue
+    }
     Pop-Location
 }
 
@@ -63,6 +77,34 @@ New-Item -ItemType Directory -Path (Join-Path $StageDir "resources") -Force | Ou
 Copy-Item $ExePath (Join-Path $StageDir "sau-desktop.exe") -Force
 Copy-Item $EmbeddedDir (Join-Path $StageDir "resources\embedded-python") -Recurse -Force
 Set-Content -Path (Join-Path $StageDir "VERSION") -Value $Version -Encoding ASCII
+@"
+@echo off
+set PYTHONNOUSERSITE=1
+"%~dp0resources\embedded-python\python.exe" -m sau_desktop.cli %*
+"@ | Set-Content -Path (Join-Path $StageDir "sau-desk.cmd") -Encoding ASCII
+@"
+@echo off
+set PYTHONNOUSERSITE=1
+"%~dp0resources\embedded-python\python.exe" -m sau_desktop.mcp_server %*
+"@ | Set-Content -Path (Join-Path $StageDir "sau-mcp.cmd") -Encoding ASCII
+
+if ($BuildNumber -lt 0) {
+    try {
+        $BuildNumber = [int]((& git -C $RepoRoot rev-list --count HEAD).Trim())
+    } catch {
+        $BuildNumber = 0
+    }
+}
+if (-not $BuiltAt) {
+    $BuiltAt = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+}
+$Channel = if ($CleanVer -like "*-*") { "beta" } else { "stable" }
+@{
+    version      = $CleanVer
+    build_number = $BuildNumber
+    built_at     = $BuiltAt
+    channel      = $Channel
+} | ConvertTo-Json | Set-Content -Path (Join-Path $StageDir "resources\embedded-python\build-meta.json") -Encoding UTF8
 
 # Ensure ChineseSimplified.isl is present in Unofficial for Inno Setup 6.x compatibility.
 $Iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue)?.Source

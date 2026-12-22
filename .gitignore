@@ -2,6 +2,8 @@
 target/
 src-tauri/target/
 src-tauri/gen/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
 
 # Node / Vite / Frontend
 node_modules/

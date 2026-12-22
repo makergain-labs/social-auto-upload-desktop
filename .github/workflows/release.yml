@@ -1,0 +1,281 @@
+name: Release Sadou Desktop (macOS Universal + Windows x64)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "SemVer version to release (e.g. 0.2.0 or 0.2.0-beta.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  resolve-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      channel: ${{ steps.ver.outputs.channel }}
+      prerelease: ${{ steps.ver.outputs.prerelease }}
+      build_number: ${{ steps.ver.outputs.build_number }}
+      built_at: ${{ steps.ver.outputs.built_at }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: ver
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${INPUT_VERSION}" ]]; then
+            raw="${INPUT_VERSION#v}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            raw="${GITHUB_REF#refs/tags/v}"
+          else
+            echo "[ERROR] Unable to resolve release version" >&2
+            exit 1
+          fi
+          if ! [[ "${raw}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "[ERROR] Invalid SemVer version: ${raw} (expected X.Y.Z or X.Y.Z-beta.N)" >&2
+            exit 1
+          fi
+          if [[ "${raw}" == *-* ]]; then
+            channel="beta"
+            prerelease="true"
+          else
+            channel="stable"
+            prerelease="false"
+          fi
+          build_number="$(git rev-list --count HEAD)"
+          built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "version=${raw}"
+            echo "tag=v${raw}"
+            echo "channel=${channel}"
+            echo "prerelease=${prerelease}"
+            echo "build_number=${build_number}"
+            echo "built_at=${built_at}"
+          } >> "$GITHUB_OUTPUT"
+
+  build-macos-native:
+    needs: resolve-version
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Import Apple Developer ID Certificate (optional)
+        if: env.MAC_CERTIFICATE_P12_BASE64 != ''
+        env:
+          MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          kpw="$(uuidgen)"
+          kc="$RUNNER_TEMP/build-signing.keychain-db"
+          p12="$RUNNER_TEMP/dev-id.p12"
+          security create-keychain -p "$kpw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kpw" "$kc"
+          security list-keychains -d user -s "$kc"
+          security default-keychain -d user -s "$kc"
+          printf '%s' "$MAC_CERTIFICATE_P12_BASE64" | /usr/bin/base64 -D > "$p12"
+          security import "$p12" -k "$kc" -P "$MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/pkgbuild -T /usr/bin/productsign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kpw" "$kc"
+
+      - name: Build native macOS app
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          bash packaging/macos/build_native_app.sh \
+            --arch "${{ matrix.arch }}" \
+            --version "${{ needs.resolve-version.outputs.version }}" \
+            --build-number "${{ needs.resolve-version.outputs.build_number }}" \
+            --built-at "${{ needs.resolve-version.outputs.built_at }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-native-${{ matrix.arch }}
+          path: packaging/macos/dist/${{ matrix.arch }}/*
+          retention-days: 7
+
+  package-macos-universal:
+    needs: [resolve-version, build-macos-native]
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-native-arm64
+          path: downloads/arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-native-x86_64
+          path: downloads/x86_64
+
+      - name: Import Apple Signing Keychain (optional)
+        if: env.MAC_CERTIFICATE_P12_BASE64 != ''
+        env:
+          MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          kpw="$(uuidgen)"
+          kc="$RUNNER_TEMP/pkg-signing.keychain-db"
+          p12="$RUNNER_TEMP/dev-id.p12"
+          security create-keychain -p "$kpw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kpw" "$kc"
+          security list-keychains -d user -s "$kc"
+          security default-keychain -d user -s "$kc"
+          printf '%s' "$MAC_CERTIFICATE_P12_BASE64" | /usr/bin/base64 -D > "$p12"
+          security import "$p12" -k "$kc" -P "$MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/pkgbuild -T /usr/bin/productsign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kpw" "$kc"
+
+      - name: Build & notarize universal PKG (arm64 + x86_64)
+        env:
+          MAC_INSTALLER_SIGN_IDENTITY: ${{ secrets.MAC_INSTALLER_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          bash packaging/macos/package-universal-release.sh \
+            --version "${{ needs.resolve-version.outputs.version }}" \
+            --arm64-zip downloads/arm64/mac-app-arm64.zip \
+            --intel-zip downloads/x86_64/mac-app-x86_64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-universal-release
+          path: packaging/macos/dist/universal/*
+          retention-days: 7
+
+  build-windows:
+    needs: resolve-version
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build Windows installer (.exe)
+        shell: pwsh
+        run: |
+          pwsh -ExecutionPolicy Bypass -File packaging\windows\build.ps1 `
+            -Version "${{ needs.resolve-version.outputs.version }}" `
+            -BuildNumber ${{ needs.resolve-version.outputs.build_number }} `
+            -BuiltAt "${{ needs.resolve-version.outputs.built_at }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-release
+          path: packaging/windows/dist/*
+          retention-days: 7
+
+  publish-release:
+    needs: [resolve-version, build-macos-native, package-macos-universal, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-native-arm64
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-native-x86_64
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-universal-release
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-release
+          path: release-assets
+
+      - name: Generate signed release manifest & SHA256SUMS
+        env:
+          UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${UPDATE_SIGNING_PRIVATE_KEY}" || {
+            echo "::error::UPDATE_SIGNING_PRIVATE_KEY secret is required to publish signed auto-update manifests."
+            exit 1
+          }
+          python3 packaging/generate_release_manifest.py \
+            --version "${{ needs.resolve-version.outputs.version }}" \
+            --tag "${{ needs.resolve-version.outputs.tag }}" \
+            --build-number "${{ needs.resolve-version.outputs.build_number }}" \
+            --built-at "${{ needs.resolve-version.outputs.built_at }}" \
+            --repo "${{ github.repository }}" \
+            --artifacts-dir release-assets \
+            --output release-assets/release-manifest.json \
+            --checksums-output release-assets/SHA256SUMS.txt \
+            --require-signature
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve-version.outputs.tag }}
+          PRERELEASE: ${{ needs.resolve-version.outputs.prerelease }}
+          CHANNEL: ${{ needs.resolve-version.outputs.channel }}
+        run: |
+          set -euo pipefail
+          PRE_FLAG=""
+          if [[ "${PRERELEASE}" == "true" ]]; then
+            PRE_FLAG="--prerelease"
+          fi
+          rm -f release-assets/latest-mac.json release-assets/latest-win.json
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            EXISTING_SHA="$(gh api "repos/${{ github.repository }}/git/ref/tags/${TAG}" --jq '.object.sha' 2>/dev/null || true)"
+            if [[ -n "${EXISTING_SHA}" && "${EXISTING_SHA}" != "${{ github.sha }}" ]]; then
+              echo "::error::Existing tag ${TAG} points to ${EXISTING_SHA}, expected ${GITHUB_SHA}."
+              exit 1
+            fi
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            # shellcheck disable=SC2086
+            gh release create "${TAG}" release-assets/* \
+              --target "${{ github.sha }}" \
+              --title "撒豆自动投稿 ${TAG} (${CHANNEL})" \
+              --generate-notes \
+              ${PRE_FLAG}
+          fi

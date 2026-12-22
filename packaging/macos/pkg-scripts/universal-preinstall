@@ -7,9 +7,10 @@ APP_BUNDLE="/Applications/撒豆自动投稿.app"
 EXEC_PATH="${APP_BUNDLE}/Contents/MacOS/sau-desktop"
 
 # Gracefully ask each logged-in user's local daemon to exit using its own 0600 token.
-for user_home in /Users/*; do
-    info_file="${user_home}/.sau-desktop/daemon.json"
-    token_file="${user_home}/.sau-desktop/daemon.token"
+shutdown_home_dir() {
+    dir="$1"
+    info_file="${dir}/daemon.json"
+    token_file="${dir}/daemon.token"
     if [ -f "$info_file" ] && [ -f "$token_file" ]; then
         port="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$info_file" 2>/dev/null || true)"
         token="$(tr -d '[:space:]' < "$token_file" 2>/dev/null || true)"
@@ -19,6 +20,14 @@ for user_home in /Users/*; do
                 "http://127.0.0.1:${port}/api/v1/daemon/shutdown" >/dev/null 2>&1 || true
         fi
     fi
+}
+
+if [ -n "${SAU_DESKTOP_HOME:-}" ]; then
+    shutdown_home_dir "$SAU_DESKTOP_HOME"
+fi
+
+for user_home in /Users/*; do
+    shutdown_home_dir "${user_home}/.sau-desktop"
 done
 
 attempt=0

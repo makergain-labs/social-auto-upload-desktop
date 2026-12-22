@@ -1,4 +1,20 @@
-# 撒豆自动投稿 · Sadou (`social-auto-upload-desktop`)
+<div align="center">
+
+<img src="desktop/src/assets/brand-logo.png" width="64" alt="撒豆自动投稿 Sadou Logo" />
+
+# 撒豆自动投稿 · Sadou
+
+**`social-auto-upload-desktop`** — 双击即用的多平台自动投稿桌面工作台、CLI 与 MCP Server
+
+[![GitHub Releases](https://img.shields.io/github/v/release/makergain-labs/social-auto-upload-desktop?label=Release&color=111827)](https://github.com/makergain-labs/social-auto-upload-desktop/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![macOS Universal](https://img.shields.io/badge/macOS-14%2B%20Universal%20(.pkg)-000000?logo=apple)
+![Windows x64](https://img.shields.io/badge/Windows-x64%20(.exe)-0078D4?logo=windows)
+![CLI & MCP Ready](https://img.shields.io/badge/AI%20Agent-CLI%20%26%20MCP%20Ready-10B981)
+
+[下载安装](#安装与快速开始) · [核心特性](#核心特性) · [支持平台](#支持平台) · [AI Agent 接入](#ai-agent-接入cli--mcp) · [隐私与数据](#本地数据隐私与日志策略) · [本地开发](#技术架构与本地开发)
+
+</div>
 
 > **Unofficial Community Edition** — 基于 MIT 开源项目 [`dreammis/social-auto-upload`](https://github.com/dreammis/social-auto-upload) 构建的非官方开源桌面端、CLI 与 MCP Server。
 >
@@ -6,56 +22,130 @@
 
 ---
 
-## 为什么做撒豆自动投稿？
+## 核心特性
 
-上游 `social-auto-upload` 是极优秀的多平台自动上传引擎（覆盖抖音、B 站、小红书、视频号、快手、百家号、TikTok、YouTube 等），现已全面转向 CLI-First，原 WebUI 降级为 Legacy。
-
-**撒豆自动投稿（Sadou）** 的目标是把这套能力变成**创作者双击即用、AI Agent 原生直连**的开源桌面工作台：
-
-- **下载即用（Zero-setup）**
-  - 安装包内嵌裁剪后的独立 Python 运行时与锁定版依赖，**无需用户安装 Python / `uv` / `git` 或配代理镜像**；
-  - 仅复用本机已安装的 Chrome（兼容 Edge / Brave，不打包 300 MB 浏览器），为每个账号分配独立本地 `0700` Profile 目录隔离；
-  - 提供 **Universal macOS（Intel `x86_64` + Apple Silicon `arm64`，macOS 11.0+）** 单一通用 `.pkg` / `.dmg` 与 **Windows x64（Inno Setup 6）** `.exe` 打包流水线。
-- **Tauri v2 极薄壳（<200 行 Rust）+ 全 Python 业务底座 + MakerGain shadcn/ui**
-  - 桌面壳（**Tauri v2**）仅负责窗口、系统托盘、Python Daemon 托管与 Keychain 轻量桥接（Rust 源码严格 **<200 行**）；
-  - 前端采用与 **MakerGain.com 同风格的 Neutral OKLCH shadcn/ui + Geist 字体 + Framer Motion 动效**，支持浅色/深色主题与 SSE 实时看板；
-  - 全部业务控制面（FastAPI + SQLite WAL + 防重投状态机 + 调度器 + `sau-desk` CLI + `stdio` MCP Server）均使用 **Python** 实现；
-  - 每次上传在独立短命 `sau_runner.py` 子进程中执行（输出结构化 JSON Lines 事件），单个任务崩溃/卡死互不拖垮主服务。
-- **UI + CLI + MCP + Skill 100% 状态同源**
-  - 支持 Claude Code / Codex / Antigravity / Cursor 通过 `stdio` MCP 或 `sau-desk --json` CLI 发起投稿；
-  - Agent 干活时，桌面看板实时跳动进度、流式日志、回执链接与人工接力提示。
-- **防重投安全状态机 & Cookie 零上云**
-  - 登录态与浏览器 Profile 严格保存在本机 `0700` 目录，绝不上传任何第三方服务器；
-  - 显式区分 `waiting_human`（扫码/滑块人工接力）与 `unknown`（点击发布后断连/超时，**永不自动盲目重投**），支持单平台失败一键补投。
+- **双击即用，零环境配置**
+  安装包内嵌裁剪后的独立 Python 运行时与锁定依赖，无需安装 Python / `uv` / `git`；直接复用本机已安装的 Chrome / Edge / Brave（不打包 300 MB 浏览器），为每个账号分配独立的本地隔离空间。
+- **一站式多形态发片工作台**
+  完整提供「工作台、新建投稿、批量投稿、草稿箱、发布日历、投稿记录、账号管理、设置」流程；支持 **视频、图文、文章** 三种内容形态、多分组与多账号管理、发布模板、素材拖拽自动识别封面比例与 SHA-256，以及北京时间定时排期。
+- **防重投安全状态机**
+  同平台任务串行执行；显式区分 `waiting_human`（扫码 / 滑块人工接力）与 `unknown`（点击发布后断连或超时，**永不自动盲目重投**），支持 Dry-Run 演练、单平台失败一键补投与人工确认结果。
+- **Cookie 零上云 & 多渠道提醒**
+  账号登录态、浏览器 Profile、台账与日志全部保存在你自己的电脑本地；可选开启系统桌面通知，或添加多个免密群机器人 / Webhook（自动识别飞书、企业微信、钉钉、Discord、Slack、Bark、Server酱及通用 Webhook）。
+- **21 平台实时状态页 & 透明匿名共建**
+  公开状态页 [`sadou-status.makergain.com`](https://sadou-status.makergain.com)（源码见 [`telemetry-worker/`](telemetry-worker/)）提供近 24h / 7d / 30d 社区平台健康度与版本×平台成功率。桌面端**默认仅只读拉取状态灯**，**匿名贡献投稿结果与脱敏崩溃摘要默认关闭（严格 Opt-in）**，设置页可实时预览实际发送的 JSON 原文。
+- **AI 辅助 & Agent 原生直连**
+  内置 BYOK AI 供应商配置；提供 `sau-desk --json` CLI 与 `sau-mcp`（`stdio`）MCP Server，与桌面端 100% 状态同源——Claude Code / Codex / Cursor / Antigravity 发起投稿时，桌面界面实时同步进度与日志。
+- **安全静默更新**
+  支持 Stable / Beta 更新通道、SHA-256 与 Ed25519 签名校验；当前存在进行中的投稿任务时自动延后安装，避免打断发片。
 
 ---
 
-## 路线图（Roadmap）
+## 支持平台
 
-| 阶段 | 状态 | 核心范围 |
+已收录并接入 **21 个国内外主流平台**（国内 14 个、海外 7 个）：
+
+### 国内平台（14 个）
+
+| 平台 | 支持形态 | 当前状态 |
 | --- | --- | --- |
-| **v0.1 Stage 1：纯 Python 控制面底座** | ✅ 已完成 | FastAPI + SQLite WAL 单写者 + 防重投状态机 + `0600` Token / `Host` / `Origin` 鉴权 + Chrome/Edge/Brave 探测与 `0700` Profile |
-| **v0.1 Stage 2：Python 执行器与调度器** | ✅ 已完成 | `sau_runner.py` JSONL 协议、`EngineAdapter`、`JobScheduler`（同平台串行 / `commit_point` 防重投）、SSE 实时事件流、脱敏诊断包、`engine-manifest.json` |
-| **v0.1 Stage 3：Tauri v2 极薄壳 + shadcn/ui** | ✅ 已完成 | <200 行 Rust 壳（托盘/Daemon 托管/Keychain IPC）+ MakerGain 风格 shadcn/ui React 19 前端（Framer Motion 动效、浅深色、看板/投稿/账号/日志抽屉） |
-| **v0.1 Stage 4：Agent 一等公民接口** | ✅ 已完成 | `sau-desk --json` CLI + `sau-mcp` (`stdio`) MCP Server（Daemon 未开则自启、绝不直写 SQLite）+ [`SKILL.md`](SKILL.md) |
-| **v0.1 Stage 5：全架构 macOS & Windows 打包** | ✅ 已完成 | 裁剪嵌入式 Python 脚本 + Universal macOS（`arm64` + `x86_64`，macOS 11.0+，防 PackageKit Relocation 双 ZIP 通用 PKG + 递归 `codesign` + `notarytool`）+ Windows x64（Inno Setup 6）+ GitHub Actions CI/CD |
-| **v0.2 效率与智能** | 计划中 | 托盘后台定时排期日历、BYOK AI 改写标题/标签/封面体检 |
-| **v0.3+ 生态扩展** | 计划中 | `NativeApiAdapter`（B 站 / YouTube 官方 API）、数据复盘与通知 |
+| 抖音 | 视频 / 图文 | ✅ 已支持 |
+| 视频号 | 视频 | ✅ 已支持 |
+| B 站 | 视频 | ✅ 已支持 |
+| 快手 | 视频 / 图文 | ✅ 已支持 |
+| 百家号 | 视频 | ✅ 已支持 |
+| 今日头条 | 视频 / 图文 / 文章 | ✅ 已支持（含视频 16:9 封面与定时排期） |
+| 微信公众号 | 文章 | ✅ 已支持 |
+| 微博 | 视频 | ✅ 已支持 |
+| 大鱼号 | 视频 / 文章 | ✅ 已支持 |
+| 知乎 | 视频 / 文章 | ✅ 已支持 |
+| 支付宝生活号 | 视频 | ✅ 已支持 |
+| 虎扑 | 视频 | ✅ 已支持 |
+| 雪球 | 文章 | ✅ 已支持 |
+| 小红书 | 视频 / 图文 | ⚠️ 默认高风控保护（需在平台策略中手动确认启用） |
+
+### 海外平台（7 个）
+
+| 平台 | 支持形态 | 当前状态 |
+| --- | --- | --- |
+| YouTube | 视频 | ✅ 已支持 |
+| TikTok | 视频 / 图文 | ✅ 已支持（TikTok Studio，含封面与定时排期） |
+| Instagram | 视频 / 图文 | ✅ 已支持 |
+| Facebook 个人 | 视频 / 图文 | ✅ 已支持 |
+| Facebook 专页 | 视频 / 图文 | ✅ 已支持 |
+| Threads | 视频 / 图文 | ✅ 已支持 |
+| X / Twitter | 视频 / 图文 | ✅ 已支持（X API v2 + OAuth 2.0 PKCE 一键授权与自动续期，无需浏览器 Cookie） |
+
+> 各平台字段上限、排期规则与引擎状态以 [`engine-manifest.json`](engine-manifest.json) 和应用内 **「设置 → 开发者与 AI 接入」** 为准。
 
 ---
 
-## 本地数据、日志位置与保留策略
+## 安装与快速开始
+
+### 环境要求
+
+- 本机已安装 **Chrome**（兼容 Edge / Brave）
+- **macOS 14.0+**（Apple Silicon 与 2018+ Intel 通用）或 **Windows 10/11 x64**
+
+### 下载安装包
+
+前往 **[GitHub Releases](https://github.com/makergain-labs/social-auto-upload-desktop/releases)** 下载对应系统安装包：
+
+- **macOS**：下载单一通用安装包 **`Sadou-mac-<版本>.pkg`**（自动识别 Apple Silicon / Intel 芯片并安装对应原生版本，同时自动配置 `sau-desk` 与 `sau-mcp` 命令；覆盖升级会保留 `~/.sau-desktop` 中的本地数据）。
+- **Windows**：下载 x64 安装包 **`Sadou-Setup-<版本>.exe`**（Inno Setup 6）。
+
+### 三步发出第一条内容
+
+1. 打开「撒豆自动投稿」，在 **「账号管理」** 新建账号并扫码登录（每个账号使用独立本地浏览器 Profile，互不串号）。
+2. 进入 **「新建投稿」** 或 **「批量投稿」**，拖入视频 / 图文 / 文章素材，填写标题、标签、封面或套用发布模板。
+3. 选择立即发布或按北京时间定时排期（在 **「发布日历」** 与 **「投稿记录」** 实时查看进度、日志与回执；首次使用建议先勾选 Dry-Run 演练）。
+
+---
+
+## AI Agent 接入（CLI & MCP）
+
+通过安装包安装的普通用户**无需安装 Python 或 `uv`**。
+
+- 使用 macOS 通用 `.pkg` 安装后，终端与 AI Agent 可直接调用 `sau-desk` 和 `sau-mcp`；
+- 也可以打开桌面端 **「设置 → 开发者与 AI 接入」**，一键复制已填入本机真实路径的 MCP 配置（支持 Claude Code / Codex / Cursor / Antigravity）。
+
+```json
+{
+  "mcpServers": {
+    "sau-desktop": {
+      "command": "sau-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+常用 CLI 命令示例（均与桌面端共享同一个本地控制面，绝不直写数据库）：
+
+```bash
+sau-desk --json health
+sau-desk --json status
+sau-desk --json accounts list
+sau-desk --json publish --video /path/to/video.mp4 --account acc_xxx --title "标题" --tags "ai,coding" --dry-run
+sau-desk --json batches retry-failed bat_xxx
+```
+
+完整的 Agent 规范、安全约束与 MCP 工具说明见 **[`SKILL.md`](SKILL.md)**。
+
+---
+
+## 本地数据、隐私与日志策略
 
 所有运行态数据均保存在本机 `~/.sau-desktop/`（可通过环境变量 `SAU_DESKTOP_HOME` 覆盖）：
 
 | 路径 | 权限 | 内容与保留策略 |
 | --- | --- | --- |
-| `~/.sau-desktop/state.db`（及 `-wal` / `-shm`） | `0600`/`0700` 目录 | SQLite WAL 唯一台账（账号、分组、批次、任务状态、回执、通知配置） |
+| `~/.sau-desktop/state.db`（及 `-wal` / `-shm`） | `0600` / `0700` 目录 | SQLite WAL 唯一台账（账号、分组、批次、任务状态、回执、通知配置） |
 | `~/.sau-desktop/profiles/<account_id>/` | `0700` | 各账号隔离浏览器 Profile 与 `storage_state.json`（Cookie 零上云） |
 | `~/.sau-desktop/logs/daemon-YYYY-MM-DD.log` | `0700` 目录 / `0600` 文件 | 每日滚动运行日志，**启动时与每 6 小时自动清理 7 天前日志**（含 `job_logs` 表中 7 天前记录；投稿任务台账本身永久保留） |
 | `~/.sau-desktop/daemon.token` & `daemon.json` | `0600` | 本地随机 32 字节 Bearer Token 与动态端口 |
 
-支持在桌面端「Agent 与设置 → 本地数据与日志中心」或通过 CLI 一键导出脱敏日志包（自动剔除 Token、Cookie、代理密码与本机用户路径）：
+你可以在桌面端 **「设置 → 常规与提醒 → 本地数据与日志」** 中一键导出脱敏日志包（自动剔除 Token、Cookie、代理密码与本机用户路径）、清理旧日志，或清理可释放的孤立媒体副本（**绝不会触碰你的原始素材文件**）；任务级日志也可在侧边栏 **「投稿记录」** 中查看。
 
 ```bash
 uv run --directory backend sau-desk --json storage
@@ -65,7 +155,13 @@ uv run --directory backend sau-desk --json logs prune --days 7
 
 ---
 
-## 快速开发与验证
+## 技术架构与本地开发
+
+- **Tauri v2 极薄壳（<200 行 Rust）**：仅负责窗口、系统托盘、Python Daemon 托管与 Keychain 轻量桥接。
+- **全 Python 业务控制面**：FastAPI + SQLite WAL 单写者 + 防重投状态机 + 调度器 + SSE 实时事件流 + `sau-desk` CLI + `stdio` MCP Server；每次上传在独立短命 `sau_runner.py` 子进程中执行（输出结构化 JSONL 事件），单任务崩溃互不拖垮主服务。
+- **桌面前端**：React 19 + Tailwind CSS + shadcn/ui（Neutral OKLCH + Geist 字体 + Framer Motion 动效），支持浅色 / 深色主题与实时看板。
+
+详细架构设计与安全边界见 **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**。
 
 ```bash
 # 1. 后端测试与端到端冒烟
@@ -73,18 +169,24 @@ uv sync --directory backend
 uv run --directory backend pytest -v
 uv run --directory backend python ../packaging/smoke_test_bundle.py
 
-# 2. 启动桌面前端 (MakerGain shadcn/ui)
+# 1.5 自动化全流程模拟测试（API/状态机/故障注入/CLI/MCP + 真实无头 Chrome 走通 8 个界面视图）
+uv run --directory backend python ../scripts/simulate_e2e.py --mode all --artifacts-dir /tmp/sau-sim-report
+# 可按需仅跑单层或输出 JSON 报告：
+uv run --directory backend python ../scripts/simulate_e2e.py --mode api --json
+uv run --directory backend python ../scripts/simulate_e2e.py --mode ui --artifacts-dir /tmp/sau-sim-ui
+
+# 2. 启动/构建桌面前端
 npm install --prefix desktop
 npm run --prefix desktop build
 
-# 3. CLI / MCP 接入（详情见 SKILL.md）
+# 3. CLI / MCP 本地运行（详情见 SKILL.md）
 uv run --directory backend sau-desk --json health
 uv run --directory backend sau-mcp
 
 # 4. 打包脚本
-# macOS Universal (arm64 + x86_64, macOS 11.0+)
-bash packaging/macos/build_native_app.sh --arch arm64 --version 0.1.0 --create-dmg
-bash packaging/macos/build_native_app.sh --arch x86_64 --version 0.1.0 --create-dmg
+# macOS Universal .pkg (arm64 + x86_64, macOS 14.0+)
+bash packaging/macos/build_native_app.sh --arch arm64 --version 0.1.0
+bash packaging/macos/build_native_app.sh --arch x86_64 --version 0.1.0
 bash packaging/macos/package-universal-release.sh --version 0.1.0 \
   --arm64-zip packaging/macos/dist/arm64/mac-app-arm64.zip \
   --intel-zip packaging/macos/dist/x86_64/mac-app-x86_64.zip
@@ -93,14 +195,34 @@ bash packaging/macos/package-universal-release.sh --version 0.1.0 \
 pwsh -ExecutionPolicy Bypass -File packaging/windows/build.ps1 -Version 0.1.0
 ```
 
-详细架构设计与安全边界见 **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**。
+---
+
+## 路线图（Roadmap）
+
+| 阶段 | 状态 | 核心范围 |
+| --- | --- | --- |
+| **核心底座与桌面端** | ✅ 已完成 | 纯 Python 单写者控制面、防重投执行器与调度器、Tauri v2 薄壳 + shadcn/ui、CLI / MCP / [`SKILL.md`](SKILL.md)、macOS Universal `.pkg` & Windows x64 `.exe` 自动打包与签名更新 |
+| **创作者工作流增强** | ✅ 已完成 | 21 平台全量接入（含今日头条、TikTok、Threads 及 X 官方 API 密钥模式）、视频 / 图文 / 文章三形态、批量投稿、草稿箱、发布日历、发布模板、BYOK AI 接入、多渠道 Webhook 自动识别通知、7 天日志与孤立媒体缓存清理 |
+| **后续规划** | 🚧 规划中 | 官方 API 通道扩展（`NativeApiAdapter`，如 B 站 / YouTube）；多平台发布后数据复盘 |
 
 ---
 
-## 开源与致谢
+## 免责声明与开源致谢
+
+### 免责声明
+
+1. **工具定位**：撒豆自动投稿为社区开源的多平台内容发布辅助工具（MIT 协议），仅用于帮助创作者管理自己合法拥有的账号与原创内容，不提供批量营销、代发或绕过平台验证的能力。
+2. **隐私与本地安全**：账号登录状态、浏览器环境、稿件记录及运行日志均仅保存在本机，绝不采集稿件内容或 Cookie；默认仅只读拉取公开的 [21 平台实时状态](https://sadou-status.makergain.com) 与 GitHub 更新检查（均可关闭），匿名投稿成功率与脱敏崩溃摘要默认关闭（严格 Opt-in）。
+3. **合规与风险自担**：各内容平台规则与风控策略可能随时调整，请遵守所在平台服务条款与当地法律法规；因违规内容、高频操作或平台规则变化导致的限流、封禁等风险由使用者自行承担。
+
+### 开源致谢
 
 - 本项目代码采用 **[MIT License](LICENSE)** 开源。
 - 感谢 [`dreammis/social-auto-upload`](https://github.com/dreammis/social-auto-upload)（MIT）及上游贡献者。
-- 打包脚本结构参考自 `Awesome-short-video-maker` 的双架构通用 macOS PKG 与 Inno Setup Windows 发布流程。
+- 打包脚本结构参考了双架构通用 macOS `.pkg` 与 Inno Setup Windows 发布流程的最佳实践。
+
+<div align="center">
 
 *Built by [MakerGain Labs](https://github.com/makergain-labs).*
+
+</div>

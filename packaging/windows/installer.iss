@@ -65,11 +65,27 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "立即启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait postinstall; Check: ShouldRelaunchAfterSilentUpgrade
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\resources\embedded-python\__pycache__"
 
 [Code]
+function ShouldRelaunchAfterSilentUpgrade(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    if CompareText(ParamStr(I), '/RELAUNCH') = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
 procedure RequestGracefulShutdownViaDaemon();
 var
   ResultCode: Integer;
@@ -77,7 +93,7 @@ var
 begin
   PS :=
     '-NoProfile -ExecutionPolicy Bypass -Command "' +
-    '$dir = Join-Path $env:USERPROFILE ''.sau-desktop''; ' +
+    '$dir = if ($env:SAU_DESKTOP_HOME -and $env:SAU_DESKTOP_HOME.Trim()) { $env:SAU_DESKTOP_HOME.Trim() } else { Join-Path $env:USERPROFILE ''.sau-desktop'' }; ' +
     '$info = Join-Path $dir ''daemon.json''; ' +
     '$tok  = Join-Path $dir ''daemon.token''; ' +
     'if ((Test-Path $info) -and (Test-Path $tok)) { ' +
@@ -137,12 +153,14 @@ var
 begin
   if CurUninstallStep = usPostUninstall then
   begin
-    UserHome := ExpandConstant('{%USERPROFILE}\.sau-desktop');
+    UserHome := Trim(GetEnv('SAU_DESKTOP_HOME'));
+    if UserHome = '' then
+      UserHome := ExpandConstant('{%USERPROFILE}\.sau-desktop');
     if DirExists(UserHome) then
     begin
       if MsgBox(
         '是否同时删除本机账号 Profile 与投稿台账？' + #13#10 + #13#10 +
-        '位置：%USERPROFILE%\.sau-desktop' + #13#10 +
+        '位置：' + UserHome + #13#10 +
         '选「是」= 一并删除   选「否」= 保留，下次重装可继续使用',
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       begin

@@ -60,14 +60,31 @@ def trim_python_tree(root: Path) -> dict[str, int]:
 
     for current_root, dirs, files in os.walk(root, topdown=True):
         cur = Path(current_root)
-        # Preserve patchright/driver assets intact (never prune nested node_modules/test etc.).
-        if "patchright" in cur.parts and "driver" in cur.parts:
+        # Preserve patchright/driver and vendored upstream engine assets intact,
+        # except removing any cached Chromium browser bundle under .local-browsers.
+        if ("patchright" in cur.parts and "driver" in cur.parts) or (
+            "vendor" in cur.parts and "upstream_sau" in cur.parts
+        ):
+            if cur.name == "driver" and "patchright" in cur.parts:
+                local_browsers = cur / "package" / ".local-browsers"
+                if local_browsers.is_dir():
+                    for sub in local_browsers.rglob("*"):
+                        if sub.is_file() and not sub.is_symlink():
+                            try:
+                                reclaimed_bytes += sub.stat().st_size
+                            except OSError:
+                                pass
+                    shutil.rmtree(local_browsers, ignore_errors=True)
+                    removed_dirs += 1
             dirs[:] = []
             continue
         # Prune bloat directories in-place so os.walk skips descending into them.
         kept_dirs: list[str] = []
         for dirname in dirs:
             if dirname == "driver" and "patchright" in cur.parts:
+                kept_dirs.append(dirname)
+                continue
+            if dirname == "upstream_sau" and "vendor" in cur.parts:
                 kept_dirs.append(dirname)
                 continue
             if dirname in PRUNE_DIR_NAMES:

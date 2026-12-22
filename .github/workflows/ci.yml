@@ -18,7 +18,7 @@ jobs:
       - name: Sync & run pytest
         working-directory: backend
         run: |
-          uv sync
+          uv sync --extra engine
           uv run pytest -v
       - name: Run end-to-end smoke test
         working-directory: backend
@@ -36,6 +36,8 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           npm run build
+      - name: Run telemetry worker tests
+        run: node --test telemetry-worker/test/worker.test.mjs
       - name: Verify Tauri Rust shell stays < 200 lines
         run: |
           lines=$(wc -l desktop/src-tauri/src/*.rs | tail -n 1 | awk '{print $1}')

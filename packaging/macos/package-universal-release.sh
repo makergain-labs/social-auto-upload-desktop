@@ -35,6 +35,9 @@ done
 [[ "$(uname -s)" == "Darwin" ]] || { echo "[ERROR] Must run on macOS" >&2; exit 1; }
 [[ -n "$VERSION" ]] || { echo "[ERROR] Missing --version" >&2; exit 1; }
 
+CLEAN_VERSION="${VERSION#v}"
+CLEAN_VERSION="${CLEAN_VERSION#V}"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_ROOT="${SAU_MAC_UNIVERSAL_BUILD_ROOT:-$SCRIPT_DIR/build/universal-package}"
 PAYLOAD_ROOT="$BUILD_ROOT/payload"
@@ -43,18 +46,28 @@ PKG_SCRIPTS="$BUILD_ROOT/pkg-scripts"
 PKG_AUDIT_ROOT="$BUILD_ROOT/pkg-audit"
 DIST_DIR="${SAU_MAC_DIST_DIR:-$SCRIPT_DIR/dist/universal}"
 APP_NAME="撒豆自动投稿"
+BUNDLE_ID="com.makergain.saudesktop"
 PACKAGE_ID="com.makergain.saudesktop.universal"
-PKG_OUT="$DIST_DIR/Sadou-mac-$VERSION.pkg"
+PKG_OUT="$DIST_DIR/Sadou-mac-$CLEAN_VERSION.pkg"
 SIGN_ID="${MAC_INSTALLER_SIGN_IDENTITY:-}"
+MAX_DRIVER_MACOS="${SAU_DRIVER_MAX_MIN_MACOS:-14.0}"
 
 TMP_INPUT="$(mktemp -d "${TMPDIR:-/tmp}/sau-mac-universal.XXXXXX")"
 trap 'rm -rf "$TMP_INPUT"' EXIT
 
 if [[ -n "$INTEL_ZIP" || -n "$ARM64_ZIP" ]]; then
+    [[ -z "$INTEL_APP" && -z "$ARM64_APP" ]] || { echo "[ERROR] Cannot mix --*-zip and --*-app inputs" >&2; exit 1; }
     [[ -f "$INTEL_ZIP" && -f "$ARM64_ZIP" ]] || { echo "[ERROR] Both --intel-zip and --arm64-zip must exist" >&2; exit 1; }
-    mkdir -p "$TMP_INPUT/x86_64" "$TMP_INPUT/arm64"
-    ditto -x -k "$INTEL_ZIP" "$TMP_INPUT/x86_64"
-    ditto -x -k "$ARM64_ZIP" "$TMP_INPUT/arm64"
+    # Snapshot inputs so the validated/audited ZIP bytes are identical to the packaged payload.
+    cp "$INTEL_ZIP" "$TMP_INPUT/x86_64.zip"
+    cp "$ARM64_ZIP" "$TMP_INPUT/arm64.zip"
+    INTEL_ZIP="$TMP_INPUT/x86_64.zip"
+    ARM64_ZIP="$TMP_INPUT/arm64.zip"
+    for arch in x86_64 arm64; do
+        python3 "$SCRIPT_DIR/validate_app_archive.py" "$TMP_INPUT/$arch.zip" --app-name "${APP_NAME}.app"
+        mkdir -p "$TMP_INPUT/$arch"
+        ditto -x -k "$TMP_INPUT/$arch.zip" "$TMP_INPUT/$arch"
+    done
     INTEL_APP="$TMP_INPUT/x86_64/$APP_NAME.app"
     ARM64_APP="$TMP_INPUT/arm64/$APP_NAME.app"
 fi
@@ -62,8 +75,17 @@ fi
 [[ -d "$INTEL_APP" && -d "$ARM64_APP" ]] || { echo "[ERROR] Missing Intel or arm64 .app bundle" >&2; exit 1; }
 
 echo "==> [1/4] Auditing Intel (x86_64) & Apple Silicon (arm64) bundles"
-python3 "$SCRIPT_DIR/audit_native_app.py" "$INTEL_APP" "x86_64"
-python3 "$SCRIPT_DIR/audit_native_app.py" "$ARM64_APP" "arm64"
+AUDIT_EXTRA_ARGS=(
+    --expected-version "$CLEAN_VERSION"
+    --expected-bundle-id "$BUNDLE_ID"
+    --expected-name "$APP_NAME"
+    --max-driver-macos "$MAX_DRIVER_MACOS"
+)
+if [[ "${SAU_SKIP_CODESIGN_VERIFY:-0}" != "1" && ( -n "$SIGN_ID" || "${SAU_REQUIRE_CODESIGN:-0}" == "1" ) ]]; then
+    AUDIT_EXTRA_ARGS+=(--verify-codesign)
+fi
+python3 "$SCRIPT_DIR/audit_native_app.py" "$INTEL_APP" "x86_64" "${AUDIT_EXTRA_ARGS[@]}"
+python3 "$SCRIPT_DIR/audit_native_app.py" "$ARM64_APP" "arm64" "${AUDIT_EXTRA_ARGS[@]}"
 
 echo "==> [2/4] Staging dual-archive payload (zero PackageKit relocation)"
 rm -rf "$BUILD_ROOT"
@@ -85,7 +107,7 @@ rm -f "$PKG_OUT"
 PKGBUILD_ARGS=(
     --root "$PAYLOAD_ROOT"
     --identifier "$PACKAGE_ID"
-    --version "$VERSION"
+    --version "$CLEAN_VERSION"
     --install-location "/"
     --scripts "$PKG_SCRIPTS"
 )
@@ -108,7 +130,20 @@ pkgutil --expand "$PKG_OUT" "$PKG_AUDIT_ROOT"
 python3 - "$PKG_AUDIT_ROOT/PackageInfo" <<'PY'
 import sys, xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
-if root.findall("bundle") or root.findall("relocate"):
+direct_bundles = root.findall("bundle")
+direct_relocate = root.findall("relocate")
+relocation_bundles = []
+for tag in (
+    "bundle-version",
+    "upgrade-bundle",
+    "update-bundle",
+    "atomic-update-bundle",
+    "strict-identifier",
+    "relocate",
+):
+    for container in root.findall(tag):
+        relocation_bundles.extend(container.findall("bundle"))
+if direct_bundles or direct_relocate or relocation_bundles:
     raise SystemExit("PackageInfo contains unexpected bundle/relocate tags")
 PY
 rm -rf "$PKG_AUDIT_ROOT"
@@ -143,7 +178,7 @@ fi
 echo "==> [4/4] Generating SHA-256 & latest-mac.json"
 SHA256="$(shasum -a 256 "$PKG_OUT" | awk '{print $1}')"
 printf '%s  %s\n' "$SHA256" "$(basename "$PKG_OUT")" > "$DIST_DIR/SHA256SUMS.txt"
-python3 - "$DIST_DIR/latest-mac.json" "$VERSION" "$(basename "$PKG_OUT")" "$SHA256" <<'PY'
+python3 - "$DIST_DIR/latest-mac.json" "$CLEAN_VERSION" "$(basename "$PKG_OUT")" "$SHA256" <<'PY'
 import json, sys
 from pathlib import Path
 out, version, filename, sha256 = sys.argv[1:]
@@ -153,7 +188,7 @@ Path(out).write_text(
             "version": version,
             "platform": "mac",
             "architectures": ["x86_64", "arm64"],
-            "minimum_macos": "11.0",
+            "minimum_macos": "14.0",
             "package_format": "dual-archive-v2",
             "filename": filename,
             "sha256": sha256,

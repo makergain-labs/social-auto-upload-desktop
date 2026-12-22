@@ -29,7 +29,27 @@ sau-desk --json batches retry-failed bat_xxx
 sau-desk --json jobs resolve-unknown job_xxx --resolution failed --note "确认未发布"
 ```
 
+## Automated Full-Flow Simulation
+
+After changing backend control plane APIs, scheduler state transitions, CLI/MCP, or desktop UI views, run the reusable simulation harness (uses `scripts/sim_runner.py` for deterministic fault injection without hitting external social platforms):
+
+```bash
+# Full stack: live daemon + fault injection + CLI/MCP + headless Chrome UI walkthrough (all 8 views)
+uv run --directory backend python ../scripts/simulate_e2e.py --mode all --artifacts-dir /tmp/sau-sim-report
+
+# API / state machine / security / CLI / MCP layer only (structured JSON)
+uv run --directory backend python ../scripts/simulate_e2e.py --mode api --json
+
+# UI layer only (Vite + headless Chrome + console/page/HTTP error gate)
+uv run --directory backend python ../scripts/simulate_e2e.py --mode ui --artifacts-dir /tmp/sau-sim-ui
+
+# In-process CI guard (no loopback sockets required)
+uv run --directory backend pytest tests/test_e2e_simulation.py -v
+```
+
 ## MCP Configuration (`stdio` — Claude Code / Codex / Cursor / Antigravity)
+
+安装包已内置独立 Python 运行时，普通用户**无需安装 `uv` 或系统 Python**。推荐直接在桌面端「设置 → 开发者」一键复制已填入安装包真实绝对路径的配置；若安装器已将 `sau-mcp` 写入系统目录，也可直接使用：
 
 ```json
 {
@@ -42,14 +62,14 @@ sau-desk --json jobs resolve-unknown job_xxx --resolution failed --note "确认�
 }
 ```
 
-If using the repository dev environment before installing the desktop app:
+macOS 安装包内置路径示例：
 
 ```json
 {
   "mcpServers": {
     "sau-desktop": {
-      "command": "uv",
-      "args": ["run", "--directory", "/path/to/social-auto-upload-desktop/backend", "sau-mcp"]
+      "command": "/Applications/撒豆自动投稿.app/Contents/Resources/embedded-python/bin/python3",
+      "args": ["-m", "sau_desktop.mcp_server"]
     }
   }
 }

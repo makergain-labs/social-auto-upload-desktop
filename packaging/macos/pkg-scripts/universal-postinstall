@@ -80,6 +80,31 @@ fi
 /bin/mkdir -p "/Library/Application Support/SAUDesktop/install-state"
 /usr/bin/printf '%s\n' "$SELECTED_ARCH" \
     > "/Library/Application Support/SAUDesktop/install-state/architecture"
+# Install zero-uv CLI/MCP wrapper scripts reusing the bundled embedded Python (best-effort).
+EMBEDDED_PY=""
+for cand in \
+    "${TARGET_APP}/Contents/Resources/resources/embedded-python/bin/python3" \
+    "${TARGET_APP}/Contents/Resources/embedded-python/bin/python3"; do
+    if [ -x "$cand" ]; then
+        EMBEDDED_PY="$cand"
+        break
+    fi
+done
+if [ -n "$EMBEDDED_PY" ]; then
+    if [ -d /usr/local/bin ] || /bin/mkdir -p /usr/local/bin 2>/dev/null; then
+        {
+            /bin/cat > /usr/local/bin/sau-desk <<EOF
+#!/bin/sh
+PYTHONNOUSERSITE=1 exec "${EMBEDDED_PY}" -m sau_desktop.cli "\$@"
+EOF
+            /bin/cat > /usr/local/bin/sau-mcp <<EOF
+#!/bin/sh
+PYTHONNOUSERSITE=1 exec "${EMBEDDED_PY}" -m sau_desktop.mcp_server "\$@"
+EOF
+            /bin/chmod 755 /usr/local/bin/sau-desk /usr/local/bin/sau-mcp
+        } 2>/dev/null || true
+    fi
+fi
 /bin/rm -rf "$PAYLOAD_BASE" "$BACKUP_APP" "$EXTRACT_ROOT"
 # User state in ~/.sau-desktop (SQLite ledger, profiles, cookies) is NEVER touched.
 exit 0
