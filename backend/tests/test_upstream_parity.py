@@ -55,17 +55,17 @@ def test_upstream_bridge_command_building_and_asset_staging(tmp_path: Path) -> N
     img.write_bytes(b"pngdata")
     work_dir = tmp_path / "stage"
 
-    # Article with inline asset rewriting
+    # Article with inline asset rewriting (Dayu supports --theme, --author, --cover-indices)
     req_art = RunnerRequest(
         action="publish_article",
         content_type="article",
-        platform="zhihu",
-        account_id="acc_zhihu",
+        platform="dayu",
+        account_id="acc_dayu",
         profile_dir=str(tmp_path / "prof"),
         content_body=f"# 标题\n\n![图]({img})",
         article_theme="grace",
         article_assets=[str(img)],
-        title="知乎专栏测试",
+        title="大鱼号文章测试标题",
         author="明哥",
         digest="摘要",
         cover_index=1,
@@ -74,30 +74,31 @@ def test_upstream_bridge_command_building_and_asset_staging(tmp_path: Path) -> N
         save_draft=True,
     )
     cmd, env = build_upstream_command(req_art, work_dir=work_dir, sau_bin=["sau"])
-    assert cmd[:4] == ["sau", "zhihu", "upload-article", "--account"]
+    assert cmd[:4] == ["sau", "dayu", "upload-article", "--account"]
     assert "--theme" in cmd and "grace" in cmd
     assert "--author" in cmd and "明哥" in cmd
     assert "--cover-indices" in cmd and "1" in cmd
-    assert "--category" in cmd and "科技" in cmd
-    assert "--originality" in cmd and "original" in cmd
-    assert "--draft" in cmd
-    assert env["SAU_PROFILE_DIR"] == str(tmp_path / "prof")
+    assert "--source" in cmd
+    assert "--prepare-only" in cmd
+    assert env["SAU_STORAGE_STATE"].endswith("storage_state.json")
     staged_md = (work_dir / "article.md").read_text(encoding="utf-8")
     assert "./assets/diagram.png" in staged_md
     assert (work_dir / "assets" / "diagram.png").is_file()
 
-    # Delete permanent flag
+    # Delete permanent flag (Facebook personal supports --permanent)
     req_del = RunnerRequest(
         action="delete_work",
-        platform="facebook-page",
-        account_id="acc_fbp",
+        platform="facebook",
+        account_id="acc_fb",
         profile_dir=str(tmp_path / "prof"),
         work_url="https://facebook.com/post/123",
+        description="核验正文",
+        channel_name="1000012345",
         permanent=True,
     )
     del_cmd, _ = build_upstream_command(req_del, work_dir=work_dir, sau_bin=["sau"])
-    assert del_cmd[:3] == ["sau", "facebook-page", "delete"]
-    assert "--url" in del_cmd and "--permanent" in del_cmd
+    assert del_cmd[:3] == ["sau", "facebook", "delete"]
+    assert "--post-url" in del_cmd and "--permanent" in del_cmd
 
 
 def test_live_bridge_mock_executable_and_receipt_extraction(

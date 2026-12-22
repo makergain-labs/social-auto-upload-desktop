@@ -94,7 +94,8 @@ def test_real_sau_runner_dry_run_end_to_end(tmp_path: Path) -> None:
             assert final["status"] == "success"
             assert final["clicked_publish"] is True
             assert final["work_id"].startswith("dryrun_douyin_")
-            assert svc.get_account(acc["id"])["health_status"] == "ok"
+            # P0 fix: dry-run simulations MUST NOT mark accounts as logged-in ("ok").
+            assert svc.get_account(acc["id"])["health_status"] == "unknown"
             logs = svc.get_job_logs(job_id)
             assert any("commit_point" in l["message"] for l in logs)
         finally:
@@ -203,10 +204,26 @@ def test_check_account_and_diagnostic_bundle_redaction(tmp_path: Path) -> None:
         assert check_fail.json()["ok"] is False
         assert check_fail.json()["health_status"] == "auth_required"
 
-        # Seed storage_state.json -> ok
+        # Seed storage_state.json on quarantined account -> local check MUST stay auth_required (R3-B01)
         state_file = Path(acc["profile_dir"]) / "storage_state.json"
-        state_file.write_text(json.dumps({"cookies": [{"name": "sid", "value": "123"}]}))
-        check_ok = client.post("/api/v1/accounts/acc_chk/check", headers=headers)
+        state_file.write_text(
+            json.dumps({"cookies": [{"name": "sid", "value": "123", "domain": ".douyin.com"}]})
+        )
+        check_quarantined = client.post("/api/v1/accounts/acc_chk/check", headers=headers)
+        assert check_quarantined.status_code == 200
+        assert check_quarantined.json()["ok"] is False
+        assert check_quarantined.json()["health_status"] == "auth_required"
+
+        # Fresh (non-quarantined) account with valid domain cookie -> local check ok
+        acc_fresh = client.post(
+            "/api/v1/accounts",
+            headers=headers,
+            json={"platform": "douyin", "display_name": "Fresh", "account_id": "acc_chk_fresh"},
+        ).json()
+        (Path(acc_fresh["profile_dir"]) / "storage_state.json").write_text(
+            json.dumps({"cookies": [{"name": "sid", "value": "123", "domain": ".douyin.com"}]})
+        )
+        check_ok = client.post("/api/v1/accounts/acc_chk_fresh/check", headers=headers)
         assert check_ok.status_code == 200
         assert check_ok.json()["ok"] is True
         assert check_ok.json()["health_status"] == "ok"
@@ -219,7 +236,7 @@ def test_check_account_and_diagnostic_bundle_redaction(tmp_path: Path) -> None:
                 "title_hint": "Redact",
                 "video_path": str(Path.home() / "movie.mp4"),
                 "video_sha256": "sha_redact",
-                "jobs": [{"account_id": "acc_chk", "payload": {"title": "R"}}],
+                "jobs": [{"account_id": "acc_chk_fresh", "payload": {"title": "R"}}],
             },
         ).json()
         job_id = batch["jobs"][0]["id"]

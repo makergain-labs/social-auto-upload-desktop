@@ -1,0 +1,547 @@
+"""Tests for CodexBar-inspired auto-update, channels, Ed25519 verify, and safety gate."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from sau_desktop.app import create_app
+from sau_desktop.config import Settings
+from sau_desktop.db import Database
+from sau_desktop.events import EventBus
+from sau_desktop.service import ControlPlaneService
+from sau_desktop.state_machine import JobStatus
+from sau_desktop.updater import (
+    DEFAULT_UPDATE_PUBLIC_KEY,
+    BuildInfo,
+    UpdateBusyError,
+    UpdateManager,
+    canonical_signature_payload,
+    compare_versions,
+    generate_ed25519_keypair,
+    is_prerelease,
+    select_release_for_channel,
+    sign_ed25519,
+    verify_ed25519_signature,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load_manifest_tool():
+    spec = importlib.util.spec_from_file_location(
+        "generate_release_manifest",
+        REPO_ROOT / "packaging" / "generate_release_manifest.py",
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _make_service(tmp_path: Path) -> ControlPlaneService:
+    db = Database(tmp_path / "state.db")
+    db.init_schema()
+    return ControlPlaneService(db, tmp_path / "profiles")
+
+
+def test_semver_ordering_and_prerelease() -> None:
+    ordered = [
+        "0.1.0",
+        "0.2.0-alpha.1",
+        "0.2.0-beta.1",
+        "0.2.0-beta.2",
+        "0.2.0-beta.10",
+        "0.2.0-rc.1",
+        "0.2.0",
+        "v0.2.1-beta.1",
+        "0.2.1",
+        "2026.12.20.42",
+    ]
+    for i in range(len(ordered) - 1):
+        assert compare_versions(ordered[i], ordered[i + 1]) == -1, (
+            f"Expected {ordered[i]} < {ordered[i + 1]}"
+        )
+        assert compare_versions(ordered[i + 1], ordered[i]) == 1
+    assert compare_versions("v0.2.0", "0.2.0") == 0
+    assert is_prerelease("0.2.0-beta.1") is True
+    assert is_prerelease("v0.2.0-rc.1") is True
+    assert is_prerelease("0.2.0") is False
+    assert is_prerelease("2026.12.20.42") is False
+
+
+def test_ed25519_rfc8032_vector_1_and_roundtrip() -> None:
+    # RFC 8032 Section 7.1 TEST 1 (empty message)
+    pub_hex = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    sig_hex = (
+        "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+        "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+    )
+    pub_b64 = base64.b64encode(bytes.fromhex(pub_hex)).decode("ascii")
+    sig_b64 = base64.b64encode(bytes.fromhex(sig_hex)).decode("ascii")
+    assert verify_ed25519_signature(pub_b64, b"", sig_b64) is True
+    assert verify_ed25519_signature(pub_b64, b"x", sig_b64) is False
+
+    # Sign/verify roundtrip & tamper rejection
+    priv_b64, generated_pub_b64 = generate_ed25519_keypair()
+    payload = canonical_signature_payload("v0.2.0", "Sadou-mac-0.2.0.pkg", "a" * 64)
+    sig = sign_ed25519(priv_b64, payload)
+    assert verify_ed25519_signature(generated_pub_b64, payload, sig) is True
+    assert verify_ed25519_signature(generated_pub_b64, payload + b"!", sig) is False
+    tampered_sig = base64.b64encode(bytes([base64.b64decode(sig)[0] ^ 1]) + base64.b64decode(sig)[1:]).decode("ascii")
+    assert verify_ed25519_signature(generated_pub_b64, payload, tampered_sig) is False
+
+    # Embedded default public key is configured and valid 32-byte Ed25519 key
+    assert DEFAULT_UPDATE_PUBLIC_KEY != ""
+    assert len(base64.b64decode(DEFAULT_UPDATE_PUBLIC_KEY, validate=True)) == 32
+
+
+def test_select_release_for_channel_stable_vs_beta() -> None:
+    releases = [
+        {"tag_name": "v0.1.0", "draft": False, "prerelease": False},
+        {"tag_name": "v0.2.0-beta.2", "draft": False, "prerelease": True},
+        {"tag_name": "v0.2.0-beta.10", "draft": False, "prerelease": True},
+        {"tag_name": "v0.3.0-beta.1", "draft": True, "prerelease": True},
+    ]
+    stable = select_release_for_channel(releases, "stable")
+    assert stable is not None and stable["tag_name"] == "v0.1.0"
+    beta = select_release_for_channel(releases, "beta")
+    assert beta is not None and beta["tag_name"] == "v0.2.0-beta.10"
+
+    # Once v0.2.0 stable ships, beta users also upgrade to it
+    releases_with_stable = releases + [{"tag_name": "v0.2.0", "draft": False, "prerelease": False}]
+    assert select_release_for_channel(releases_with_stable, "stable")["tag_name"] == "v0.2.0"
+    assert select_release_for_channel(releases_with_stable, "beta")["tag_name"] == "v0.2.0"
+
+
+def test_update_manager_full_lifecycle_and_safety_gate(tmp_path: Path) -> None:
+    service = _make_service(tmp_path)
+    bus = EventBus()
+    priv_b64, pub_b64 = generate_ed25519_keypair()
+
+    payload_bytes = b"fake-signed-installer-binary-v0.2.0"
+    payload_sha = hashlib.sha256(payload_bytes).hexdigest()
+    filename = "Sadou-mac-0.2.0.pkg"
+    signature = sign_ed25519(priv_b64, canonical_signature_payload("0.2.0", filename, payload_sha))
+
+    manifest_json = {
+        "schema_version": 1,
+        "version": "0.2.0",
+        "channel": "stable",
+        "is_prerelease": False,
+        "build_number": 42,
+        "built_at": "2026-12-20T00:00:00Z",
+        "notes": "### 更新内容\n- 新增自动更新",
+        "platforms": {
+            "macos-universal": {
+                "filename": filename,
+                "url": "https://example.invalid/Sadou-mac-0.2.0.pkg",
+                "size_bytes": len(payload_bytes),
+                "sha256": payload_sha,
+                "ed25519_signature": signature,
+            }
+        },
+    }
+    releases_list = [
+        {
+            "tag_name": "v0.2.0",
+            "draft": False,
+            "prerelease": False,
+            "published_at": "2026-12-20T00:05:00Z",
+            "html_url": "https://github.com/makergain-labs/social-auto-upload-desktop/releases/tag/v0.2.0",
+            "body": "notes",
+            "assets": [
+                {
+                    "name": "release-manifest.json",
+                    "browser_download_url": "https://example.invalid/release-manifest.json",
+                }
+            ],
+        },
+        {
+            "tag_name": "v0.3.0-beta.1",
+            "draft": False,
+            "prerelease": True,
+            "published_at": "2026-12-20T01:00:00Z",
+            "html_url": "https://github.com/makergain-labs/social-auto-upload-desktop/releases/tag/v0.3.0-beta.1",
+            "body": "beta notes",
+            "assets": [
+                {
+                    "name": filename.replace("0.2.0", "0.3.0-beta.1"),
+                    "browser_download_url": "https://example.invalid/beta.pkg",
+                    "size": 123,
+                }
+            ],
+        },
+    ]
+
+    installed_calls: list[Path] = []
+    tamper_mode = {"bad_bytes": False}
+
+    def fake_fetch_json(url: str) -> Any:
+        if "releases?per_page=20" in url:
+            return releases_list
+        if url.endswith("release-manifest.json"):
+            return manifest_json
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    def fake_download(_url: str, tmp_dest: Path, cb) -> tuple[int, str]:
+        data = payload_bytes + (b"TAMPER" if tamper_mode["bad_bytes"] else b"")
+        tmp_dest.write_bytes(data)
+        cb(len(data), len(data))
+        return len(data), hashlib.sha256(data).hexdigest()
+
+    def fake_launch(path: Path, _candidate: dict[str, Any]) -> dict[str, Any]:
+        installed_calls.append(path)
+        return {"launched": True, "mode": "test", "should_quit_app": False}
+
+    build_info = BuildInfo(
+        version="0.1.0",
+        build_number=10,
+        built_at="2026-12-19T00:00:00Z",
+        channel_hint="stable",
+        platform="macos",
+        arch="arm64",
+        is_dev_build=False,
+    )
+    mgr = UpdateManager(
+        service=service,
+        event_bus=bus,
+        updates_dir=tmp_path / "updates",
+        build_info=build_info,
+        public_key_b64=pub_b64,
+        fetch_json=fake_fetch_json,
+        download_file=fake_download,
+        launch_installer=fake_launch,
+        app_bundle_detector=lambda: None,
+    )
+
+    async def scenario() -> None:
+        # 1. Stable check picks 0.2.0 (ignores 0.3.0-beta.1)
+        state = await mgr.check_for_updates(manual=True)
+        assert state["status"] == "available"
+        assert state["available_update"]["version"] == "0.2.0"
+
+        # 2. Tampered download is rejected
+        tamper_mode["bad_bytes"] = True
+        bad_state = await mgr.download_update()
+        assert bad_state["status"] == "error"
+        assert "SHA-256" in (bad_state["last_error"] or "")
+
+        # 3. Clean download verifies SHA-256 + Ed25519
+        tamper_mode["bad_bytes"] = False
+        ok_state = await mgr.download_update()
+        assert ok_state["status"] == "downloaded"
+        assert ok_state["download_progress"]["verified_sha256"] is True
+        assert ok_state["download_progress"]["verified_signature"] is True
+
+        # 4. Active running job blocks install (anti-double-post safety gate)
+        acc = service.create_account(platform="douyin", display_name="测试号")
+        batch = service.create_batch_with_jobs(
+            title_hint="测试投稿",
+            video_path="/tmp/v.mp4",
+            video_sha256="b" * 64,
+            jobs_spec=[{"account_id": acc["id"], "payload": {"title": "测试"}}],
+        )
+        job_id = batch["jobs"][0]["id"]
+        service.transition_job(job_id, JobStatus.RUNNING)
+
+        with pytest.raises(UpdateBusyError) as exc_info:
+            await mgr.install_update(defer_if_busy=False)
+        assert exc_info.value.job_ids == [job_id]
+        assert mgr.get_state()["status"] == "waiting_idle"
+        assert mgr.get_state()["deferred_install"] is True
+        assert installed_calls == []
+
+        # 5. Also verify waiting_human blocks install
+        service.transition_job(job_id, JobStatus.WAITING_HUMAN)
+        deferred_res = await mgr.install_update(defer_if_busy=True)
+        assert deferred_res["launched"] is False
+        assert deferred_res["deferred"] is True
+        assert installed_calls == []
+
+        # 6. Once job finishes (waiting_human -> running -> success), install succeeds
+        service.transition_job(job_id, JobStatus.RUNNING)
+        service.transition_job(job_id, JobStatus.SUCCESS, work_id="w1")
+        inst_res = await mgr.install_update(defer_if_busy=False)
+        assert inst_res["launched"] is True
+        assert len(installed_calls) == 1
+        assert mgr.get_state()["status"] == "installing"
+
+        # 7. Switching to beta channel finds 0.3.0-beta.1
+        beta_state = await mgr.check_for_updates(manual=True, channel="beta")
+        assert beta_state["status"] == "available"
+        assert beta_state["available_update"]["version"] == "0.3.0-beta.1"
+
+    asyncio.run(scenario())
+
+
+def test_update_api_endpoints_and_409_busy_response(tmp_path: Path) -> None:
+    token = "test-update-token"
+    settings = Settings(home_dir=tmp_path, host="127.0.0.1", port=17865)
+    app = create_app(settings, token=token, bound_port=17865, enable_scheduler=False)
+    headers = {"Authorization": f"Bearer {token}", "Host": "127.0.0.1:17865"}
+
+    with TestClient(app) as client:
+        # Default state
+        res = client.get("/api/v1/updates/state", headers=headers)
+        assert res.status_code == 200
+        body = res.json()
+        assert body["settings"]["channel"] == "stable"
+        assert body["settings"]["auto_check"] is True
+        assert body["settings"]["auto_download_install"] is False
+
+        # Switch to beta channel
+        res = client.put(
+            "/api/v1/updates/settings",
+            headers=headers,
+            json={"channel": "beta", "auto_download_install": True},
+        )
+        assert res.status_code == 200
+        assert res.json()["settings"]["channel"] == "beta"
+        assert res.json()["settings"]["auto_download_install"] is True
+
+        # Invalid channel rejected
+        bad = client.put("/api/v1/updates/settings", headers=headers, json={"channel": "nightly"})
+        assert bad.status_code == 422
+
+        # Mock updater check/download and verify 409 when active job exists
+        mgr: UpdateManager = app.state.updater
+        test_priv_b64, test_pub_b64 = generate_ed25519_keypair()
+        mgr.public_key_b64 = test_pub_b64
+        payload_bytes = b"pkg-bytes"
+        sha = hashlib.sha256(payload_bytes).hexdigest()
+        sig_mac = sign_ed25519(
+            test_priv_b64,
+            canonical_signature_payload("9.9.9-beta.1", "Sadou-mac-9.9.9-beta.1.pkg", sha),
+        )
+        sig_win = sign_ed25519(
+            test_priv_b64,
+            canonical_signature_payload("9.9.9-beta.1", "Sadou-Setup-9.9.9-beta.1.exe", sha),
+        )
+        mgr._fetch_json = lambda url: (  # type: ignore[method-assign]
+            [
+                {
+                    "tag_name": "v9.9.9-beta.1",
+                    "draft": False,
+                    "prerelease": True,
+                    "body": "beta release",
+                    "assets": [
+                        {
+                            "name": "release-manifest.json",
+                            "browser_download_url": "https://example.invalid/release-manifest.json",
+                        }
+                    ],
+                }
+            ]
+            if "releases?per_page=20" in url
+            else {
+                "version": "9.9.9-beta.1",
+                "channel": "beta",
+                "platforms": {
+                    "macos-universal": {
+                        "filename": "Sadou-mac-9.9.9-beta.1.pkg",
+                        "url": "https://example.invalid/pkg",
+                        "size_bytes": len(payload_bytes),
+                        "sha256": sha,
+                        "ed25519_signature": sig_mac,
+                    },
+                    "windows-x64": {
+                        "filename": "Sadou-Setup-9.9.9-beta.1.exe",
+                        "url": "https://example.invalid/exe",
+                        "size_bytes": len(payload_bytes),
+                        "sha256": sha,
+                        "ed25519_signature": sig_win,
+                    },
+                },
+            }
+        )
+        mgr._download_file = lambda _url, tmp, cb: (  # type: ignore[method-assign]
+            tmp.write_bytes(payload_bytes),
+            cb(len(payload_bytes), len(payload_bytes)),
+            (len(payload_bytes), sha),
+        )[-1]
+
+        chk = client.post("/api/v1/updates/check", headers=headers, json={})
+        assert chk.status_code == 200
+        assert chk.json()["status"] == "available"
+
+        dl = client.post("/api/v1/updates/download", headers=headers, json={"wait": True})
+        assert dl.status_code == 200
+        assert dl.json()["status"] == "downloaded"
+        assert dl.json()["download_progress"]["verified_signature"] is True
+
+        # Add a running job -> install returns HTTP 409
+        svc: ControlPlaneService = app.state.service
+        acc = svc.create_account(platform="bilibili", display_name="B站测试")
+        batch = svc.create_batch_with_jobs(
+            title_hint="t",
+            video_path="/tmp/x.mp4",
+            video_sha256="c" * 64,
+            jobs_spec=[{"account_id": acc["id"], "payload": {"title": "t"}}],
+        )
+        jid = batch["jobs"][0]["id"]
+        svc.transition_job(jid, JobStatus.RUNNING)
+
+        inst = client.post("/api/v1/updates/install", headers=headers, json={"defer_if_busy": False})
+        assert inst.status_code == 409
+        assert jid in inst.json()["blocking_job_ids"]
+
+
+def test_generate_release_manifest_signs_and_verifies(tmp_path: Path) -> None:
+    tool = _load_manifest_tool()
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    pkg = artifacts / "Sadou-mac-0.2.0-beta.1.pkg"
+    exe = artifacts / "Sadou-Setup-0.2.0-beta.1.exe"
+    zip_arm = artifacts / "mac-app-arm64.zip"
+    pkg.write_bytes(b"macos-pkg-content")
+    exe.write_bytes(b"windows-exe-content")
+    zip_arm.write_bytes(b"arm64-zip-content")
+
+    priv_b64, pub_b64 = generate_ed25519_keypair()
+    manifest, checksums = tool.build_release_manifest(
+        version="0.2.0-beta.1",
+        build_number=101,
+        built_at="2026-12-20T05:00:00Z",
+        repo="makergain-labs/social-auto-upload-desktop",
+        tag="v0.2.0-beta.1",
+        artifacts_dir=artifacts,
+        notes="Beta notes",
+        private_key_b64=priv_b64,
+    )
+    assert manifest["channel"] == "beta"
+    assert manifest["is_prerelease"] is True
+    assert manifest["build_number"] == 101
+    assert set(manifest["platforms"].keys()) == {"macos-universal", "windows-x64", "macos-arm64"}
+    assert len(checksums) == 3
+
+    for info in manifest["platforms"].values():
+        payload = canonical_signature_payload(manifest["version"], info["filename"], info["sha256"])
+        assert verify_ed25519_signature(pub_b64, payload, info["ed25519_signature"]) is True
+
+
+def test_cli_update_parser_and_dispatch(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from sau_desktop import cli
+    from sau_desktop.client import DaemonClient
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    monkeypatch.setattr(
+        DaemonClient,
+        "get_update_state",
+        lambda self: (calls.append(("status", {})), {"status": "idle"})[1],
+    )
+    monkeypatch.setattr(
+        DaemonClient,
+        "check_updates",
+        lambda self, *, channel=None: (calls.append(("check", {"channel": channel})), {"status": "up_to_date"})[1],
+    )
+    monkeypatch.setattr(
+        DaemonClient,
+        "update_update_settings",
+        lambda self, **kw: (calls.append(("config", kw)), {"ok": True})[1],
+    )
+
+    cli.main(["--json", "update", "status"])
+    cli.main(["--json", "update", "check", "--channel", "beta"])
+    cli.main(["--json", "update", "config", "--channel", "beta", "--auto-check", "off", "--auto-install", "on"])
+
+    assert calls[0] == ("status", {})
+    assert calls[1] == ("check", {"channel": "beta"})
+    assert calls[2] == (
+        "config",
+        {
+            "channel": "beta",
+            "auto_check": False,
+            "auto_download_install": True,
+        },
+    )
+    out = capsys.readouterr().out
+    assert "up_to_date" in out
+
+
+def test_background_check_never_auto_downloads_or_installs(tmp_path: Path) -> None:
+    service = _make_service(tmp_path)
+    service.update_update_settings(auto_download_install=True, channel="stable")
+
+    priv_b64, pub_b64 = generate_ed25519_keypair()
+    payload_bytes = b"pkg-bytes"
+    sha = hashlib.sha256(payload_bytes).hexdigest()
+    sig_mac = sign_ed25519(
+        priv_b64,
+        canonical_signature_payload("9.9.9", "Sadou-mac-9.9.9.pkg", sha),
+    )
+    sig_win = sign_ed25519(
+        priv_b64,
+        canonical_signature_payload("9.9.9", "Sadou-Setup-9.9.9.exe", sha),
+    )
+    build = BuildInfo(
+        version="0.1.0",
+        build_number=10,
+        built_at="2026-12-19T00:00:00Z",
+        channel_hint="stable",
+        platform="macos",
+        arch="arm64",
+        is_dev_build=False,
+    )
+    mgr = UpdateManager(
+        service=service,
+        event_bus=EventBus(),
+        updates_dir=tmp_path / "updates",
+        build_info=build,
+        public_key_b64=pub_b64,
+        fetch_json=lambda url: (
+            [
+                {
+                    "tag_name": "v9.9.9",
+                    "draft": False,
+                    "prerelease": False,
+                    "body": "stable release",
+                    "assets": [
+                        {
+                            "name": "release-manifest.json",
+                            "browser_download_url": "https://example.invalid/release-manifest.json",
+                        }
+                    ],
+                }
+            ]
+            if "releases?per_page=20" in url
+            else {
+                "version": "9.9.9",
+                "channel": "stable",
+                "platforms": {
+                    "macos-universal": {
+                        "filename": "Sadou-mac-9.9.9.pkg",
+                        "url": "https://example.invalid/pkg",
+                        "size_bytes": len(payload_bytes),
+                        "sha256": sha,
+                        "ed25519_signature": sig_mac,
+                    },
+                    "windows-x64": {
+                        "filename": "Sadou-Setup-9.9.9.exe",
+                        "url": "https://example.invalid/exe",
+                        "size_bytes": len(payload_bytes),
+                        "sha256": sha,
+                        "ed25519_signature": sig_win,
+                    },
+                },
+            }
+        ),
+    )
+
+    async def _fail_download(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("background check must never auto-download")
+
+    mgr.download_update = _fail_download  # type: ignore[method-assign]
+    state = asyncio.run(mgr.check_for_updates(manual=False))
+    assert state["status"] == "available"
+    assert state["available_update"]["version"] == "9.9.9"
+

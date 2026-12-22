@@ -93,8 +93,8 @@ def test_multi_content_types_validation_and_idempotency(tmp_path: Path) -> None:
                 "content_body": md_info["text_content"],
                 "article_theme": "grace",
                 "group_ids": [g1["id"]],
-                "dry_run": True,
-                "jobs": [{"account_id": acc_wx["id"], "payload": {"title": "深度复盘", "dry_run": True}}],
+                "dry_run": False,
+                "jobs": [{"account_id": acc_wx["id"], "payload": {"title": "深度复盘", "dry_run": False}}],
             },
         )
         assert art_batch.status_code == 201
@@ -113,8 +113,8 @@ def test_multi_content_types_validation_and_idempotency(tmp_path: Path) -> None:
                 "title_hint": "深度复盘",
                 "content_body": md_info["text_content"],
                 "article_theme": "grace",
-                "dry_run": True,
-                "jobs": [{"account_id": acc_wx["id"], "payload": {"title": "深度复盘", "dry_run": True}}],
+                "dry_run": False,
+                "jobs": [{"account_id": acc_wx["id"], "payload": {"title": "深度复盘", "dry_run": False}}],
             },
         )
         assert art_dup.status_code == 409
@@ -131,8 +131,8 @@ def test_multi_content_types_validation_and_idempotency(tmp_path: Path) -> None:
                 "media_paths": [str(img_file)],
                 "content_body": "配图文案",
                 "group_ids": [g1["id"]],
-                "dry_run": True,
-                "jobs": [{"account_id": acc_dy["id"], "payload": {"title": "图文心得", "dry_run": True}}],
+                "dry_run": False,
+                "jobs": [{"account_id": acc_dy["id"], "payload": {"title": "图文心得", "dry_run": False}}],
             },
         )
         assert note_batch.status_code == 201
@@ -226,8 +226,8 @@ def test_analytics_respects_scheduled_date(tmp_path: Path) -> None:
                 "video_path": "/tmp/v.mp4",
                 "video_sha256": "abc123",
                 "scheduled_at": target_dt.astimezone(timezone.utc).isoformat(),
-                "dry_run": True,
-                "jobs": [{"account_id": acc["id"], "payload": {"dry_run": True}}],
+                "dry_run": False,
+                "jobs": [{"account_id": acc["id"], "payload": {"dry_run": False}}],
             },
         )
         assert b.status_code == 201

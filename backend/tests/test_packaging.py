@@ -3,6 +3,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import plistlib
+import struct
+import zlib
 from pathlib import Path
 
 import pytest
@@ -226,10 +228,400 @@ def test_tauri_shell_resolves_bundled_python_and_waits_for_readiness() -> None:
     assert '"resources"' in lib_rs and '"embedded-python"' in lib_rs
     assert "PYTHONNOUSERSITE" in lib_rs
     assert "PYTHONDONTWRITEBYTECODE" in lib_rs
-    assert "default_window_icon" in lib_rs
+    assert 'include_image!("./icons/tray-icon.png")' in lib_rs
+    assert (REPO_ROOT / "desktop" / "src-tauri" / "icons" / "tray-icon.png").is_file()
+    assert 'icon_templated(tauri::include_image!("./icons/tray-icon-macos.png"))' in lib_rs
+    assert (REPO_ROOT / "desktop" / "src-tauri" / "icons" / "tray-icon-macos.png").is_file()
     assert "TrayIconBuilder" in lib_rs
     assert '#[cfg(target_os = "macos")]' in lib_rs
     assert "RunEvent::Reopen" in lib_rs
     assert "spawn_blocking" in lib_rs
     assert "try_wait" in lib_rs
     assert "remove_file(sau_home().join(\"daemon.json\"))" in lib_rs
+
+
+def _decode_png_rgba(path: Path) -> tuple[int, int, list[tuple[int, int, int, int]]]:
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    pos = 8
+    width = height = bit_depth = color_type = interlace = 0
+    idat = bytearray()
+    while pos < len(data):
+        length = struct.unpack(">I", data[pos : pos + 4])[0]
+        ctype = data[pos + 4 : pos + 8]
+        chunk = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            width, height, bit_depth, color_type, _comp, _filt, interlace = struct.unpack(
+                ">IIBBBBB", chunk
+            )
+        elif ctype == b"IDAT":
+            idat.extend(chunk)
+        elif ctype == b"IEND":
+            break
+    assert bit_depth == 8 and color_type == 6 and interlace == 0
+    raw = zlib.decompress(bytes(idat))
+    bpp = 4
+    stride = width * bpp
+    rows: list[bytearray] = []
+    offset = 0
+    for _ in range(height):
+        ftype = raw[offset]
+        offset += 1
+        row = bytearray(raw[offset : offset + stride])
+        offset += stride
+        prev = rows[-1] if rows else bytearray(stride)
+        if ftype == 1:  # Sub
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
+        elif ftype == 2:  # Up
+            for i in range(stride):
+                row[i] = (row[i] + prev[i]) & 0xFF
+        elif ftype == 3:  # Average
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((a + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:  # Paeth
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                row[i] = (row[i] + pr) & 0xFF
+        elif ftype != 0:
+            raise AssertionError(f"Unsupported PNG filter type: {ftype}")
+        rows.append(row)
+    pixels = [
+        (row[i], row[i + 1], row[i + 2], row[i + 3])
+        for row in rows
+        for i in range(0, stride, bpp)
+    ]
+    return width, height, pixels
+
+
+def test_macos_tray_icon_is_monochrome_retina_template() -> None:
+    icon_path = REPO_ROOT / "desktop" / "src-tauri" / "icons" / "tray-icon-macos.png"
+    assert icon_path.is_file()
+    width, height, pixels = _decode_png_rgba(icon_path)
+    assert (width, height) == (44, 44)
+    alphas = [a for _, _, _, a in pixels]
+    assert 0 in alphas
+    assert 255 in alphas
+    for r, g, b, a in pixels:
+        if a > 0:
+            assert (r, g, b) == (0, 0, 0)
+    xs = [idx % width for idx, (_, _, _, a) in enumerate(pixels) if a > 0]
+    ys = [idx // width for idx, (_, _, _, a) in enumerate(pixels) if a > 0]
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    assert min_x > 0 and max_x < width - 1
+    assert min_y > 0 and max_y < height - 1
+    assert (max_x - min_x + 1) >= 26
+    assert (max_y - min_y + 1) >= 26
+
+
+def test_tauri_build_script_tracks_icon_changes() -> None:
+    build_rs = (REPO_ROOT / "desktop" / "src-tauri" / "build.rs").read_text(encoding="utf-8")
+    assert "cargo:rerun-if-changed=icons" in build_rs
+    assert "tauri_build::build()" in build_rs
+
+
+def test_trim_python_tree_removes_patchright_local_browsers(tmp_path: Path) -> None:
+    mod = _load_module("build_embedded_python", REPO_ROOT / "packaging" / "build_embedded_python.py")
+    root = tmp_path / "python"
+    driver_dir = root / "lib" / "python3.11" / "site-packages" / "patchright" / "driver"
+    driver_node = driver_dir / "node"
+    driver_node.parent.mkdir(parents=True)
+    driver_node.write_bytes(b"node-stub")
+    driver_test = driver_dir / "package" / "node_modules" / "pkg" / "test" / "index.js"
+    driver_test.parent.mkdir(parents=True)
+    driver_test.write_text("module.exports = {};")
+    local_browsers = driver_dir / "package" / ".local-browsers" / "chromium-1234"
+    local_browsers.mkdir(parents=True)
+    (local_browsers / "chrome").write_bytes(b"x" * 2048)
+
+    stats = mod.trim_python_tree(root)
+    assert stats["removed_dirs"] >= 1
+    assert not (driver_dir / "package" / ".local-browsers").exists()
+    assert driver_node.is_file()
+    assert driver_test.is_file()
+
+
+def test_validate_app_archive_layout_and_security(tmp_path: Path) -> None:
+    import stat
+    import zipfile
+
+    mod = _load_module(
+        "validate_app_archive", REPO_ROOT / "packaging" / "macos" / "validate_app_archive.py"
+    )
+    app = mod.DEFAULT_APP_NAME
+
+    def make_zip(name: str, entries: list[tuple[str, bytes, bool]]) -> Path:
+        zpath = tmp_path / name
+        with zipfile.ZipFile(zpath, "w") as zf:
+            for arcname, data, is_link in entries:
+                info = zipfile.ZipInfo(arcname)
+                if is_link:
+                    info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                else:
+                    info.external_attr = (stat.S_IFREG | 0o644) << 16
+                zf.writestr(info, data)
+        return zpath
+
+    # Valid archive with __MACOSX and internal relative symlink
+    good = make_zip(
+        "good.zip",
+        [
+            (f"{app}/Contents/Info.plist", b"<plist/>", False),
+            (f"{app}/Contents/Frameworks/Foo.framework/Current", b"Versions/A", True),
+            (f"__MACOSX/{app}/._Contents", b"meta", False),
+        ],
+    )
+    mod.validate(good)
+
+    # Wrong root directory
+    bad_root = make_zip("bad_root.zip", [("Other.app/Contents/Info.plist", b"", False)])
+    with pytest.raises(ValueError, match="layout"):
+        mod.validate(bad_root)
+
+    # Path traversal (..)
+    bad_dotdot = make_zip(
+        "bad_dotdot.zip",
+        [
+            (f"{app}/Contents/Info.plist", b"", False),
+            (f"{app}/../evil", b"", False),
+        ],
+    )
+    with pytest.raises(ValueError, match="layout"):
+        mod.validate(bad_dotdot)
+
+    # Backslash path
+    bad_backslash = make_zip(
+        "bad_backslash.zip",
+        [(f"{app}\\Contents\\Info.plist", b"", False)],
+    )
+    with pytest.raises(ValueError, match="unsafe path"):
+        mod.validate(bad_backslash)
+
+    # Duplicate normalized entry
+    bad_dup = make_zip(
+        "bad_dup.zip",
+        [
+            (f"{app}/Contents/Info.plist", b"", False),
+            (f"{app}/Contents/Info.plist/", b"", False),
+        ],
+    )
+    with pytest.raises(ValueError, match="layout"):
+        mod.validate(bad_dup)
+
+    # Escaping relative symlink
+    bad_escape = make_zip(
+        "bad_escape.zip",
+        [
+            (f"{app}/Contents/Info.plist", b"", False),
+            (f"{app}/Contents/bad", b"../../../etc/passwd", True),
+        ],
+    )
+    with pytest.raises(ValueError, match="escapes"):
+        mod.validate(bad_escape)
+
+    # Absolute symlink
+    bad_abs = make_zip(
+        "bad_abs.zip",
+        [
+            (f"{app}/Contents/Info.plist", b"", False),
+            (f"{app}/Contents/bad", b"/etc/passwd", True),
+        ],
+    )
+    with pytest.raises(ValueError, match="unsafe"):
+        mod.validate(bad_abs)
+
+    # Entry traversing symlink directory
+    bad_through_link = make_zip(
+        "bad_through_link.zip",
+        [
+            (f"{app}/Contents/Info.plist", b"", False),
+            (f"{app}/Contents/Link", b"Resources", True),
+            (f"{app}/Contents/Link/evil", b"x", False),
+        ],
+    )
+    with pytest.raises(ValueError, match="traverses symlink"):
+        mod.validate(bad_through_link)
+
+    # Missing Info.plist
+    bad_missing = make_zip("bad_missing.zip", [(f"{app}/Contents/MacOS/sau-desktop", b"bin", False)])
+    with pytest.raises(ValueError, match="Info.plist"):
+        mod.validate(bad_missing)
+
+
+def test_audit_app_identity_checks_version_plist_and_codesign(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess as _sp
+
+    mod = _load_module("audit_native_app", REPO_ROOT / "packaging" / "macos" / "audit_native_app.py")
+    app = tmp_path / "撒豆自动投稿.app"
+    (app / "Contents" / "Resources").mkdir(parents=True)
+    version_file = app / "Contents" / "Resources" / "VERSION"
+    plist_file = app / "Contents" / "Info.plist"
+
+    def write_identity(
+        *,
+        ver_text: str = "0.2.0",
+        short_ver: str = "0.2.0",
+        bundle_id: str = "com.makergain.saudesktop",
+        name: str = "撒豆自动投稿",
+        display_name: str = "撒豆自动投稿",
+    ) -> None:
+        version_file.write_text(ver_text + "\n", encoding="utf-8")
+        plist_file.write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleIdentifier": bundle_id,
+                    "CFBundleName": name,
+                    "CFBundleDisplayName": display_name,
+                    "CFBundleShortVersionString": short_ver,
+                }
+            )
+        )
+
+    write_identity()
+    mod.audit_app_identity(app, expected_version="0.2.0")
+    mod.audit_app_identity(app, expected_version="v0.2.0")
+
+    # Mismatched VERSION
+    write_identity(ver_text="0.1.9")
+    with pytest.raises(ValueError, match="VERSION mismatch"):
+        mod.audit_app_identity(app, expected_version="0.2.0")
+
+    # Mismatched bundle ID / display name / short version
+    write_identity(bundle_id="com.example.wrong")
+    with pytest.raises(ValueError, match="CFBundleIdentifier"):
+        mod.audit_app_identity(app, expected_version="0.2.0")
+
+    write_identity(display_name="Wrong Name")
+    with pytest.raises(ValueError, match="CFBundleDisplayName"):
+        mod.audit_app_identity(app, expected_version="0.2.0")
+
+    write_identity(short_ver="0.1.0")
+    with pytest.raises(ValueError, match="CFBundleShortVersionString"):
+        mod.audit_app_identity(app, expected_version="0.2.0")
+
+    # Missing Info.plist
+    plist_file.unlink()
+    with pytest.raises(ValueError, match="Missing Info.plist"):
+        mod.audit_app_identity(app, expected_version="0.2.0")
+
+    # codesign pass/fail
+    write_identity()
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        lambda *a, **kw: _sp.CompletedProcess(a[0], 0, "", ""),
+    )
+    mod.audit_app_identity(app, expected_version="0.2.0", verify_codesign=True)
+
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        lambda *a, **kw: _sp.CompletedProcess(a[0], 1, "", "code object is not signed at all"),
+    )
+    with pytest.raises(ValueError, match="codesign verification failed"):
+        mod.audit_app_identity(app, expected_version="0.2.0", verify_codesign=True)
+
+
+def test_audit_patchright_driver_checks_minos_dylibs_and_local_browsers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess as _sp
+
+    mod = _load_module("audit_native_app", REPO_ROOT / "packaging" / "macos" / "audit_native_app.py")
+    root = tmp_path / "embedded-python"
+    driver_dir = root / "lib" / "python3.11" / "site-packages" / "patchright" / "driver"
+    driver_dir.mkdir(parents=True)
+    node_bin = driver_dir / "node"
+    node_bin.write_bytes(b"fake-macho-node")
+
+    def fake_run_factory(
+        *,
+        archs: str = "arm64",
+        otool_L: str = "/node:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n",
+        otool_l: str = "      cmd LC_BUILD_VERSION\n platform 1\n    minos 13.5\n",
+    ):
+        def _run(cmd, **kw):
+            if cmd[0] == "lipo":
+                return _sp.CompletedProcess(cmd, 0, archs + "\n", "")
+            if cmd[0] == "otool" and cmd[1] == "-L":
+                return _sp.CompletedProcess(cmd, 0, otool_L, "")
+            if cmd[0] == "otool" and cmd[1] == "-l":
+                return _sp.CompletedProcess(cmd, 0, otool_l, "")
+            raise AssertionError(f"Unexpected command: {cmd}")
+
+        return _run
+
+    # Default ceiling (14.0) accepts upstream Node 24 (minos 13.5) and 14.0
+    monkeypatch.setattr(mod.subprocess, "run", fake_run_factory())
+    info = mod.audit_patchright_driver(root, expected_arch="arm64")
+    assert info["minos"] == "13.5"
+
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        fake_run_factory(
+            otool_l="      cmd LC_BUILD_VERSION\n platform 1\n    minos 14.0\n",
+        ),
+    )
+    info = mod.audit_patchright_driver(root, expected_arch="arm64")
+    assert info["minos"] == "14.0"
+
+    # Legacy LC_VERSION_MIN_MACOSX 10.15 passes against default 14.0
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        fake_run_factory(
+            archs="x86_64",
+            otool_l="      cmd LC_VERSION_MIN_MACOSX\n  version 10.15\n      sdk 11.1\n",
+        ),
+    )
+    info = mod.audit_patchright_driver(root, expected_arch="x86_64")
+    assert info["minos"] == "10.15"
+
+    # minos 15.0 is rejected against default 14.0
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        fake_run_factory(
+            otool_l="      cmd LC_BUILD_VERSION\n platform 1\n    minos 15.0\n",
+        ),
+    )
+    with pytest.raises(ValueError, match="requires macOS 15.0"):
+        mod.audit_patchright_driver(root, expected_arch="arm64")
+
+    # Node 24 minos 13.5 is rejected if an explicit 12.0 ceiling is requested
+    monkeypatch.setattr(mod.subprocess, "run", fake_run_factory())
+    with pytest.raises(ValueError, match="requires macOS 13.5"):
+        mod.audit_patchright_driver(root, expected_arch="arm64", max_min_macos="12.0")
+
+    # Homebrew external dylib is rejected
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        fake_run_factory(
+            otool_L="/node:\n\t/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib (compatibility version 3.0.0)\n",
+        ),
+    )
+    with pytest.raises(ValueError, match="non-system dylibs"):
+        mod.audit_patchright_driver(root, expected_arch="arm64")
+
+    # Wrong arch is rejected
+    monkeypatch.setattr(mod.subprocess, "run", fake_run_factory(archs="x86_64"))
+    with pytest.raises(ValueError, match="missing arch arm64"):
+        mod.audit_patchright_driver(root, expected_arch="arm64")
+
+    # Bundled .local-browsers is rejected
+    (driver_dir / "package" / ".local-browsers").mkdir(parents=True)
+    monkeypatch.setattr(mod.subprocess, "run", fake_run_factory())
+    with pytest.raises(ValueError, match="local-browsers"):
+        mod.audit_patchright_driver(root, expected_arch="arm64")
