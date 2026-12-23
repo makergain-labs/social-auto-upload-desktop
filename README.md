@@ -13,7 +13,15 @@
 ![Windows x64](https://img.shields.io/badge/Windows-x64%20(.exe)-0078D4?logo=windows)
 ![CLI & MCP Ready](https://img.shields.io/badge/AI%20Agent-CLI%20%26%20MCP%20Ready-10B981)
 
-[下载安装](#安装与快速开始) · [核心特性](#核心特性) · [支持平台](#支持平台) · [AI Agent 接入](#ai-agent-接入cli--mcp) · [隐私与数据](#本地数据隐私与日志策略) · [本地开发](#技术架构与本地开发) · [建议与反馈](https://github.com/makergain-labs/social-auto-upload-desktop/issues)
+[下载安装](#安装与快速开始) · [界面预览](#界面预览) · [核心特性](#核心特性) · [支持平台](#支持平台) · [AI Agent 接入](#ai-agent-接入cli--mcp) · [隐私与数据](#本地数据隐私与日志策略) · [本地开发](#技术架构与本地开发) · [建议与反馈](https://github.com/makergain-labs/social-auto-upload-desktop/issues)
+
+<br />
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/hero-dashboard-dark.webp" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/hero-dashboard-light.webp" />
+  <img src="docs/assets/screenshots/hero-dashboard-light.webp" width="100%" alt="撒豆自动投稿桌面工作台预览" />
+</picture>
 
 </div>
 
@@ -27,6 +35,55 @@
 >
 > **当前版本状态：Alpha（早期预览版）**
 > 本项目目前处于 **Alpha 预览版**阶段，仍在快速迭代中，界面交互、功能细节与各平台适配可能会持续调整；首次上手建议先使用内置的 Dry-Run 演练模式体验。**非常欢迎大家下载试用，并随时通过 [GitHub Issues](https://github.com/makergain-labs/social-auto-upload-desktop/issues) 提交使用体验、功能建议或平台适配问题反馈！**
+
+---
+
+## 界面预览
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/composer-dark.webp" />
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/composer-light.webp" />
+        <img src="docs/assets/screenshots/composer-light.webp" width="100%" alt="新建投稿界面" />
+      </picture>
+      <br />
+      <sub><b>新建投稿</b> · 多形态发片与多比例封面识别</sub>
+    </td>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/tasks-dark.webp" />
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/tasks-light.webp" />
+        <img src="docs/assets/screenshots/tasks-light.webp" width="100%" alt="任务中心界面" />
+      </picture>
+      <br />
+      <sub><b>任务中心</b> · 发布台账与防重投状态机</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/accounts-dark.webp" />
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/accounts-light.webp" />
+        <img src="docs/assets/screenshots/accounts-light.webp" width="100%" alt="账号与分组界面" />
+      </picture>
+      <br />
+      <sub><b>账号与分组</b> · 21 平台独立隔离管理</sub>
+    </td>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/ai-connect-dark.webp" />
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/ai-connect-light.webp" />
+        <img src="docs/assets/screenshots/ai-connect-light.webp" width="100%" alt="AI Agent 接入界面" />
+      </picture>
+      <br />
+      <sub><b>AI Agent 接入</b> · 一键配置 MCP 与 CLI</sub>
+    </td>
+  </tr>
+</table>
+
+> *界面截图自动跟随 GitHub 浅色 / 深色主题切换，均由 [`scripts/capture_readme_screenshots.py`](scripts/capture_readme_screenshots.py) 使用隔离演示数据自动生成。*
 
 ---
 
@@ -182,6 +239,9 @@ uv run --directory backend python ../scripts/simulate_e2e.py --mode all --artifa
 # 可按需仅跑单层或输出 JSON 报告：
 uv run --directory backend python ../scripts/simulate_e2e.py --mode api --json
 uv run --directory backend python ../scripts/simulate_e2e.py --mode ui --artifacts-dir /tmp/sau-sim-ui
+
+# 1.8 一键生成 / 刷新 README 亮暗双主题界面截图（隔离演示数据，零隐私泄露）
+uv run --directory backend python ../scripts/capture_readme_screenshots.py
 
 # 2. 启动/构建桌面前端
 npm install --prefix desktop
