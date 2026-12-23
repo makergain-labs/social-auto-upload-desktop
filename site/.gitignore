@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.astro/
+.cloudflare/
+.wrangler/
+src/assets/_synced/
+public/og-cover.png
+public/favicon.svg
+public/favicon.png
+.DS_Store

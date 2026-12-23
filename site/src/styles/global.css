@@ -1,0 +1,183 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:is(.dark *));
+
+/* 撒豆自动投稿 (Sadou) "Studio Prism" Design System (matched with desktop/src/index.css) */
+:root {
+  --radius: 0.7rem;
+  --background: oklch(0.986 0.003 260);
+  --foreground: oklch(0.16 0.015 268);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.16 0.015 268);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.16 0.015 268);
+  --primary: oklch(0.21 0.025 268);
+  --primary-foreground: oklch(0.988 0 0);
+  --brand: oklch(0.55 0.21 268);
+  --brand-amber: oklch(0.75 0.16 68);
+  --secondary: oklch(0.962 0.005 260);
+  --secondary-foreground: oklch(0.21 0.025 268);
+  --muted: oklch(0.962 0.005 260);
+  --muted-foreground: oklch(0.51 0.015 264);
+  --accent: oklch(0.955 0.01 265);
+  --accent-foreground: oklch(0.19 0.02 268);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.915 0.008 262);
+  --input: oklch(0.905 0.008 262);
+  --ring: oklch(0.58 0.18 268);
+  --surface-subtle: oklch(0.974 0.005 260);
+}
+
+.dark {
+  --background: oklch(0.135 0.015 268);
+  --foreground: oklch(0.975 0.005 260);
+  --card: oklch(0.175 0.018 268);
+  --card-foreground: oklch(0.975 0.005 260);
+  --popover: oklch(0.175 0.018 268);
+  --popover-foreground: oklch(0.975 0.005 260);
+  --primary: oklch(0.965 0.005 260);
+  --primary-foreground: oklch(0.16 0.02 268);
+  --brand: oklch(0.68 0.19 268);
+  --brand-amber: oklch(0.79 0.15 70);
+  --secondary: oklch(0.23 0.02 268);
+  --secondary-foreground: oklch(0.965 0.005 260);
+  --muted: oklch(0.22 0.02 268);
+  --muted-foreground: oklch(0.69 0.015 264);
+  --accent: oklch(0.24 0.025 268);
+  --accent-foreground: oklch(0.97 0.005 260);
+  --destructive: oklch(0.65 0.22 25);
+  --border: oklch(0.275 0.022 268);
+  --input: oklch(0.3 0.022 268);
+  --ring: oklch(0.66 0.18 268);
+  --surface-subtle: oklch(0.155 0.016 268);
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-brand: var(--brand);
+  --color-brand-amber: var(--brand-amber);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-surface-subtle: var(--surface-subtle);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply m-0 min-w-[320px] bg-background font-sans text-foreground antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+  button,
+  a,
+  summary {
+    cursor: pointer;
+  }
+}
+
+.bg-studio-canvas {
+  background-image:
+    radial-gradient(760px 340px at 14% 0%, color-mix(in oklch, var(--brand) 11%, transparent), transparent 72%),
+    radial-gradient(640px 320px at 88% 2%, color-mix(in oklch, var(--brand-amber) 10%, transparent), transparent 72%),
+    linear-gradient(to right, color-mix(in oklch, var(--border) 42%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklch, var(--border) 42%, transparent) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+}
+
+.bg-studio-fade {
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.65) 55%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.65) 55%, transparent 100%);
+}
+
+@keyframes sau-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.progress-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--brand) 0%,
+    var(--brand-amber) 50%,
+    var(--brand) 100%
+  );
+  background-size: 200% 100%;
+  animation: sau-shimmer 2.4s ease-in-out infinite;
+}
+
+@keyframes sau-pulse-ring {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+}
+
+.pulse-ring {
+  animation: sau-pulse-ring 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+details > summary {
+  list-style: none;
+}
+details > summary::-webkit-details-marker {
+  display: none;
+}
+details[open] .faq-chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .progress-shimmer,
+  .pulse-ring {
+    animation: none;
+  }
+}

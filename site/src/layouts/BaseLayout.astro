@@ -1,0 +1,67 @@
+---
+import "../styles/global.css";
+import type { SiteCopy } from "../i18n/types";
+
+interface Props {
+  copy: SiteCopy;
+  canonicalPath: string;
+}
+
+const { copy, canonicalPath } = Astro.props;
+const siteOrigin = "https://sadou.makergain.com";
+const canonicalUrl = `${siteOrigin}${canonicalPath}`;
+const ogImageUrl = `${siteOrigin}/og-cover.png`;
+---
+
+<!doctype html>
+<html lang={copy.lang} class="scroll-smooth">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{copy.meta.title}</title>
+    <meta name="description" content={copy.meta.description} />
+    <link rel="canonical" href={canonicalUrl} />
+    <link rel="alternate" hreflang="zh-CN" href={`${siteOrigin}/`} />
+    <link rel="alternate" hreflang="en" href={`${siteOrigin}/en/`} />
+    <link rel="alternate" hreflang="x-default" href={`${siteOrigin}/`} />
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/favicon.png" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="撒豆自动投稿 · Sadou" />
+    <meta property="og:title" content={copy.meta.title} />
+    <meta property="og:description" content={copy.meta.description} />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:image" content={ogImageUrl} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content={copy.locale === "zh" ? "zh_CN" : "en_US"} />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={copy.meta.title} />
+    <meta name="twitter:description" content={copy.meta.description} />
+    <meta name="twitter:image" content={ogImageUrl} />
+
+    <meta name="theme-color" content="#f9fafc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#14151c" media="(prefers-color-scheme: dark)" />
+
+    <script is:inline>
+      (function () {
+        try {
+          var saved = localStorage.getItem("sadou-theme");
+          var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (saved === "dark" || (!saved && prefersDark)) {
+            document.documentElement.classList.add("dark");
+          } else {
+            document.documentElement.classList.remove("dark");
+          }
+        } catch (_e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-background text-foreground selection:bg-brand/20 selection:text-foreground">
+    <slot />
+  </body>
+</html>

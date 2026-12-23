@@ -1,0 +1,107 @@
+---
+import { LINKS, type SiteCopy } from "../i18n/types";
+
+interface Props {
+  copy: SiteCopy;
+}
+
+const { copy } = Astro.props;
+---
+
+<section class="py-16 sm:py-20">
+  <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+    <div class="relative overflow-hidden rounded-3xl border border-border bg-card px-6 py-12 text-center shadow-sm sm:px-12 sm:py-16">
+      <div class="bg-studio-canvas pointer-events-none absolute inset-0 opacity-70" aria-hidden="true"></div>
+      <div class="relative mx-auto max-w-2xl">
+        <h2 class="text-balance text-2xl font-semibold tracking-tight text-foreground sm:text-4xl">
+          {copy.ctaFooter.title}
+        </h2>
+        <p class="mt-4 text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
+          {copy.ctaFooter.subtitle}
+        </p>
+        <div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+          <a
+            href={LINKS.releases}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-medium text-primary-foreground shadow-sm transition-opacity hover:opacity-92 sm:w-auto"
+          >
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" x2="12" y1="15" y2="3" />
+            </svg>
+            <span>{copy.ctaFooter.primary}</span>
+          </a>
+          <a
+            href={LINKS.repo}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-card px-5 text-sm font-medium text-foreground transition-colors hover:bg-accent sm:w-auto"
+          >
+            <span>{copy.ctaFooter.secondary}</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="border-t border-border/70 bg-surface-subtle/40 py-12">
+  <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+    <div class="grid grid-cols-1 gap-10 md:grid-cols-12">
+      <div class="md:col-span-5">
+        <div class="flex items-center gap-2.5">
+          <img src="/favicon.svg" alt="" width="28" height="28" class="h-7 w-7" />
+          <span class="text-sm font-semibold text-foreground">{copy.nav.brandName} · {copy.nav.brandSub}</span>
+        </div>
+        <p class="mt-3 max-w-sm text-xs leading-relaxed text-muted-foreground sm:text-sm">
+          {copy.footer.tagline}
+        </p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-8 sm:grid-cols-3 md:col-span-7">
+        {copy.footer.columns.map((col) => (
+          <div>
+            <h3 class="text-xs font-semibold text-foreground">{col.title}</h3>
+            <ul class="mt-3 space-y-2">
+              {col.links.map((link) => (
+                <li>
+                  <a
+                    href={link.href}
+                    target={link.external ? "_blank" : undefined}
+                    rel={link.external ? "noopener noreferrer" : undefined}
+                    class="text-xs text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    {link.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <div class="mt-10 rounded-xl border border-border/70 bg-card/60 p-4 text-xs leading-relaxed text-muted-foreground">
+      <span class="font-semibold text-foreground/85">{copy.footer.disclaimerTitle}：</span>
+      {copy.footer.disclaimer}
+    </div>
+
+    <div class="mt-6 flex flex-col items-start justify-between gap-2 text-xs text-muted-foreground sm:flex-row sm:items-center">
+      <span>{copy.footer.copyright}</span>
+      <span>
+        {copy.footer.upstreamPrefix}
+        <a
+          href={LINKS.upstream}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="underline decoration-border underline-offset-4 transition-colors hover:text-foreground"
+        >
+          dreammis/social-auto-upload
+        </a>
+        {copy.footer.upstreamSuffix}
+      </span>
+    </div>
+  </div>
+</footer>

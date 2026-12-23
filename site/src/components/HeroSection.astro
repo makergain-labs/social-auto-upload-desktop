@@ -1,0 +1,183 @@
+---
+import { Picture } from "astro:assets";
+import { SCREENSHOT_ASSETS } from "../data/screenshots";
+import { LINKS, type SiteCopy } from "../i18n/types";
+
+interface Props {
+  copy: SiteCopy;
+}
+
+const { copy } = Astro.props;
+---
+
+<section class="relative overflow-hidden border-b border-border/60">
+  <div class="bg-studio-canvas bg-studio-fade pointer-events-none absolute inset-0" aria-hidden="true"></div>
+
+  <div class="relative mx-auto max-w-6xl px-4 pb-16 pt-12 sm:px-6 sm:pb-24 sm:pt-20 lg:px-8">
+    <div class="mx-auto max-w-3xl text-center">
+      <div class="mb-6 inline-flex items-center gap-2 rounded-full border border-border bg-card/85 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-2xs backdrop-blur-sm">
+        <span class="h-2 w-2 rounded-full bg-amber-500"></span>
+        <span>{copy.hero.alphaBadge}</span>
+      </div>
+
+      <h1 class="text-balance text-4xl font-semibold tracking-tight text-foreground sm:text-5xl lg:text-[3.5rem] lg:leading-[1.12]">
+        <span class="block">{copy.hero.titleLine1}</span>
+        <span class="bg-gradient-to-r from-[var(--brand)] via-[var(--brand)] to-[var(--brand-amber)] bg-clip-text text-transparent">
+          {copy.hero.titleHighlight}
+        </span>
+      </h1>
+
+      <p class="mx-auto mt-6 max-w-2xl text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg">
+        {copy.hero.subtitle}
+      </p>
+
+      <div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+        <a
+          href={LINKS.releases}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-medium text-primary-foreground shadow-sm transition-all hover:opacity-92 sm:w-auto"
+        >
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" x2="12" y1="15" y2="3" />
+          </svg>
+          <span>{copy.hero.ctaPrimary}</span>
+        </a>
+
+        <a
+          href={LINKS.repo}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-card/90 px-5 text-sm font-medium text-foreground shadow-2xs transition-colors hover:bg-accent sm:w-auto"
+        >
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+          </svg>
+          <span>{copy.hero.ctaGithub}</span>
+        </a>
+
+        <a
+          href={LINKS.status}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-card/70 px-4 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:w-auto"
+        >
+          <span class="h-2 w-2 rounded-full bg-emerald-500"></span>
+          <span>{copy.hero.ctaStatus}</span>
+        </a>
+      </div>
+
+      <p
+        data-os-hint
+        data-mac-hint={copy.hero.ctaMacHint}
+        data-win-hint={copy.hero.ctaWinHint}
+        data-default-hint={copy.hero.ctaDefaultHint}
+        class="mt-4 text-xs font-medium text-foreground/80"
+      >
+        {copy.hero.ctaDefaultHint}
+      </p>
+
+      <p class="mt-2 text-xs text-muted-foreground">
+        {copy.hero.requirements}
+      </p>
+    </div>
+
+    <!-- Interactive 5-View Product Preview -->
+    <div class="mt-12 sm:mt-16" data-preview-root>
+      <div class="mb-4 flex items-center justify-center">
+        <div
+          role="tablist"
+          aria-label="Product views"
+          class="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-border bg-card/90 p-1 shadow-2xs backdrop-blur-sm"
+        >
+          {copy.hero.previewTabs.map((tab, idx) => (
+            <button
+              type="button"
+              role="tab"
+              id={`tab-${tab.key}`}
+              aria-selected={idx === 0 ? "true" : "false"}
+              aria-controls={`panel-${tab.key}`}
+              data-preview-tab={tab.key}
+              class:list={[
+                "shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all sm:text-sm",
+                idx === 0
+                  ? "bg-primary text-primary-foreground shadow-2xs"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+              ]}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div class="relative mx-auto max-w-5xl">
+        <div class="pointer-events-none absolute -inset-x-6 -inset-y-4 rounded-[2rem] bg-gradient-to-b from-[var(--brand)]/10 via-transparent to-[var(--brand-amber)]/8 blur-2xl" aria-hidden="true"></div>
+
+        <div class="relative overflow-hidden rounded-2xl border border-border/80 bg-card/70 p-2 shadow-xl shadow-black/5 backdrop-blur-sm dark:shadow-black/35 sm:p-3">
+          {copy.hero.previewTabs.map((tab, idx) => {
+            const assets = SCREENSHOT_ASSETS[tab.key];
+            const isEager = Boolean(assets.eager);
+            return (
+              <div
+                role="tabpanel"
+                id={`panel-${tab.key}`}
+                aria-labelledby={`tab-${tab.key}`}
+                data-preview-panel={tab.key}
+                class={idx === 0 ? "block" : "hidden"}
+              >
+                <div class="overflow-hidden rounded-xl border border-border/60 bg-surface-subtle">
+                  <Picture
+                    src={assets.light}
+                    alt={tab.alt}
+                    widths={[960, 1440]}
+                    sizes="(max-width: 1024px) 100vw, 1024px"
+                    formats={["avif", "webp"]}
+                    fallbackFormat="webp"
+                    quality={70}
+                    loading={isEager ? "eager" : "lazy"}
+                    fetchpriority={isEager ? "high" : "auto"}
+                    decoding={isEager ? "sync" : "async"}
+                    class="block h-auto w-full dark:hidden"
+                  />
+                  <Picture
+                    src={assets.dark}
+                    alt={tab.alt}
+                    widths={[960, 1440]}
+                    sizes="(max-width: 1024px) 100vw, 1024px"
+                    formats={["avif", "webp"]}
+                    fallbackFormat="webp"
+                    quality={70}
+                    loading={isEager ? "eager" : "lazy"}
+                    fetchpriority={isEager ? "high" : "auto"}
+                    decoding={isEager ? "sync" : "async"}
+                    class="hidden h-auto w-full dark:block"
+                  />
+                </div>
+                <p class="px-2 pb-1 pt-3 text-center text-xs text-muted-foreground sm:text-sm">
+                  {tab.caption}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <p class="mt-6 text-center text-xs text-muted-foreground">
+        <span class="font-medium text-foreground/80">{copy.hero.unofficialNote}</span>
+        <span> · {copy.hero.unofficialPrefix}</span>
+        <a
+          href={LINKS.upstream}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="underline decoration-border underline-offset-4 transition-colors hover:text-foreground"
+        >
+          dreammis/social-auto-upload
+        </a>
+        <span>{copy.hero.unofficialSuffix}</span>
+      </p>
+    </div>
+  </div>
+</section>

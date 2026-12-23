@@ -1,0 +1,175 @@
+---
+import PlatformBadgeIcon from "./PlatformBadgeIcon.astro";
+import { DOMESTIC_PLATFORMS, OVERSEAS_PLATFORMS } from "../data/platforms";
+import { LINKS, type SiteCopy } from "../i18n/types";
+
+interface Props {
+  copy: SiteCopy;
+}
+
+const { copy } = Astro.props;
+---
+
+<section id="platforms" class="scroll-mt-20 border-b border-border/60 py-16 sm:py-24">
+  <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+    <div class="mx-auto max-w-2xl text-center">
+      <p class="text-xs font-semibold tracking-[0.16em] text-[var(--brand)]">
+        {copy.platforms.eyebrow}
+      </p>
+      <h2 class="mt-3 text-balance text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+        {copy.platforms.title}
+      </h2>
+      <p class="mt-4 text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
+        {copy.platforms.subtitle}
+      </p>
+    </div>
+
+    <!-- Live Status Banner hydrated from sadou-status.makergain.com -->
+    <div class="mt-10 flex flex-col items-start justify-between gap-4 rounded-2xl border border-border bg-card/85 p-4 shadow-2xs sm:flex-row sm:items-center sm:px-6">
+      <div class="flex items-start gap-3 sm:items-center">
+        <span class="relative mt-1 flex h-2.5 w-2.5 shrink-0 sm:mt-0">
+          <span data-status-ping class="pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75"></span>
+          <span data-status-dot class="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
+        </span>
+        <div>
+          <p data-status-summary class="text-sm font-medium text-foreground">
+            {copy.platforms.statusBanner.fallbackLabel}
+          </p>
+          <p data-status-meta class="text-xs text-muted-foreground">
+            {copy.platforms.statusBanner.loading}
+          </p>
+        </div>
+      </div>
+
+      <a
+        href={LINKS.status}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+      >
+        <span>{copy.platforms.statusBanner.cta}</span>
+        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 17 17 7M7 7h10v10" />
+        </svg>
+      </a>
+    </div>
+
+    <div class="mt-10 space-y-10">
+      <!-- Domestic Platforms -->
+      <div>
+        <div class="mb-4 flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-foreground">{copy.platforms.domesticTitle}</h3>
+          <span class="h-px flex-1 bg-border/70 ml-4"></span>
+        </div>
+
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {DOMESTIC_PLATFORMS.map((p) => {
+            const name = copy.locale === "zh" ? p.zhName : p.enName;
+            const note = copy.locale === "zh" ? p.noteZh : p.noteEn;
+            return (
+              <div
+                data-platform-card={p.key}
+                class:list={[
+                  "group relative flex flex-col justify-between gap-3 rounded-xl border bg-card p-3.5 shadow-2xs transition-colors",
+                  p.highRisk
+                    ? "border-amber-500/35 bg-amber-500/[0.03]"
+                    : "border-border hover:border-border/90 hover:bg-surface-subtle/60",
+                ]}
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex min-w-0 items-center gap-2.5">
+                    <PlatformBadgeIcon platform={p} locale={copy.locale} />
+                    <span class="truncate text-sm font-medium text-foreground">{name}</span>
+                  </div>
+                  <span
+                    data-platform-status-dot={p.key}
+                    title={p.highRisk ? copy.platforms.statusBanner.highRisk : copy.platforms.statusBanner.operational}
+                    class:list={[
+                      "h-2 w-2 shrink-0 rounded-full",
+                      p.highRisk ? "bg-amber-500" : "bg-muted-foreground/30",
+                    ]}
+                  />
+                </div>
+
+                <div class="flex flex-wrap items-center gap-1.5">
+                  {p.contentTypes.map((ct) => (
+                    <span class="rounded-md bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-secondary-foreground">
+                      {copy.platforms.contentTypeLabels[ct]}
+                    </span>
+                  ))}
+                  {p.highRisk && (
+                    <span class="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                      {copy.platforms.highRiskBadge}
+                    </span>
+                  )}
+                  <span
+                    data-platform-status-rate={p.key}
+                    class="ml-auto text-[11px] tabular-nums text-muted-foreground"
+                  ></span>
+                </div>
+
+                {note && <p class="text-[11px] leading-snug text-muted-foreground">{note}</p>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <!-- Overseas Platforms -->
+      <div>
+        <div class="mb-4 flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-foreground">{copy.platforms.overseasTitle}</h3>
+          <span class="h-px flex-1 bg-border/70 ml-4"></span>
+        </div>
+
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {OVERSEAS_PLATFORMS.map((p) => {
+            const name = copy.locale === "zh" ? p.zhName : p.enName;
+            const note = copy.locale === "zh" ? p.noteZh : p.noteEn;
+            return (
+              <div
+                data-platform-card={p.key}
+                class="group relative flex flex-col justify-between gap-3 rounded-xl border border-border bg-card p-3.5 shadow-2xs transition-colors hover:border-border/90 hover:bg-surface-subtle/60"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex min-w-0 items-center gap-2.5">
+                    <PlatformBadgeIcon platform={p} locale={copy.locale} />
+                    <span class="truncate text-sm font-medium text-foreground">{name}</span>
+                  </div>
+                  <span
+                    data-platform-status-dot={p.key}
+                    title={copy.platforms.statusBanner.operational}
+                    class="h-2 w-2 shrink-0 rounded-full bg-muted-foreground/30"
+                  />
+                </div>
+
+                <div class="flex flex-wrap items-center gap-1.5">
+                  {p.contentTypes.map((ct) => (
+                    <span class="rounded-md bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-secondary-foreground">
+                      {copy.platforms.contentTypeLabels[ct]}
+                    </span>
+                  ))}
+                  {p.officialApi && (
+                    <span class="rounded-md bg-[var(--brand)]/12 px-1.5 py-0.5 text-[11px] font-medium text-[var(--brand)]">
+                      {copy.platforms.officialApiBadge}
+                    </span>
+                  )}
+                  <span
+                    data-platform-status-rate={p.key}
+                    class="ml-auto text-[11px] tabular-nums text-muted-foreground"
+                  ></span>
+                </div>
+
+                {note && <p class="text-[11px] leading-snug text-muted-foreground">{note}</p>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+
+    <p class="mt-6 text-center text-xs text-muted-foreground">
+      {copy.platforms.manifestNote}
+    </p>
+  </div>
+</section>
