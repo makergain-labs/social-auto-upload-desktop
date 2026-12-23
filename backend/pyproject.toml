@@ -1,6 +1,6 @@
 [project]
 name = "sadou"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Local Python control plane daemon for 撒豆自动投稿 (Sadou)"
 requires-python = ">=3.11"
 dependencies = [
