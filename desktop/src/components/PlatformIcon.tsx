@@ -275,7 +275,7 @@ export function AccountAvatar({
   account,
   size = "md",
   showStatusDot = false,
-  showPlatformBadge = true,
+  showPlatformBadge = false,
   className,
 }: {
   account: Pick<Account, "id" | "platform" | "display_name" | "health_status"> & {

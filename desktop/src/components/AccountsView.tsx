@@ -1699,7 +1699,7 @@ export function AccountsView({
                                   <AccountAvatar
                                     account={acc}
                                     size="md"
-                                    showPlatformBadge
+                                    showPlatformBadge={false}
                                     showStatusDot={false}
                                   />
                                   <div className="min-w-0 flex-1">
@@ -1721,6 +1721,7 @@ export function AccountsView({
                                       )}
                                     </div>
                                     <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+                                      <PlatformIcon platform={acc.platform} size="xs" />
                                       <span className="shrink-0">
                                         {PLATFORM_LABELS[acc.platform] ?? acc.platform}
                                       </span>

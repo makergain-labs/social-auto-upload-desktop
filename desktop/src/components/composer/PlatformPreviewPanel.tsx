@@ -280,8 +280,9 @@ export function PlatformPreviewPanel({
           <AccountAvatar account={acc} size="sm" showPlatformBadge={false} showStatusDot={false} />
           <div className="min-w-0">
             <div className="truncate font-semibold text-foreground">{acc.display_name}</div>
-            <div className="text-[10px] text-muted-foreground">
-              {PLATFORM_LABELS[acc.platform] ?? acc.platform}
+            <div className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
+              <PlatformIcon platform={acc.platform} size="xs" className="h-3.5 w-3.5 rounded-[3px]" />
+              <span className="truncate">{PLATFORM_LABELS[acc.platform] ?? acc.platform}</span>
             </div>
           </div>
         </div>

@@ -316,10 +316,10 @@ function TimeColumnsPanel({
         <span>时</span>
         <span>分</span>
       </div>
-      <div className="grid h-[212px] grid-cols-2 divide-x divide-border/60">
+      <div className="grid h-[212px] grid-cols-2 grid-rows-[minmax(0,1fr)] divide-x divide-border/60 overflow-hidden">
         <div
           ref={hourListRef}
-          className="space-y-0.5 overflow-y-auto p-1 [scrollbar-width:thin]"
+          className="min-h-0 space-y-0.5 overflow-y-auto overscroll-contain p-1 [scrollbar-width:thin]"
         >
           {HOURS.map((h) => {
             const active = h === hour;
@@ -345,7 +345,7 @@ function TimeColumnsPanel({
         </div>
         <div
           ref={minuteListRef}
-          className="space-y-0.5 overflow-y-auto p-1 [scrollbar-width:thin]"
+          className="min-h-0 space-y-0.5 overflow-y-auto overscroll-contain p-1 [scrollbar-width:thin]"
         >
           {minutes.map((m) => {
             const active = m === snappedMin;

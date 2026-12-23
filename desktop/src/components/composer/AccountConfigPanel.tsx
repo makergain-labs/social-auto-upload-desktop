@@ -205,7 +205,7 @@ export function AccountConfigPanel({
       <div className="space-y-3 border-b border-border bg-surface-subtle/50 px-5 py-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex min-w-0 items-center gap-3">
-            <AccountAvatar account={account} size="lg" showPlatformBadge showStatusDot={false} />
+            <AccountAvatar account={account} size="lg" showPlatformBadge={false} showStatusDot={false} />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="truncate text-sm font-semibold text-foreground">{account.display_name}</h2>
@@ -218,7 +218,10 @@ export function AccountConfigPanel({
                 )}
               </div>
               <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                <span>{platLabel}</span>
+                <span className="inline-flex items-center gap-1">
+                  <PlatformIcon platform={account.platform} size="xs" />
+                  <span>{platLabel}</span>
+                </span>
                 {(account.groups ?? []).map((g) => (
                   <span
                     key={g.id}

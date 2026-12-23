@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Eye,
@@ -17,8 +17,10 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { sauApi, type AIProvider } from "@/lib/api";
 
+type PresetKey = "deepseek" | "custom";
+
 interface ProviderPreset {
-  key: string;
+  key: PresetKey;
   label: string;
   name: string;
   baseUrl: string;
@@ -36,22 +38,6 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     hint: "性价比高、中文精简效果好",
   },
   {
-    key: "openai",
-    label: "OpenAI",
-    name: "OpenAI",
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o-mini",
-    hint: "官方 OpenAI 协议",
-  },
-  {
-    key: "qwen",
-    label: "通义千问",
-    name: "通义千问",
-    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    model: "qwen-plus",
-    hint: "阿里云 DashScope 兼容接口",
-  },
-  {
     key: "custom",
     label: "自定义协议",
     name: "自定义 OpenAI 模型",
@@ -60,6 +46,20 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     hint: "任意兼容 /chat/completions 的服务",
   },
 ];
+
+const DEEPSEEK_PRESET = PROVIDER_PRESETS[0];
+
+function normalizeBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/, "");
+}
+
+function inferPresetKey(baseUrl?: string | null): PresetKey {
+  return normalizeBaseUrl(baseUrl ?? "") === DEEPSEEK_PRESET.baseUrl ? "deepseek" : "custom";
+}
+
+function getProviderSignature(p?: AIProvider | null): string | null {
+  return p ? `${p.id}|${p.name}|${p.base_url}|${p.model}|${p.enabled}` : null;
+}
 
 export function AiProviderConfigCard({
   providers,
@@ -73,11 +73,14 @@ export function AiProviderConfigCard({
   compact?: boolean;
 }) {
   const existing = providers.find((p) => p.enabled) ?? providers[0] ?? null;
+  const initialBaseUrl = existing?.base_url || DEEPSEEK_PRESET.baseUrl;
 
   const [providerId, setProviderId] = useState<string | undefined>(existing?.id);
-  const [name, setName] = useState(existing?.name || "DeepSeek");
-  const [baseUrl, setBaseUrl] = useState(existing?.base_url || "https://api.deepseek.com/v1");
-  const [model, setModel] = useState(existing?.model || "deepseek-chat");
+  const [name, setName] = useState(existing?.name || DEEPSEEK_PRESET.name);
+  const [baseUrl, setBaseUrl] = useState(initialBaseUrl);
+  const [model, setModel] = useState(existing?.model || DEEPSEEK_PRESET.model);
+  const [selectedPreset, setSelectedPreset] = useState<PresetKey>(() => inferPresetKey(initialBaseUrl));
+  const lastSyncedSignatureRef = useRef<string | null>(getProviderSignature(existing));
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [enabled, setEnabled] = useState(existing ? existing.enabled : true);
@@ -89,30 +92,65 @@ export function AiProviderConfigCard({
 
   useEffect(() => {
     const target = providers.find((p) => p.id === providerId) ?? providers.find((p) => p.enabled) ?? providers[0];
-    if (target) {
-      setProviderId(target.id);
-      setName(target.name);
-      setBaseUrl(target.base_url || "https://api.deepseek.com/v1");
-      setModel(target.model || "deepseek-chat");
-      setEnabled(target.enabled);
-    }
+    if (!target) return;
+    const signature = getProviderSignature(target);
+    if (signature === lastSyncedSignatureRef.current) return;
+    lastSyncedSignatureRef.current = signature;
+    const nextBaseUrl = target.base_url || DEEPSEEK_PRESET.baseUrl;
+    setProviderId(target.id);
+    setName(target.name);
+    setBaseUrl(nextBaseUrl);
+    setModel(target.model || DEEPSEEK_PRESET.model);
+    setEnabled(target.enabled);
+    setSelectedPreset(inferPresetKey(nextBaseUrl));
   }, [providers, providerId]);
 
   const savedTarget = providers.find((p) => p.id === providerId) ?? null;
 
   const applyPreset = (preset: ProviderPreset) => {
-    setName(preset.name);
-    if (preset.key !== "custom") {
-      setBaseUrl(preset.baseUrl);
-      setModel(preset.model);
-    }
     setTestResult(null);
     setError(null);
+    if (preset.key === "deepseek") {
+      setSelectedPreset("deepseek");
+      setName(preset.name);
+      setBaseUrl(preset.baseUrl);
+      setModel(preset.model);
+      return;
+    }
+    if (selectedPreset === "custom") return;
+    setSelectedPreset("custom");
+    if (
+      savedTarget &&
+      inferPresetKey(savedTarget.base_url) === "custom" &&
+      normalizeBaseUrl(baseUrl) === DEEPSEEK_PRESET.baseUrl
+    ) {
+      setName(savedTarget.name || preset.name);
+      setBaseUrl(savedTarget.base_url);
+      setModel(savedTarget.model);
+      return;
+    }
+    if (!name.trim() || name.trim() === DEEPSEEK_PRESET.name) {
+      setName(preset.name);
+    }
+    if (normalizeBaseUrl(baseUrl) === DEEPSEEK_PRESET.baseUrl) {
+      setBaseUrl("");
+    }
+    if (model.trim() === DEEPSEEK_PRESET.model) {
+      setModel("");
+    }
   };
 
   const handleTest = async () => {
     setError(null);
     setTestResult(null);
+    if (!baseUrl.trim()) {
+      setError("请先填写 Base URL");
+      return;
+    }
+    if (!model.trim()) {
+      setError("请先填写模型名称（Model）");
+      return;
+    }
     setTesting(true);
     try {
       const res = await sauApi.testAIProvider({
@@ -131,14 +169,25 @@ export function AiProviderConfigCard({
 
   const handleSave = async () => {
     setError(null);
+    if (selectedPreset === "custom") {
+      if (!baseUrl.trim()) {
+        setError("请填写自定义协议的 Base URL");
+        return;
+      }
+      if (!model.trim()) {
+        setError("请填写自定义协议的模型名称（Model）");
+        return;
+      }
+    }
     setSaving(true);
     try {
+      const fallbackName = selectedPreset === "custom" ? "自定义 OpenAI 模型" : DEEPSEEK_PRESET.name;
       const saved = await sauApi.upsertAIProvider({
         id: providerId,
-        name: name.trim() || "DeepSeek",
+        name: name.trim() || fallbackName,
         kind: "openai_compatible",
-        base_url: baseUrl.trim() || "https://api.deepseek.com/v1",
-        model: model.trim() || "deepseek-chat",
+        base_url: baseUrl.trim() || DEEPSEEK_PRESET.baseUrl,
+        model: model.trim() || DEEPSEEK_PRESET.model,
         api_key: apiKey.trim() ? apiKey.trim() : undefined,
         enabled,
       });
@@ -184,11 +233,12 @@ export function AiProviderConfigCard({
         <div className="text-xs font-medium text-muted-foreground">快速预设（OpenAI 兼容协议）</div>
         <div className="flex flex-wrap gap-1.5">
           {PROVIDER_PRESETS.map((preset) => {
-            const active = preset.key !== "custom" && baseUrl.trim() === preset.baseUrl;
+            const active = selectedPreset === preset.key;
             return (
               <button
                 key={preset.key}
                 type="button"
+                aria-pressed={active}
                 title={preset.hint}
                 onClick={() => applyPreset(preset)}
                 className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
@@ -213,7 +263,7 @@ export function AiProviderConfigCard({
             id="ai-cfg-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="例如：DeepSeek"
+            placeholder={selectedPreset === "custom" ? "例如：自定义 OpenAI 模型" : "例如：DeepSeek"}
             className="h-9 text-xs"
           />
         </div>
@@ -225,7 +275,7 @@ export function AiProviderConfigCard({
             id="ai-cfg-model"
             value={model}
             onChange={(e) => setModel(e.target.value)}
-            placeholder="deepseek-chat"
+            placeholder={selectedPreset === "custom" ? "输入模型名称（Model）" : "deepseek-chat"}
             className="h-9 font-mono text-xs"
           />
         </div>
@@ -239,10 +289,15 @@ export function AiProviderConfigCard({
           id="ai-cfg-baseurl"
           value={baseUrl}
           onChange={(e) => {
-            setBaseUrl(e.target.value);
+            const next = e.target.value;
+            setBaseUrl(next);
+            setSelectedPreset(inferPresetKey(next));
             setTestResult(null);
+            setError(null);
           }}
-          placeholder="https://api.deepseek.com/v1"
+          placeholder={
+            selectedPreset === "custom" ? "https://your-endpoint.example.com/v1" : "https://api.deepseek.com/v1"
+          }
           className="h-9 font-mono text-xs"
         />
       </div>

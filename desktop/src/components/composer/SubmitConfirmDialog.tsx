@@ -126,14 +126,14 @@ export function SubmitConfirmDialog({
       description={describeMode(effExec, effDelivery)}
       maxWidthClass="max-w-4xl"
     >
-      <div className="flex max-h-[75vh] flex-col gap-3">
+      <div className="flex max-h-[min(72vh,calc(90vh-140px))] flex-col gap-3">
         {effExec === "dry_run" && (
           <div className="shrink-0 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] text-sky-900 dark:border-sky-900 dark:bg-sky-950/35 dark:text-sky-200">
             模拟演练仅验证本地参数、文件路径与提交流程，<strong>未验证</strong>线上登录态、上传速度、平台审核与真实发布结果。
           </div>
         )}
 
-        <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-border">
+        <div className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-xl border border-border">
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 z-10 border-b border-border bg-surface-subtle text-[11px] text-muted-foreground">
               <tr>

@@ -87,7 +87,7 @@ export function LogDrawer({
             transition={{ type: "spring", stiffness: 360, damping: 34 }}
             className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border bg-card shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-border px-5 py-4">
+            <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-4">
               <div className="flex items-center gap-2.5">
                 <Terminal className="h-4 w-4 text-muted-foreground" />
                 <div>
@@ -123,7 +123,7 @@ export function LogDrawer({
                 </Button>
               </div>
             </div>
-            <div className="flex-1 overflow-y-auto bg-surface-subtle/60 p-4 font-mono text-xs">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface-subtle/60 p-4 font-mono text-xs">
               {job.status === "failed" &&
                 job.error_code === "engine_bug" &&
                 telemetryState &&

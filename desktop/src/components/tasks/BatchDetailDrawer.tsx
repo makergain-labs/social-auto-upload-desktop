@@ -334,7 +334,7 @@ export function BatchDetailDrawer({
             </div>
 
             {/* Scrollable Body */}
-            <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5">
               {/* Summary Card */}
               <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-border bg-surface-subtle/50 p-4">
                 <div className="flex min-w-0 flex-1 items-start gap-3.5">

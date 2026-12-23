@@ -233,7 +233,7 @@ export function Sidebar({
     >
       {/* Brand mark + top collapse toggle */}
       {!collapsed ? (
-        <div className="mb-4 flex items-center justify-between gap-1.5 px-1">
+        <div className="mb-4 flex shrink-0 items-center justify-between gap-1.5 px-1">
           <div className="flex min-w-0 items-center gap-2.5 overflow-visible" title={brandTooltip}>
             <BrandLogo
               size={34}
@@ -285,7 +285,7 @@ export function Sidebar({
           </button>
         </div>
       ) : (
-        <div className="mb-4 flex flex-col items-center gap-2">
+        <div className="mb-4 flex shrink-0 flex-col items-center gap-2">
           <div className="flex items-center justify-center overflow-visible" title={brandTooltip}>
             <BrandLogo
               size={34}
@@ -308,7 +308,7 @@ export function Sidebar({
       )}
 
       {/* Creation CTA Zone: 1 primary + 1 secondary */}
-      <div className={cn("space-y-1.5", collapsed && "flex flex-col items-center")}>
+      <div className={cn("shrink-0 space-y-1.5", collapsed && "flex flex-col items-center")}>
         <button
           type="button"
           onClick={() => onSelect("publish")}
@@ -343,10 +343,10 @@ export function Sidebar({
         </button>
       </div>
 
-      <div className="my-3 border-t border-border/60" />
+      <div className="my-3 shrink-0 border-t border-border/60" />
 
       {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto" aria-label="主导航">
+      <nav className="min-h-0 flex-1 overflow-y-auto" aria-label="主导航">
         <div className="space-y-1">
           {PRIMARY_NAV_ITEMS.map(renderNavItem)}
         </div>
@@ -359,7 +359,7 @@ export function Sidebar({
       </nav>
 
       {/* Bottom pinned settings + utility controls + status */}
-      <div className="mt-auto space-y-2 border-t border-border/60 pt-2.5">
+      <div className="mt-auto shrink-0 space-y-2 border-t border-border/60 pt-2.5">
         {renderNavItem({ key: "settings", label: "设置", icon: Settings })}
 
         {!collapsed ? (

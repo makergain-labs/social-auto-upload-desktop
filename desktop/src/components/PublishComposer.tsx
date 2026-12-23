@@ -3093,7 +3093,7 @@ export function PublishComposer({
       <div className="grid gap-4 lg:grid-cols-[248px_minmax(0,1fr)_316px] xl:grid-cols-[260px_minmax(0,1fr)_336px]">
         {/* Left rail: Common draft + Selected accounts switcher */}
         <aside className="flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xs lg:sticky lg:top-2 lg:max-h-[calc(100vh-148px)] lg:self-start">
-          <div className="space-y-2 border-b border-border p-2.5">
+          <div className="shrink-0 space-y-2 border-b border-border p-2.5">
             <button
               type="button"
               onClick={() => setActiveTarget("__common__")}
@@ -3148,7 +3148,7 @@ export function PublishComposer({
             </div>
           </div>
 
-          <div className="max-h-[260px] flex-1 space-y-1 overflow-y-auto p-2 lg:max-h-none">
+          <div className="min-h-0 max-h-[260px] flex-1 space-y-1 overflow-y-auto overscroll-contain p-2 lg:max-h-none">
             {selectedAccounts.length === 0 ? (
               <div className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-[11px] text-muted-foreground">
                 暂未选择账号
@@ -3182,16 +3182,19 @@ export function PublishComposer({
                       <AccountAvatar
                         account={acc}
                         size="sm"
-                        showPlatformBadge
+                        showPlatformBadge={false}
                         showStatusDot={false}
                       />
                       <div className="min-w-0">
                         <div className="truncate text-xs font-medium text-foreground">
                           {acc.display_name}
                         </div>
-                        <div className="truncate text-[10px] text-muted-foreground">
-                          {PLATFORM_LABELS[acc.platform] ?? acc.platform}
-                          {acc.health_status !== "ok" ? " · 待登录" : ""}
+                        <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-muted-foreground">
+                          <PlatformIcon platform={acc.platform} size="xs" className="h-3.5 w-3.5 rounded-[3px]" />
+                          <span className="truncate">
+                            {PLATFORM_LABELS[acc.platform] ?? acc.platform}
+                            {acc.health_status !== "ok" ? " · 待登录" : ""}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -3209,7 +3212,7 @@ export function PublishComposer({
               })
             )}
           </div>
-          <div className="hidden items-center justify-between border-t border-border/70 bg-surface-subtle/40 px-2.5 py-1.5 text-[10px] text-muted-foreground lg:flex">
+          <div className="hidden shrink-0 items-center justify-between border-t border-border/70 bg-surface-subtle/40 px-2.5 py-1.5 text-[10px] text-muted-foreground lg:flex">
             <span>快捷键切换</span>
             <span className="font-mono">↑ / ↓</span>
           </div>
@@ -5094,7 +5097,7 @@ export function PublishComposer({
           aria-modal="true"
           aria-label="文章专注写作模式"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-5 py-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-5 py-3">
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
               <Input
@@ -5172,7 +5175,7 @@ export function PublishComposer({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-border/70 bg-surface-subtle/50 px-5 py-2 text-xs">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/70 bg-surface-subtle/50 px-5 py-2 text-xs">
             <Button type="button" variant="ghost" size="sm" onClick={() => insertFocusMarkdown("\n## ", "\n", "小节标题")}>
               H2
             </Button>
@@ -5206,7 +5209,7 @@ export function PublishComposer({
             </Button>
           </div>
 
-          <div className={`grid min-h-0 flex-1 gap-6 overflow-hidden p-5 ${articleView === "split" ? "md:grid-cols-2" : "mx-auto w-full max-w-4xl grid-cols-1"}`}>
+          <div className={`grid min-h-0 flex-1 gap-6 overflow-hidden p-5 ${articleView === "split" ? "grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] md:grid-cols-2 md:grid-rows-[minmax(0,1fr)]" : "mx-auto w-full max-w-4xl grid-cols-1 grid-rows-[minmax(0,1fr)]"}`}>
             {articleView !== "preview" && (
               <Textarea
                 ref={focusTextareaRef}
@@ -5216,11 +5219,11 @@ export function PublishComposer({
                   invalidatePreflight();
                 }}
                 placeholder={"# 文章主标题\n\n沉浸式写作区域，支持 Markdown 与快捷工具栏..."}
-                className="h-full min-h-[300px] resize-none rounded-xl border-border bg-card p-5 font-mono text-sm leading-7"
+                className="h-full min-h-0 resize-none rounded-xl border-border bg-card p-5 font-mono text-sm leading-7"
               />
             )}
             {articleView !== "edit" && (
-              <div className="h-full overflow-y-auto rounded-xl border border-border bg-card p-6">
+              <div className="h-full min-h-0 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-6">
                 <MarkdownPreview
                   content={articleBody || "（正文预览区）"}
                   theme={articleTheme}

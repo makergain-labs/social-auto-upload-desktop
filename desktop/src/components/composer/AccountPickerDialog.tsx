@@ -208,12 +208,15 @@ export function AccountPickerDialog({
         }`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          <AccountAvatar account={acc} size="md" showPlatformBadge showStatusDot={false} />
+          <AccountAvatar account={acc} size="md" showPlatformBadge={false} showStatusDot={false} />
           <div className="min-w-0">
             <div className="truncate text-xs font-semibold text-foreground">{acc.display_name}</div>
-            <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-              {PLATFORM_LABELS[acc.platform] ?? acc.platform}
-              {acc.notes ? ` · ${acc.notes}` : ""}
+            <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+              <PlatformIcon platform={acc.platform} size="xs" />
+              <span className="truncate">
+                {PLATFORM_LABELS[acc.platform] ?? acc.platform}
+                {acc.notes ? ` · ${acc.notes}` : ""}
+              </span>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
               {!selectable ? (
@@ -255,9 +258,9 @@ export function AccountPickerDialog({
       maxWidthClass="max-w-5xl"
     >
       <div className="flex flex-col gap-3">
-        <div className="grid max-h-[62vh] min-h-[360px] grid-cols-1 overflow-hidden rounded-xl border border-border md:grid-cols-[216px_minmax(0,1fr)]">
+        <div className="grid h-[clamp(280px,62vh,680px)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-xl border border-border md:grid-cols-[216px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
           {/* Left group tree */}
-          <div className="flex gap-1 overflow-x-auto border-b border-border bg-surface-subtle/50 p-2.5 md:flex-col md:overflow-y-auto md:border-b-0 md:border-r">
+          <div className="flex min-h-0 gap-1 overflow-x-auto border-b border-border bg-surface-subtle/50 p-2.5 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:overscroll-contain md:border-b-0 md:border-r">
             {[
               { id: "all", label: "全部账号", count: accounts.length },
               { id: "selected", label: "仅看已选", count: tempIds.size },
@@ -354,7 +357,7 @@ export function AccountPickerDialog({
 
           {/* Right search + platform filter + grid */}
           <div className="flex min-h-0 flex-col bg-background">
-            <div className="space-y-2 border-b border-border p-3">
+            <div className="shrink-0 space-y-2 border-b border-border p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[180px] flex-1">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -447,7 +450,7 @@ export function AccountPickerDialog({
               </div>
             </div>
 
-            <div className="flex-1 space-y-4 overflow-y-auto p-3">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3">
               {visibleAccounts.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border py-10 text-center text-xs text-muted-foreground">
                   没有符合条件的账号，试试清空搜索词或切换分组。
