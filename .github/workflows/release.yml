@@ -255,6 +255,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.resolve-version.outputs.tag }}
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+          REPO: ${{ github.repository }}
           PRERELEASE: ${{ needs.resolve-version.outputs.prerelease }}
           CHANNEL: ${{ needs.resolve-version.outputs.channel }}
         run: |
@@ -264,18 +266,60 @@ jobs:
             PRE_FLAG="--prerelease"
           fi
           rm -f release-assets/latest-mac.json release-assets/latest-win.json
+          UPLOAD_SPECS=()
+          for f in release-assets/*; do
+            [[ -f "${f}" ]] || continue
+            base="$(basename "${f}")"
+            case "${base}" in
+              Sadou-mac-*.pkg)
+                UPLOAD_SPECS+=("${f}#macOS 通用安装包（Apple Silicon & Intel 推荐）.pkg")
+                ;;
+              Sadou-Setup-*.exe)
+                UPLOAD_SPECS+=("${f}#Windows x64 安装包.exe")
+                ;;
+              mac-app-arm64.zip)
+                UPLOAD_SPECS+=("${f}#[应用内自动更新] mac-app-arm64.zip")
+                ;;
+              mac-app-x86_64.zip)
+                UPLOAD_SPECS+=("${f}#[应用内自动更新] mac-app-x86_64.zip")
+                ;;
+              release-manifest.json)
+                UPLOAD_SPECS+=("${f}#[自动更新清单] release-manifest.json")
+                ;;
+              SHA256SUMS.txt)
+                UPLOAD_SPECS+=("${f}#[校验和] SHA256SUMS.txt")
+                ;;
+              *)
+                UPLOAD_SPECS+=("${f}")
+                ;;
+            esac
+          done
+          NOTES_HEADER="$(cat <<EOF
+          ## 快速下载 / Quick Download
+
+          | 系统 | 推荐安装包 | 说明 |
+          | --- | --- | --- |
+          | **macOS**（Apple Silicon & Intel 通用） | [\`Sadou-mac-${VERSION}.pkg\`](https://github.com/${REPO}/releases/download/${TAG}/Sadou-mac-${VERSION}.pkg) | 双击安装，自动识别 M 系列 / Intel 芯片并配置 \`sadou\` 命令行 |
+          | **Windows**（x64） | [\`Sadou-Setup-${VERSION}.exe\`](https://github.com/${REPO}/releases/download/${TAG}/Sadou-Setup-${VERSION}.exe) | 双击安装程序向导完成安装 |
+
+          > ℹ️ 下方 Assets 中的 \`mac-app-arm64.zip\`、\`mac-app-x86_64.zip\`、\`release-manifest.json\`、\`SHA256SUMS.txt\` 仅供**应用内自动更新与完整性校验**使用，手动安装无需下载。
+
+          ---
+          EOF
+          )"
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            EXISTING_SHA="$(gh api "repos/${{ github.repository }}/git/ref/tags/${TAG}" --jq '.object.sha' 2>/dev/null || true)"
+            EXISTING_SHA="$(gh api "repos/${REPO}/git/ref/tags/${TAG}" --jq '.object.sha' 2>/dev/null || true)"
             if [[ -n "${EXISTING_SHA}" && "${EXISTING_SHA}" != "${{ github.sha }}" ]]; then
               echo "::error::Existing tag ${TAG} points to ${EXISTING_SHA}, expected ${GITHUB_SHA}."
               exit 1
             fi
-            gh release upload "${TAG}" release-assets/* --clobber
+            gh release upload "${TAG}" "${UPLOAD_SPECS[@]}" --clobber
           else
             # shellcheck disable=SC2086
-            gh release create "${TAG}" release-assets/* \
+            gh release create "${TAG}" "${UPLOAD_SPECS[@]}" \
               --target "${{ github.sha }}" \
               --title "Sadou ${TAG} (${CHANNEL})" \
+              --notes "${NOTES_HEADER}" \
               --generate-notes \
               ${PRE_FLAG}
           fi
