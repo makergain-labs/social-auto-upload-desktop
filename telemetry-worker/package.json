@@ -1,0 +1,9 @@
+{
+  "name": "sadou-telemetry",
+  "type": "module",
+  "private": true,
+  "devDependencies": {
+    "cf": "1.3.0",
+    "wrangler": "4.175.0"
+  }
+}
