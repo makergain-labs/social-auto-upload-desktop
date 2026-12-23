@@ -92,16 +92,62 @@ function readInitialTasksViewMode(): "list" | "calendar" {
   return "list";
 }
 
-function publishModeLabel(kind: BatchSummary["publishModeKind"]): string {
-  switch (kind) {
+function describeBatchPublishMode(s: BatchSummary): {
+  label: string;
+  title?: string;
+  tone: "platform" | "local" | "mixed" | "neutral";
+} {
+  switch (s.publishModeKind) {
     case "scheduled":
-      return "定时发布";
+      if (s.scheduleStrategyKind === "platform") {
+        return {
+          label: "平台定时",
+          title: "提交后立即上传至平台原生定时排期，平台确认后可关机",
+          tone: "platform",
+        };
+      }
+      if (s.scheduleStrategyKind === "local") {
+        return {
+          label: "本机定时",
+          title: "保存在本机队列，到点后由本机自动上传（需保持软件运行）",
+          tone: "local",
+        };
+      }
+      if (s.scheduleStrategyKind === "mixed") {
+        return {
+          label: "混合定时",
+          title: `平台定时 ${s.platformScheduledCount} 个账号 · 本机定时 ${s.localScheduledCount} 个账号`,
+          tone: "mixed",
+        };
+      }
+      return { label: "定时发布", tone: "neutral" };
     case "draft":
-      return "平台草稿";
+      return { label: "平台草稿", tone: "neutral" };
     case "mixed":
-      return "混合";
+      if (s.scheduleStrategyKind === "platform") {
+        return {
+          label: "混合 · 平台定时",
+          title: "批次含多种发布方式（定时部分为平台定时）",
+          tone: "platform",
+        };
+      }
+      if (s.scheduleStrategyKind === "local") {
+        return {
+          label: "混合 · 本机定时",
+          title: "批次含多种发布方式（定时部分为本机定时）",
+          tone: "local",
+        };
+      }
+      if (s.scheduleStrategyKind === "mixed") {
+        return {
+          label: "混合定时",
+          title: `含平台定时 ${s.platformScheduledCount} · 本机定时 ${s.localScheduledCount}`,
+          tone: "mixed",
+        };
+      }
+      return { label: "混合", tone: "neutral" };
     default:
-      return "立即发布";
+      return { label: "立即发布", tone: "neutral" };
   }
 }
 
@@ -240,10 +286,10 @@ export function LogsView({
   const summaryMap = useMemo(() => {
     const m = new Map<string, BatchSummary>();
     for (const b of batches) {
-      m.set(b.id, summarizeBatch(b));
+      m.set(b.id, summarizeBatch(b, policies));
     }
     return m;
-  }, [batches]);
+  }, [batches, policies]);
 
   const scopedBatches = useMemo(() => {
     return batches.filter((b) => {
@@ -330,6 +376,8 @@ export function LogsView({
         if (modeFilter === "scheduled" && s.publishModeKind !== "scheduled" && s.publishModeKind !== "mixed") {
           return false;
         }
+        if (modeFilter === "scheduled_platform" && s.platformScheduledCount === 0) return false;
+        if (modeFilter === "scheduled_local" && s.localScheduledCount === 0) return false;
         if (modeFilter === "automatic" && s.publishModeKind !== "automatic") return false;
         if (modeFilter === "draft" && s.publishModeKind !== "draft") return false;
       }
@@ -755,7 +803,7 @@ export function LogsView({
     let skippedSuccessJobs = 0;
 
     for (const b of selectedBatches) {
-      const s = summaryMap.get(b.id) ?? summarizeBatch(b);
+      const s = summaryMap.get(b.id) ?? summarizeBatch(b, policies);
       if (s.canDelete) {
         deletableBatchIds.push(b.id);
         if (b.jobs.some((j) => j.status === "unknown")) unknownBatches += 1;
@@ -1254,7 +1302,9 @@ export function LogsView({
               options={[
                 { value: "all", label: "全部方式" },
                 { value: "automatic", label: "立即发布" },
-                { value: "scheduled", label: "定时发布" },
+                { value: "scheduled", label: "全部定时" },
+                { value: "scheduled_platform", label: "平台定时" },
+                { value: "scheduled_local", label: "本机定时" },
                 { value: "draft", label: "平台草稿" },
               ]}
             />
@@ -1303,10 +1353,14 @@ export function LogsView({
                   <span>
                     方式：
                     {modeFilter === "scheduled"
-                      ? "定时发布"
-                      : modeFilter === "draft"
-                        ? "平台草稿"
-                        : "立即发布"}
+                      ? "全部定时"
+                      : modeFilter === "scheduled_platform"
+                        ? "平台定时"
+                        : modeFilter === "scheduled_local"
+                          ? "本机定时"
+                          : modeFilter === "draft"
+                            ? "平台草稿"
+                            : "立即发布"}
                   </span>
                   <X className="h-3 w-3 text-muted-foreground" />
                 </button>
@@ -1400,7 +1454,7 @@ export function LogsView({
                     </th>
                     <th className="min-w-[260px] px-3 py-2.5 font-medium">作品</th>
                     <th className="w-[290px] min-w-[230px] px-3 py-2.5 font-medium">分发范围</th>
-                    <th className="w-[112px] px-3 py-2.5 font-medium">发布方式</th>
+                    <th className="w-[128px] px-3 py-2.5 font-medium">发布方式</th>
                     <th className="w-[215px] px-3 py-2.5 font-medium">执行结果</th>
                     <th className="w-[96px] px-3 py-2.5 font-medium">创建时间</th>
                     <th className="w-[100px] px-3 py-2.5 text-right font-medium">操作</th>
@@ -1427,7 +1481,7 @@ export function LogsView({
                           </td>
                         </tr>
                         {items.map((batch) => {
-                          const s = summaryMap.get(batch.id) ?? summarizeBatch(batch);
+                          const s = summaryMap.get(batch.id) ?? summarizeBatch(batch, policies);
                           const ct = (batch.content_type || "video") as ContentType;
                           const Icon = contentIcon(ct);
                           const checked = selectedBatchIds.has(batch.id);
@@ -1525,12 +1579,31 @@ export function LogsView({
 
                               {/* Publish Mode */}
                               <td className="px-3 py-3 align-middle text-foreground">
-                                <div className="flex items-center gap-1">
-                                  {s.publishModeKind === "scheduled" && (
-                                    <CalendarClock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                                  )}
-                                  <span>{publishModeLabel(s.publishModeKind)}</span>
-                                </div>
+                                {(() => {
+                                  const modeMeta = describeBatchPublishMode(s);
+                                  const iconToneClass =
+                                    modeMeta.tone === "platform"
+                                      ? "text-sky-600 dark:text-sky-400"
+                                      : modeMeta.tone === "local"
+                                        ? "text-amber-600 dark:text-amber-400"
+                                        : modeMeta.tone === "mixed"
+                                          ? "text-violet-600 dark:text-violet-400"
+                                          : "text-muted-foreground";
+                                  return (
+                                    <div
+                                      className="flex items-center gap-1"
+                                      title={modeMeta.title}
+                                    >
+                                      {(s.publishModeKind === "scheduled" ||
+                                        s.scheduleStrategyKind !== null) && (
+                                        <CalendarClock
+                                          className={`h-3.5 w-3.5 shrink-0 ${iconToneClass}`}
+                                        />
+                                      )}
+                                      <span className="truncate">{modeMeta.label}</span>
+                                    </div>
+                                  );
+                                })()}
                                 {s.scheduledPreview && (
                                   <div
                                     className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground"

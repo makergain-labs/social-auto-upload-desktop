@@ -1,5 +1,10 @@
 import { stripAnsi } from "@/lib/logFormat";
-import type { PublishBatch, PublishJob } from "@/lib/api";
+import type {
+  ContentType,
+  PlatformPolicyItem,
+  PublishBatch,
+  PublishJob,
+} from "@/lib/api";
 
 export type DateBucket = "today" | "yesterday" | "earlier";
 
@@ -20,6 +25,9 @@ export type PlatformAggregateState =
   | "dismissed";
 
 export type PublishModeKind = "automatic" | "scheduled" | "draft" | "mixed";
+
+export type ScheduleStrategy = "platform" | "local";
+export type ScheduleStrategyKind = "platform" | "local" | "mixed" | null;
 
 export function getBeijingDateKey(dateOrIso: Date | string | null | undefined): string {
   if (!dateOrIso) return "";
@@ -156,6 +164,36 @@ export function effectivePublishMode(job: PublishJob, batchScheduledAt?: string 
   return due && String(due).trim() ? "scheduled" : "automatic";
 }
 
+export function effectiveScheduleStrategy(
+  job: PublishJob,
+  batch?: Pick<PublishBatch, "scheduled_at" | "content_type"> | null,
+  policies?: Record<string, PlatformPolicyItem>,
+): ScheduleStrategy | null {
+  const mode = effectivePublishMode(job, batch?.scheduled_at);
+  if (Boolean(job.payload?.save_draft) || mode !== "scheduled") return null;
+  const raw = String(job.payload?.schedule_strategy ?? "").trim().toLowerCase();
+  if (raw === "platform") return "platform";
+  if (raw === "local") return "local";
+  const pol = policies?.[job.platform];
+  if (!pol) return null;
+  if (!pol.supports_platform_schedule) return "local";
+  if (Array.isArray(pol.scheduled_content_types)) {
+    const ct = (
+      String(job.payload?.content_type ?? batch?.content_type ?? "video")
+        .trim()
+        .toLowerCase() || "video"
+    ) as ContentType;
+    return pol.scheduled_content_types.includes(ct) ? "platform" : "local";
+  }
+  return "platform";
+}
+
+export function scheduleStrategyLabel(strategy: ScheduleStrategy | null): string {
+  if (strategy === "platform") return "平台定时";
+  if (strategy === "local") return "本机定时";
+  return "定时发布";
+}
+
 export function isJobUnconfirmed(job: PublishJob): boolean {
   return (
     job.status === "success" &&
@@ -200,10 +238,20 @@ export function isJobActive(job: PublishJob): boolean {
 export function humanStatusBadge(
   job: PublishJob,
   batchScheduledAt?: string | null,
+  policies?: Record<string, PlatformPolicyItem>,
+  batchContentType?: ContentType | null,
 ): {
   label: string;
   variant: "success" | "warning" | "danger" | "info" | "secondary" | "outline";
 } {
+  const strategy = effectiveScheduleStrategy(
+    job,
+    {
+      scheduled_at: batchScheduledAt ?? null,
+      content_type: batchContentType ?? "video",
+    },
+    policies,
+  );
   if (isJobDryRun(job)) {
     return job.status === "success"
       ? { label: "演练完成", variant: "secondary" }
@@ -229,7 +277,7 @@ export function humanStatusBadge(
     }
     if (
       (effectivePublishMode(job, batchScheduledAt) === "scheduled" &&
-        job.payload?.schedule_strategy !== "local") ||
+        strategy !== "local") ||
       verStatus === "scheduled"
     ) {
       return { label: "投稿成功（已定时）", variant: "success" };
@@ -256,9 +304,12 @@ export function humanStatusBadge(
     case "cancelled":
       return { label: "已取消", variant: "secondary" };
     default:
-      return effectivePublishMode(job, batchScheduledAt) === "scheduled"
-        ? { label: "待定时执行", variant: "outline" }
-        : { label: "排队中", variant: "outline" };
+      if (effectivePublishMode(job, batchScheduledAt) === "scheduled") {
+        if (strategy === "platform") return { label: "待上传排期", variant: "outline" };
+        if (strategy === "local") return { label: "本机待执行", variant: "outline" };
+        return { label: "待定时执行", variant: "outline" };
+      }
+      return { label: "排队中", variant: "outline" };
   }
 }
 
@@ -281,6 +332,9 @@ export interface BatchSummary {
   dismissibleAttention: number;
   hasScheduled: boolean;
   publishModeKind: PublishModeKind;
+  scheduleStrategyKind: ScheduleStrategyKind;
+  platformScheduledCount: number;
+  localScheduledCount: number;
   scheduledPreview: string | null;
   platforms: string[];
   platformStates: Record<string, PlatformAggregateState>;
@@ -302,7 +356,10 @@ const STATE_PRIORITY: Record<PlatformAggregateState, number> = {
   dismissed: 0,
 };
 
-export function summarizeBatch(batch: PublishBatch): BatchSummary {
+export function summarizeBatch(
+  batch: PublishBatch,
+  policies?: Record<string, PlatformPolicyItem>,
+): BatchSummary {
   const jobs = batch.jobs || [];
   const total = jobs.length;
   const isDry = isBatchDryRun(batch);
@@ -320,6 +377,8 @@ export function summarizeBatch(batch: PublishBatch): BatchSummary {
   let dismissed = 0;
   let scheduledQueued = 0;
   let scheduledDone = 0;
+  let platformScheduledCount = 0;
+  let localScheduledCount = 0;
   let attention = 0;
   let dismissibleAttention = 0;
   let activeJob: PublishJob | null = null;
@@ -332,12 +391,15 @@ export function summarizeBatch(batch: PublishBatch): BatchSummary {
 
   for (const job of jobs) {
     const mode = effectivePublishMode(job, batch.scheduled_at);
+    const strat = effectiveScheduleStrategy(job, batch, policies);
     const isDraftMode =
       Boolean(job.payload?.save_draft) || mode === "manual";
     if (isDraftMode) {
       modeSet.add("draft");
     } else if (mode === "scheduled") {
       modeSet.add("scheduled");
+      if (strat === "platform") platformScheduledCount += 1;
+      else if (strat === "local") localScheduledCount += 1;
     } else {
       modeSet.add("automatic");
     }
@@ -415,7 +477,7 @@ export function summarizeBatch(batch: PublishBatch): BatchSummary {
         ok += 1;
         jState = "success";
         if (
-          (mode === "scheduled" && job.payload?.schedule_strategy !== "local") ||
+          (mode === "scheduled" && strat !== "local") ||
           verStatus === "scheduled"
         ) {
           scheduledDone += 1;
@@ -462,6 +524,14 @@ export function summarizeBatch(batch: PublishBatch): BatchSummary {
         : modeSet.has("draft")
           ? "draft"
           : "automatic";
+  const scheduleStrategyKind: ScheduleStrategyKind =
+    platformScheduledCount > 0 && localScheduledCount > 0
+      ? "mixed"
+      : platformScheduledCount > 0
+        ? "platform"
+        : localScheduledCount > 0
+          ? "local"
+          : null;
 
   const isActive = jobs.some((j) => ["running", "validating", "queued"].includes(j.status));
   const isAttention = attention > 0;
@@ -487,6 +557,9 @@ export function summarizeBatch(batch: PublishBatch): BatchSummary {
     dismissibleAttention,
     hasScheduled,
     publishModeKind,
+    scheduleStrategyKind,
+    platformScheduledCount,
+    localScheduledCount,
     scheduledPreview,
     platforms,
     platformStates,

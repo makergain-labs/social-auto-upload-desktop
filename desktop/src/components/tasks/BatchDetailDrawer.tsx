@@ -45,6 +45,7 @@ import {
 } from "@/lib/api";
 import {
   effectivePublishMode,
+  effectiveScheduleStrategy,
   explainJobError,
   formatBeijingTime,
   formatProgressPhase,
@@ -54,7 +55,9 @@ import {
   isJobDismissibleAttention,
   isJobDraftSaved,
   isJobDryRun,
+  scheduleStrategyLabel,
   summarizeBatch,
+  type BatchSummary,
 } from "@/components/tasks/taskStatus";
 
 export type DrawerFilterTab = "all" | "attention" | "running" | "success";
@@ -65,13 +68,23 @@ function contentIcon(ct: ContentType) {
   return Film;
 }
 
-function publishModeText(kind: ReturnType<typeof summarizeBatch>["publishModeKind"]): string {
-  switch (kind) {
+function publishModeText(summary: BatchSummary): string {
+  switch (summary.publishModeKind) {
     case "scheduled":
+      if (summary.scheduleStrategyKind === "platform") return "平台定时";
+      if (summary.scheduleStrategyKind === "local") return "本机定时";
+      if (summary.scheduleStrategyKind === "mixed") {
+        return `混合定时（平台 ${summary.platformScheduledCount} · 本机 ${summary.localScheduledCount}）`;
+      }
       return "定时发布";
     case "draft":
       return "平台草稿";
     case "mixed":
+      if (summary.scheduleStrategyKind === "platform") return "混合方式（含平台定时）";
+      if (summary.scheduleStrategyKind === "local") return "混合方式（含本机定时）";
+      if (summary.scheduleStrategyKind === "mixed") {
+        return `混合方式（平台定时 ${summary.platformScheduledCount} · 本机定时 ${summary.localScheduledCount}）`;
+      }
       return "混合方式";
     default:
       return "立即发布";
@@ -219,7 +232,10 @@ export function BatchDetailDrawer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [batch, disabledShortcuts, onClose, onStepBatch]);
 
-  const summary = useMemo(() => (batch ? summarizeBatch(batch) : null), [batch]);
+  const summary = useMemo(
+    () => (batch ? summarizeBatch(batch, policies) : null),
+    [batch, policies],
+  );
 
   const accountById = useMemo(
     () => Object.fromEntries(accounts.map((a) => [a.id, a])),
@@ -363,7 +379,7 @@ export function BatchDetailDrawer({
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                         <span>{CONTENT_TYPE_LABELS[(batch.content_type || "video") as ContentType] ?? "视频"}</span>
                         <span>·</span>
-                        <span>{publishModeText(summary.publishModeKind)}</span>
+                        <span>{publishModeText(summary)}</span>
                         {summary.scheduledPreview && (
                           <>
                             <span>·</span>
@@ -551,7 +567,13 @@ export function BatchDetailDrawer({
                       </tr>
                     ) : (
                       sortedFilteredJobs.map((job) => {
-                        const badge = humanStatusBadge(job, batch.scheduled_at);
+                        const schedStrategy = effectiveScheduleStrategy(job, batch, policies);
+                        const badge = humanStatusBadge(
+                          job,
+                          batch.scheduled_at,
+                          policies,
+                          batch.content_type,
+                        );
                         const isMissingFile =
                           job.status === "failed" &&
                           Boolean(job.error_detail) &&
@@ -589,7 +611,25 @@ export function BatchDetailDrawer({
                               />
                             </td>
                             <td className="px-3.5 py-3 align-middle">
-                              <Badge variant={badge.variant}>{badge.label}</Badge>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge variant={badge.variant}>{badge.label}</Badge>
+                                {schedStrategy !== null && (
+                                  <span
+                                    title={
+                                      schedStrategy === "platform"
+                                        ? "平台定时：提交后立即上传至平台原生定时排期，平台确认后可关机"
+                                        : "本机定时：保存在本机队列，到点后由本机自动上传（需保持软件运行）"
+                                    }
+                                    className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium leading-none ${
+                                      schedStrategy === "platform"
+                                        ? "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                                        : "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                    }`}
+                                  >
+                                    {scheduleStrategyLabel(schedStrategy)}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="px-3.5 py-3 align-middle text-xs text-muted-foreground">
                               {job.status === "unknown" ? (
@@ -647,11 +687,20 @@ export function BatchDetailDrawer({
                                       ? `已暂停 · 原定 ${formatBeijingTime(dueRaw)}`
                                       : "已暂停等待手动恢复";
                                   }
-                                  return isQueuedSched
-                                    ? dueRaw
-                                      ? `排队中 · 定时于 ${formatBeijingTime(dueRaw)}`
-                                      : "排队中 · 等待定时发布时间"
-                                    : "排队等待执行...";
+                                  if (!isQueuedSched) return "排队等待执行...";
+                                  if (schedStrategy === "platform") {
+                                    return dueRaw
+                                      ? `待上传至平台排期 · 计划 ${formatBeijingTime(dueRaw)}`
+                                      : "待上传至平台排期";
+                                  }
+                                  if (schedStrategy === "local") {
+                                    return dueRaw
+                                      ? `本机排队中 · 到点执行 ${formatBeijingTime(dueRaw)}`
+                                      : "本机排队中 · 等待定时发布时间";
+                                  }
+                                  return dueRaw
+                                    ? `排队中 · 定时于 ${formatBeijingTime(dueRaw)}`
+                                    : "排队中 · 等待定时发布时间";
                                 })()
                               ) : job.error_detail ? (
                                 stripAnsi(job.error_detail)
@@ -663,9 +712,16 @@ export function BatchDetailDrawer({
                                   const dueRaw = String(
                                     job.payload?.scheduled_at ?? batch.scheduled_at ?? "",
                                   ).trim();
-                                  return dueRaw
-                                    ? `定时于 ${formatBeijingTime(dueRaw)}`
-                                    : `更新于 ${formatBeijingTime(job.updated_at)}`;
+                                  if (!dueRaw) {
+                                    return `更新于 ${formatBeijingTime(job.updated_at)}`;
+                                  }
+                                  if (schedStrategy === "platform") {
+                                    return `平台定时于 ${formatBeijingTime(dueRaw)}`;
+                                  }
+                                  if (schedStrategy === "local") {
+                                    return `已按本机计划（${formatBeijingTime(dueRaw)}）执行发布`;
+                                  }
+                                  return `定时于 ${formatBeijingTime(dueRaw)}`;
                                 })()
                               ) : (
                                 `更新于 ${formatBeijingTime(job.updated_at)}`

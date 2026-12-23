@@ -1933,6 +1933,7 @@ export interface PlatformPolicyItem {
   schedule_minute_step: number | null;
   schedule_max_calendar_months: number | null;
   supports_platform_schedule?: boolean;
+  scheduled_content_types?: ContentType[] | null;
   engine_supported?: boolean;
   auto_publish_enabled: boolean;
   selectable?: boolean;
