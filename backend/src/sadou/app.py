@@ -25,7 +25,7 @@ from urllib.parse import unquote, urlparse
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from sadou import __version__
 from sadou.account_locks import AccountBusyError, AccountLockManager
@@ -52,6 +52,7 @@ from sadou.logging_store import (
 from sadou.notifier import Notifier
 from sadou.policies import PLATFORM_POLICIES
 from sadou.protocol import RunnerEvent, RunnerRequest
+from sadou.sau_runner import has_syncable_local_cookies, is_account_mismatch_error
 from sadou.scheduler import JobScheduler
 from sadou.file_picker import pick_local_files
 from sadou.spreadsheet import parse_spreadsheet_bytes
@@ -124,9 +125,15 @@ from sadou.schemas import (
     UpdateDownloadRequest,
     UpdateInstallRequest,
     UpdateSettingsRequest,
+    ThreadsCredentialsStatusResponse,
+    ThreadsCredentialsUpdateRequest,
+    ThreadsOAuthExchangeRequest,
     XCredentialsStatusResponse,
     XCredentialsUpdateRequest,
     XOAuth2AuthorizeRequest,
+    YouTubeCredentialsStatusResponse,
+    YouTubeCredentialsUpdateRequest,
+    YouTubeOAuth2AuthorizeRequest,
 )
 from sadou.security import LocalSecurityMiddleware
 from sadou.service import ControlPlaneService
@@ -225,11 +232,24 @@ class _OpenBrowserRequest(BaseModel):
     url: str | None = None
 
 
+class _EmbeddedReleaseRequest(BaseModel):
+    lease_id: str | None = None
+
+
+class _EmbeddedSyncRequest(BaseModel):
+    lease_id: str | None = None
+    base_injected_keys: list[str] = []
+    cookies: list[dict[str, Any]] = []
+    origins: dict[str, Any] = {}
+
+
 class _OpenBrowserResponse(BaseModel):
     account_id: str
     platform: str
+    display_name: str | None = None
     ok: bool
     already_open: bool = False
+    refreshed: bool | None = None
     url: str
     pid: int | None = None
     message: str
@@ -242,6 +262,7 @@ def create_app(
     bound_port: int | None = None,
     enable_scheduler: bool = False,
     runner_command: list[str] | None = None,
+    max_transient_retries: int = 1,
 ) -> FastAPI:
     """Create the authenticated FastAPI control plane application."""
     port = bound_port if bound_port is not None else settings.port
@@ -343,6 +364,7 @@ def create_app(
             settings=settings,
             check_media_exists=True,
             max_concurrency=max_concurrency,
+            max_transient_retries=max_transient_retries,
             on_job_settled=updater.notify_job_settled,
             account_locks=account_locks,
         )
@@ -589,6 +611,19 @@ def create_app(
     @app.get("/api/v1/system/policies")
     def get_policies() -> dict[str, Any]:
         return {k: v.to_dict() for k, v in PLATFORM_POLICIES.items()}
+
+    @app.get("/api/v1/system/selector-registry")
+    def get_selector_registry(request: Request) -> dict[str, Any]:
+        from sadou.upstream_bridge import VENDORED_SAU_DIR
+
+        vendor_str = str(VENDORED_SAU_DIR)
+        if vendor_str not in sys.path:
+            sys.path.insert(0, vendor_str)
+        from utils.selector_registry import inspect_selector_registry
+
+        return inspect_selector_registry(
+            request.app.state.settings.selector_registry_override_path
+        )
 
     @app.get("/api/v1/system/storage")
     def get_storage(request: Request) -> dict[str, Any]:
@@ -1198,6 +1233,432 @@ def create_app(
         request.app.state.event_bus.publish("account_updated", result["account"])
         return XCredentialsStatusResponse(**result["status"])
 
+    def _ensure_vendored_sau_on_path() -> None:
+        from sadou.upstream_bridge import VENDORED_SAU_DIR
+
+        if str(VENDORED_SAU_DIR) not in sys.path:
+            sys.path.insert(0, str(VENDORED_SAU_DIR))
+
+    # --- YouTube Data API v3 credentials & OAuth 2.0 PKCE ---
+
+    @app.get("/api/v1/accounts/{account_id}/youtube-credentials", response_model=YouTubeCredentialsStatusResponse)
+    def get_youtube_credentials(request: Request, account_id: str) -> YouTubeCredentialsStatusResponse:
+        svc = _get_service(request)
+        return YouTubeCredentialsStatusResponse(**svc.get_youtube_credentials_status(account_id))
+
+    @app.put("/api/v1/accounts/{account_id}/youtube-credentials", response_model=YouTubeCredentialsStatusResponse)
+    async def save_youtube_credentials(
+        request: Request, account_id: str, body: YouTubeCredentialsUpdateRequest
+    ) -> YouTubeCredentialsStatusResponse:
+        svc = _get_service(request)
+        locks: AccountLockManager = request.app.state.account_locks
+        account = svc.get_account(account_id)
+        svc.assert_no_profile_dir_conflict(account_id, action_label="保存 YouTube API 凭据")
+        lease = locks.try_acquire(
+            account["profile_dir"],
+            account_id=account_id,
+            owner_kind="youtube_credentials",
+            owner_id=f"ytcred_{uuid.uuid4().hex[:8]}",
+            label="保存 YouTube API 凭据",
+        )
+        try:
+            payload_dict = body.model_dump()
+            has_token_update = bool(
+                (body.access_token or "").strip() or (body.refresh_token or "").strip()
+            )
+            if has_token_update and body.verify_now:
+                import tempfile
+
+                _ensure_vendored_sau_on_path()
+                from uploader.youtube_uploader.api import youtube_api_check_auth
+
+                cand_dir_obj = tempfile.TemporaryDirectory(
+                    prefix=".yt_cred_cand_",
+                    dir=account["profile_dir"],
+                )
+                try:
+                    cand_creds = Path(cand_dir_obj.name) / "youtube_api_credentials.json"
+                    svc.save_youtube_credentials(account_id, payload_dict, target_path=cand_creds)
+                    proxy_url = svc.get_account_proxy_raw(account_id)
+                    try:
+                        info = await asyncio.to_thread(
+                            youtube_api_check_auth,
+                            cand_creds,
+                            proxy=proxy_url,
+                        )
+                    except Exception as exc:
+                        status = svc.get_youtube_credentials_status(account_id)
+                        status["verified"] = False
+                        status["verify_message"] = f"YouTube API 校验失败，未覆盖原凭据：{exc}"
+                        return YouTubeCredentialsStatusResponse(**status)
+
+                    existing_uid = str(account.get("platform_uid") or "").strip()
+                    cand_cid = str(info.get("channel_id") or "").strip()
+                    cand_uid = f"yt_channel:{cand_cid}" if cand_cid else ""
+                    if existing_uid and cand_uid and cand_uid != existing_uid:
+                        status = svc.get_youtube_credentials_status(account_id)
+                        status["verified"] = False
+                        status["verify_message"] = (
+                            f"新凭据对应频道（{cand_uid}）与当前绑定频道（{existing_uid}）不一致，已阻止覆盖"
+                        )
+                        return YouTubeCredentialsStatusResponse(**status)
+
+                    live_creds = Path(account["profile_dir"]) / "youtube_api_credentials.json"
+                    cand_creds.replace(live_creds)
+                    id_res = svc.check_identity_change_and_apply(
+                        account_id,
+                        expected_previous_uid=existing_uid or None,
+                    )
+                    updated = svc.update_account_health(account_id, "ok", mark_ok=True) if id_res.get("ok") else id_res["account"]
+                    request.app.state.event_bus.publish("account_updated", updated)
+                    status = svc.get_youtube_credentials_status(account_id)
+                    status["verified"] = bool(id_res.get("ok"))
+                    ctitle = info.get("channel_title") or cand_cid or "已验证"
+                    status["verify_message"] = (
+                        f"YouTube Data API v3 验证通过（{ctitle}）"
+                        if id_res.get("ok")
+                        else str(id_res.get("message") or "检测到频道身份异常")
+                    )
+                    return YouTubeCredentialsStatusResponse(**status)
+                finally:
+                    cand_dir_obj.cleanup()
+
+            status = svc.save_youtube_credentials(account_id, payload_dict, reset_identity_on_token_change=False)
+            return YouTubeCredentialsStatusResponse(**status)
+        finally:
+            locks.release(lease)
+
+    @app.post("/api/v1/accounts/{account_id}/youtube-oauth2/authorize", response_model=YouTubeCredentialsStatusResponse)
+    async def authorize_youtube_oauth2(
+        request: Request, account_id: str, body: YouTubeOAuth2AuthorizeRequest
+    ) -> YouTubeCredentialsStatusResponse:
+        svc = _get_service(request)
+        locks: AccountLockManager = request.app.state.account_locks
+        account = svc.get_account(account_id)
+        svc.assert_no_profile_dir_conflict(account_id, action_label="YouTube OAuth 2.0 授权")
+        lease = locks.try_acquire(
+            account["profile_dir"],
+            account_id=account_id,
+            owner_kind="youtube_oauth2",
+            owner_id=f"yto2_{uuid.uuid4().hex[:8]}",
+            label="YouTube OAuth 2.0 授权",
+        )
+        try:
+            if body.client_id or body.client_secret or body.client_secret_json:
+                svc.save_youtube_credentials(
+                    account_id,
+                    {
+                        "client_id": body.client_id,
+                        "client_secret": body.client_secret,
+                        "client_secret_json": body.client_secret_json,
+                    },
+                )
+            creds_path, client_id, client_secret = svc.get_youtube_oauth2_client_raw(account_id)
+            if not client_id:
+                raise ValueError("请先粘贴 Google Cloud OAuth 凭据 JSON 或填写 Client ID")
+
+            _ensure_vendored_sau_on_path()
+            from uploader.youtube_uploader.api import run_youtube_oauth2_pkce_login
+            import tempfile
+
+            proxy_url = svc.get_account_proxy_raw(account_id)
+            cancel_evt = threading.Event()
+            cand_dir_obj = tempfile.TemporaryDirectory(
+                prefix=".yt_cred_cand_",
+                dir=account["profile_dir"],
+            )
+            worker_task: asyncio.Task[dict[str, Any]] | None = None
+            keep_lease = False
+            try:
+                cand_creds = Path(cand_dir_obj.name) / "youtube_api_credentials.json"
+                if creds_path.is_file():
+                    try:
+                        cand_creds.write_bytes(creds_path.read_bytes())
+                    except OSError:
+                        pass
+                worker_task = asyncio.create_task(
+                    asyncio.to_thread(
+                        run_youtube_oauth2_pkce_login,
+                        cand_creds,
+                        client_id=client_id,
+                        client_secret=client_secret,
+                        port=body.port,
+                        proxy=proxy_url,
+                        timeout_seconds=body.timeout_seconds,
+                        cancel_event=cancel_evt,
+                    )
+                )
+                try:
+                    res = await asyncio.shield(worker_task)
+                except asyncio.CancelledError:
+                    keep_lease = True
+                    cancel_evt.set()
+                    try:
+                        await asyncio.wait_for(asyncio.shield(worker_task), timeout=5.0)
+                    except (asyncio.TimeoutError, Exception):
+                        pass
+                    if worker_task.done():
+                        keep_lease = False
+                    raise
+                except Exception as exc:
+                    _safe_append_system_log(
+                        request,
+                        level="error",
+                        category="account_login",
+                        action="youtube_oauth2_authorize",
+                        platform="youtube",
+                        account_id=account_id,
+                        error_code="auth_required",
+                        message=f"YouTube OAuth 2.0 授权失败：{exc}",
+                        detail=traceback.format_exc(),
+                    )
+                    status = svc.get_youtube_credentials_status(account_id)
+                    status["verified"] = False
+                    status["verify_message"] = str(exc)
+                    return YouTubeCredentialsStatusResponse(**status)
+
+                existing_uid = str(account.get("platform_uid") or "").strip()
+                cand_cid = str(res.get("channel_id") or "").strip()
+                cand_uid = f"yt_channel:{cand_cid}" if cand_cid else ""
+                if existing_uid and cand_uid and cand_uid != existing_uid:
+                    status = svc.get_youtube_credentials_status(account_id)
+                    status["verified"] = False
+                    status["verify_message"] = (
+                        f"授权频道（{cand_uid}）与当前绑定频道（{existing_uid}）不一致，已拒绝覆盖"
+                    )
+                    return YouTubeCredentialsStatusResponse(**status)
+
+                cand_creds.replace(creds_path)
+                id_res = svc.check_identity_change_and_apply(
+                    account_id,
+                    expected_previous_uid=existing_uid or None,
+                )
+                updated = svc.update_account_health(account_id, "ok", mark_ok=True) if id_res.get("ok") else id_res["account"]
+                request.app.state.event_bus.publish("account_updated", updated)
+                status = svc.get_youtube_credentials_status(account_id)
+                ctitle = res.get("channel_title") or status.get("channel_title") or cand_cid
+                ok_msg = f"已完成 YouTube Data API v3 授权（{ctitle}）" if ctitle else "已完成 YouTube Data API v3 授权"
+                status["verified"] = bool(id_res.get("ok"))
+                status["verify_message"] = ok_msg if id_res.get("ok") else str(id_res.get("message") or "频道身份校验失败")
+                return YouTubeCredentialsStatusResponse(**status)
+            finally:
+                if keep_lease and worker_task is not None and not worker_task.done():
+                    def _release_yt(_t: asyncio.Future[Any], _l: Any = lease) -> None:
+                        try:
+                            cand_dir_obj.cleanup()
+                        finally:
+                            locks.release(_l)
+                    worker_task.add_done_callback(_release_yt)
+                else:
+                    keep_lease = False
+                    cand_dir_obj.cleanup()
+        finally:
+            if not locals().get("keep_lease", False):
+                locks.release(lease)
+
+    @app.delete("/api/v1/accounts/{account_id}/youtube-credentials", response_model=YouTubeCredentialsStatusResponse)
+    def delete_youtube_credentials(request: Request, account_id: str) -> YouTubeCredentialsStatusResponse:
+        svc = _get_service(request)
+        locks: AccountLockManager = request.app.state.account_locks
+        account = svc.get_account(account_id)
+        svc.assert_no_profile_dir_conflict(account_id, action_label="删除 YouTube API 凭据")
+        with locks.hold(
+            account["profile_dir"],
+            account_id=account_id,
+            owner_kind="youtube_credentials_delete",
+            owner_id=f"ytdel_{uuid.uuid4().hex[:8]}",
+            label="删除 YouTube API 凭据",
+        ):
+            result = svc.delete_youtube_credentials(account_id)
+        request.app.state.event_bus.publish("account_updated", result["account"])
+        return YouTubeCredentialsStatusResponse(**result["status"])
+
+    # --- Threads official API credentials & OAuth exchange ---
+
+    @app.get("/api/v1/accounts/{account_id}/threads-credentials", response_model=ThreadsCredentialsStatusResponse)
+    def get_threads_credentials(request: Request, account_id: str) -> ThreadsCredentialsStatusResponse:
+        svc = _get_service(request)
+        return ThreadsCredentialsStatusResponse(**svc.get_threads_credentials_status(account_id))
+
+    @app.put("/api/v1/accounts/{account_id}/threads-credentials", response_model=ThreadsCredentialsStatusResponse)
+    async def save_threads_credentials(
+        request: Request, account_id: str, body: ThreadsCredentialsUpdateRequest
+    ) -> ThreadsCredentialsStatusResponse:
+        svc = _get_service(request)
+        locks: AccountLockManager = request.app.state.account_locks
+        account = svc.get_account(account_id)
+        svc.assert_no_profile_dir_conflict(account_id, action_label="保存 Threads API 凭据")
+        lease = locks.try_acquire(
+            account["profile_dir"],
+            account_id=account_id,
+            owner_kind="threads_credentials",
+            owner_id=f"thcred_{uuid.uuid4().hex[:8]}",
+            label="保存 Threads API 凭据",
+        )
+        try:
+            payload_dict = body.model_dump()
+            has_token_update = bool((body.access_token or "").strip())
+            if has_token_update and body.verify_now:
+                import tempfile
+
+                _ensure_vendored_sau_on_path()
+                from uploader.meta_uploader.threads_uploader.api import threads_api_check_auth
+
+                cand_dir_obj = tempfile.TemporaryDirectory(
+                    prefix=".threads_cred_cand_",
+                    dir=account["profile_dir"],
+                )
+                try:
+                    cand_creds = Path(cand_dir_obj.name) / "threads_api_credentials.json"
+                    svc.save_threads_credentials(account_id, payload_dict, target_path=cand_creds)
+                    proxy_url = svc.get_account_proxy_raw(account_id)
+                    try:
+                        info = await asyncio.to_thread(
+                            threads_api_check_auth,
+                            cand_creds,
+                            proxy=proxy_url,
+                        )
+                    except Exception as exc:
+                        status = svc.get_threads_credentials_status(account_id)
+                        status["verified"] = False
+                        status["verify_message"] = f"Threads API 校验失败，未覆盖原凭据：{exc}"
+                        return ThreadsCredentialsStatusResponse(**status)
+
+                    live_creds = Path(account["profile_dir"]) / "threads_api_credentials.json"
+                    cand_creds.replace(live_creds)
+                    id_res = svc.check_identity_change_and_apply(account_id)
+                    updated = svc.update_account_health(account_id, "ok", mark_ok=True) if id_res.get("ok") else id_res["account"]
+                    request.app.state.event_bus.publish("account_updated", updated)
+                    status = svc.get_threads_credentials_status(account_id)
+                    status["verified"] = bool(id_res.get("ok"))
+                    label = f"@{info['username']}" if info.get("username") else (info.get("user_id") or "已验证")
+                    status["verify_message"] = (
+                        f"Threads 官方 API 验证通过（{label}）"
+                        if id_res.get("ok")
+                        else str(id_res.get("message") or "检测到账号身份异常")
+                    )
+                    return ThreadsCredentialsStatusResponse(**status)
+                finally:
+                    cand_dir_obj.cleanup()
+
+            status = svc.save_threads_credentials(account_id, payload_dict, reset_identity_on_token_change=False)
+            return ThreadsCredentialsStatusResponse(**status)
+        finally:
+            locks.release(lease)
+
+    @app.post("/api/v1/accounts/{account_id}/threads-oauth/exchange", response_model=ThreadsCredentialsStatusResponse)
+    async def exchange_threads_oauth(
+        request: Request, account_id: str, body: ThreadsOAuthExchangeRequest
+    ) -> ThreadsCredentialsStatusResponse:
+        svc = _get_service(request)
+        locks: AccountLockManager = request.app.state.account_locks
+        account = svc.get_account(account_id)
+        svc.assert_no_profile_dir_conflict(account_id, action_label="Threads OAuth 换取 Token")
+        lease = locks.try_acquire(
+            account["profile_dir"],
+            account_id=account_id,
+            owner_kind="threads_oauth",
+            owner_id=f"tho_{uuid.uuid4().hex[:8]}",
+            label="Threads OAuth 换取 Token",
+        )
+        try:
+            if body.app_id or body.app_secret or body.media_base_url:
+                svc.save_threads_credentials(
+                    account_id,
+                    {
+                        "app_id": body.app_id,
+                        "app_secret": body.app_secret,
+                        "media_base_url": body.media_base_url,
+                    },
+                )
+            creds_path, app_id, app_secret = svc.get_threads_app_raw(account_id)
+            if not app_id or not app_secret:
+                raise ValueError("换取 Threads 长期 Token 需要同时提供 App ID 和 App Secret")
+
+            _ensure_vendored_sau_on_path()
+            from uploader.meta_uploader.threads_uploader.api import (
+                exchange_threads_long_lived_token,
+                exchange_threads_oauth_code,
+                threads_api_check_auth,
+            )
+            from datetime import datetime, timedelta, timezone
+
+            proxy_url = svc.get_account_proxy_raw(account_id)
+            try:
+                short_res = await asyncio.to_thread(
+                    exchange_threads_oauth_code,
+                    app_id=app_id,
+                    app_secret=app_secret,
+                    code=body.code,
+                    redirect_uri=body.redirect_uri,
+                    proxy=proxy_url,
+                )
+                short_tok = str(short_res["access_token"]).strip()
+                final_tok = short_tok
+                expires_at: str | None = None
+                try:
+                    long_res = await asyncio.to_thread(
+                        exchange_threads_long_lived_token,
+                        app_secret=app_secret,
+                        short_lived_token=short_tok,
+                        proxy=proxy_url,
+                    )
+                    final_tok = str(long_res["access_token"]).strip()
+                    if long_res.get("expires_in"):
+                        expires_at = (
+                            datetime.now(timezone.utc) + timedelta(seconds=int(long_res["expires_in"]))
+                        ).isoformat()
+                except Exception:
+                    pass
+
+                svc.save_threads_credentials(
+                    account_id,
+                    {"access_token": final_tok},
+                    reset_identity_on_token_change=True,
+                )
+                if expires_at and creds_path.is_file():
+                    raw = json.loads(creds_path.read_text(encoding="utf-8"))
+                    raw["expires_at"] = expires_at
+                    svc._atomic_write_json(creds_path, raw, "threads_api_credentials")
+                info = await asyncio.to_thread(threads_api_check_auth, creds_path, proxy=proxy_url)
+            except Exception as exc:
+                status = svc.get_threads_credentials_status(account_id)
+                status["verified"] = False
+                status["verify_message"] = str(exc)
+                return ThreadsCredentialsStatusResponse(**status)
+
+            id_res = svc.check_identity_change_and_apply(account_id)
+            updated = svc.update_account_health(account_id, "ok", mark_ok=True) if id_res.get("ok") else id_res["account"]
+            request.app.state.event_bus.publish("account_updated", updated)
+            status = svc.get_threads_credentials_status(account_id)
+            label = f"@{info['username']}" if info.get("username") else (info.get("user_id") or "已授权")
+            status["verified"] = bool(id_res.get("ok"))
+            status["verify_message"] = (
+                f"已换取并验证 Threads 官方 API Token（{label}）"
+                if id_res.get("ok")
+                else str(id_res.get("message") or "检测到账号身份异常")
+            )
+            return ThreadsCredentialsStatusResponse(**status)
+        finally:
+            locks.release(lease)
+
+    @app.delete("/api/v1/accounts/{account_id}/threads-credentials", response_model=ThreadsCredentialsStatusResponse)
+    def delete_threads_credentials(request: Request, account_id: str) -> ThreadsCredentialsStatusResponse:
+        svc = _get_service(request)
+        locks: AccountLockManager = request.app.state.account_locks
+        account = svc.get_account(account_id)
+        svc.assert_no_profile_dir_conflict(account_id, action_label="删除 Threads API 凭据")
+        with locks.hold(
+            account["profile_dir"],
+            account_id=account_id,
+            owner_kind="threads_credentials_delete",
+            owner_id=f"thdel_{uuid.uuid4().hex[:8]}",
+            label="删除 Threads API 凭据",
+        ):
+            result = svc.delete_threads_credentials(account_id)
+        request.app.state.event_bus.publish("account_updated", result["account"])
+        return ThreadsCredentialsStatusResponse(**result["status"])
+
     @app.post("/api/v1/accounts/{account_id}/clear-session")
     def clear_account_session(request: Request, account_id: str) -> dict[str, Any]:
         svc = _get_service(request)
@@ -1285,6 +1746,56 @@ def create_app(
                 timeout_seconds=120,
             )
             events: list[dict[str, Any]] = []
+            action_name = "check_account_online" if online else "check_account_local"
+
+            async def _run_check_once() -> tuple[bool, bool, str, str, str | None, int | None, str, list[dict[str, Any]], bool]:
+                step_ok = False
+                step_saw_error = False
+                step_receipt_message = ""
+                step_error_message = ""
+                step_error_code: str | None = None
+                step_exit_code: int | None = None
+                step_stderr_tail = ""
+                step_events: list[dict[str, Any]] = []
+                step_cancelled = False
+
+                async def _collect(evt: RunnerEvent) -> None:
+                    nonlocal step_ok, step_saw_error, step_receipt_message, step_error_message, step_error_code
+                    dumped = evt.model_dump(exclude_none=True)
+                    events.append(dumped)
+                    step_events.append(dumped)
+                    if evt.event == "receipt" and evt.status == "success":
+                        if not step_saw_error:
+                            step_ok = True
+                            step_receipt_message = evt.message or "登录态正常"
+                    elif evt.event == "error":
+                        step_saw_error = True
+                        step_ok = False
+                        step_error_code = evt.code
+                        step_error_message = evt.message or "需要重新登录"
+
+                step_result = await adapter.run(runner_req, _collect)
+                step_exit_code = getattr(step_result, "exit_code", None)
+                step_stderr_tail = getattr(step_result, "stderr_tail", "") or ""
+                step_cancelled = bool(getattr(step_result, "cancelled", False))
+                if (
+                    step_cancelled
+                    or bool(getattr(step_result, "saw_error", False))
+                    or (step_exit_code is not None and step_exit_code != 0)
+                ):
+                    step_ok = False
+                return (
+                    step_ok,
+                    step_saw_error,
+                    step_receipt_message,
+                    step_error_message,
+                    step_error_code,
+                    step_exit_code,
+                    step_stderr_tail,
+                    step_events,
+                    step_cancelled,
+                )
+
             ok = False
             saw_error = False
             receipt_message = ""
@@ -1293,31 +1804,21 @@ def create_app(
             error_code: str | None = None
             exit_code: int | None = None
             stderr_tail = ""
+            cancelled_flag = False
+            step_events: list[dict[str, Any]] = []
 
-            async def _collect(evt: RunnerEvent) -> None:
-                nonlocal ok, saw_error, receipt_message, error_message, message, error_code
-                events.append(evt.model_dump(exclude_none=True))
-                if evt.event == "receipt" and evt.status == "success":
-                    if not saw_error:
-                        ok = True
-                        receipt_message = evt.message or "登录态正常"
-                elif evt.event == "error":
-                    saw_error = True
-                    ok = False
-                    error_code = evt.code
-                    error_message = evt.message or "需要重新登录"
-
-            action_name = "check_account_online" if online else "check_account_local"
             try:
-                result = await adapter.run(runner_req, _collect)
-                exit_code = getattr(result, "exit_code", None)
-                stderr_tail = getattr(result, "stderr_tail", "") or ""
-                if (
-                    bool(getattr(result, "cancelled", False))
-                    or bool(getattr(result, "saw_error", False))
-                    or (exit_code is not None and exit_code != 0)
-                ):
-                    ok = False
+                (
+                    ok,
+                    saw_error,
+                    receipt_message,
+                    error_message,
+                    error_code,
+                    exit_code,
+                    stderr_tail,
+                    step_events,
+                    cancelled_flag,
+                ) = await _run_check_once()
                 message = (
                     receipt_message
                     if ok
@@ -1347,7 +1848,7 @@ def create_app(
                     detail=tb,
                 )
             else:
-                transcript = _format_events_transcript(events, exit_code=exit_code, stderr_tail=stderr_tail)
+                transcript = _format_events_transcript(step_events, exit_code=exit_code, stderr_tail=stderr_tail)
                 final_msg = message or ("登录态正常" if ok else (stderr_tail[:300] or "未检测到有效登录态"))
                 fail_level = "error" if (error_code in ("engine_bug", "network") or (not ok and stderr_tail)) else "warning"
                 _safe_append_system_log(
@@ -1363,6 +1864,109 @@ def create_app(
                 )
                 if not message and not ok and stderr_tail:
                     message = stderr_tail[:300]
+
+            if (
+                online
+                and not ok
+                and error_code in (None, "auth_required")
+                and not cancelled_flag
+                and not is_account_mismatch_error(message)
+                and has_syncable_local_cookies(account["platform"], account["profile_dir"])
+            ):
+                initial_msg = message or "未检测到有效登录态"
+                seed_req = RunnerRequest(
+                    action="seed_browser_profile",
+                    job_id=f"recover_seed_{account_id}",
+                    account_id=account_id,
+                    platform=account["platform"],
+                    profile_dir=account["profile_dir"],
+                    chrome_executable=chrome_exe,
+                    headless_chrome_executable=None,
+                    proxy_url=svc.get_account_proxy_raw(account_id),
+                    headless=True,
+                    force_resync=True,
+                    timeout_seconds=35,
+                )
+                seed_events: list[dict[str, Any]] = []
+                seed_ok = False
+                seed_error_msg = ""
+
+                async def _collect_seed(evt: RunnerEvent) -> None:
+                    nonlocal seed_error_msg
+                    dumped = evt.model_dump(exclude_none=True)
+                    events.append(dumped)
+                    seed_events.append(dumped)
+                    if evt.event == "error":
+                        seed_error_msg = evt.message or "同步本地登录凭据失败"
+
+                try:
+                    seed_result = await adapter.run(seed_req, _collect_seed)
+                    seed_ok = (
+                        getattr(seed_result, "exit_code", None) == 0
+                        and not bool(getattr(seed_result, "saw_error", False))
+                        and not bool(getattr(seed_result, "cancelled", False))
+                    )
+                    if not seed_ok and not seed_error_msg:
+                        seed_error_msg = (
+                            getattr(seed_result, "stderr_tail", "")
+                            or f"exit_code={getattr(seed_result, 'exit_code', None)}"
+                        )
+                except Exception as exc:
+                    seed_ok = False
+                    seed_error_msg = f"同步本地登录凭据异常：{exc}"
+
+                retry_transcript = ""
+                if seed_ok:
+                    try:
+                        (
+                            ok,
+                            saw_error,
+                            receipt_message,
+                            error_message,
+                            error_code,
+                            exit_code,
+                            stderr_tail,
+                            retry_events,
+                            cancelled_flag,
+                        ) = await _run_check_once()
+                        retry_transcript = _format_events_transcript(
+                            retry_events, exit_code=exit_code, stderr_tail=stderr_tail
+                        )
+                        if ok:
+                            message = "已自动重新同步本地登录凭据，在线验证通过"
+                        else:
+                            retry_msg = (
+                                error_message
+                                or (
+                                    f"账号检测进程异常退出（exit_code={exit_code}）"
+                                    if exit_code not in (None, 0)
+                                    else (stderr_tail[:300] or initial_msg)
+                                )
+                            )
+                            message = f"已尝试自动同步本地登录凭据并复验，但登录态仍已失效，请重新扫码登录（{retry_msg}）"
+                    except Exception as exc:
+                        ok = False
+                        error_code = "engine_bug"
+                        message = f"已尝试自动同步本地登录凭据并复验，但登录态仍已失效，请重新扫码登录（复验异常：{exc}）"
+                        retry_transcript = traceback.format_exc()
+                else:
+                    ok = False
+                    error_code = "auth_required"
+                    message = f"已尝试自动同步本地登录凭据并复验，但登录态仍已失效，请重新扫码登录（{seed_error_msg or initial_msg}）"
+                    retry_transcript = _format_events_transcript(seed_events)
+
+                _safe_append_system_log(
+                    request,
+                    level="info" if ok else "warning",
+                    category="account_check",
+                    action="check_account_auto_recover",
+                    platform=account["platform"],
+                    account_id=account_id,
+                    error_code=None if ok else (error_code or "auth_required"),
+                    message=message,
+                    detail=retry_transcript,
+                )
+
             if ok and not online and was_quarantined:
                 # Local file checks MUST NOT release authentication quarantine!
                 ok = False
@@ -1450,6 +2054,67 @@ def create_app(
         mgr: ManualBrowserSessionManager = request.app.state.manual_browsers
         return mgr.list_open()
 
+    @app.post("/api/v1/accounts/open-browsers/close-all")
+    async def close_all_open_browsers(request: Request) -> dict[str, Any]:
+        mgr: ManualBrowserSessionManager = request.app.state.manual_browsers
+        res = await mgr.close_all()
+        _safe_append_system_log(
+            request,
+            level="info",
+            category="account_browser",
+            action="close_all_browsers",
+            message=res.get("message") or "已关闭全部后台窗口",
+        )
+        return res
+
+    @app.post("/api/v1/accounts/embedded-browser/release-all")
+    def release_all_embedded_browsers(request: Request) -> dict[str, Any]:
+        mgr: ManualBrowserSessionManager = request.app.state.manual_browsers
+        return mgr.release_all_embedded()
+
+    @app.post("/api/v1/accounts/{account_id}/embedded-browser/acquire")
+    def acquire_embedded_browser(
+        request: Request,
+        account_id: str,
+        body: _OpenBrowserRequest | None = None,
+    ) -> dict[str, Any]:
+        mgr: ManualBrowserSessionManager = request.app.state.manual_browsers
+        custom_url = body.url if body is not None else None
+        try:
+            return mgr.acquire_embedded(account_id, custom_url=custom_url)
+        except AccountBusyError:
+            raise
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/v1/accounts/{account_id}/embedded-browser/release")
+    def release_embedded_browser(
+        request: Request,
+        account_id: str,
+        body: _EmbeddedReleaseRequest | None = None,
+    ) -> dict[str, Any]:
+        mgr: ManualBrowserSessionManager = request.app.state.manual_browsers
+        lease_id = body.lease_id if body is not None else None
+        return mgr.release_embedded(account_id, lease_id=lease_id)
+
+    @app.post("/api/v1/accounts/{account_id}/embedded-browser/sync-session")
+    def sync_embedded_browser_session(
+        request: Request,
+        account_id: str,
+        body: _EmbeddedSyncRequest,
+    ) -> dict[str, Any]:
+        mgr: ManualBrowserSessionManager = request.app.state.manual_browsers
+        try:
+            return mgr.sync_embedded_session(
+                account_id,
+                lease_id=body.lease_id,
+                base_injected_keys=body.base_injected_keys,
+                cookies=body.cookies,
+                origins=body.origins,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/api/v1/accounts/{account_id}/open-browser", response_model=_OpenBrowserResponse)
     async def open_account_browser(
         request: Request,
@@ -1484,7 +2149,65 @@ def create_app(
         )
         return _OpenBrowserResponse(**res)
 
+    @app.post("/api/v1/accounts/{account_id}/open-browser/focus")
+    async def focus_account_browser(request: Request, account_id: str) -> dict[str, Any]:
+        mgr: ManualBrowserSessionManager = request.app.state.manual_browsers
+        try:
+            return await mgr.focus(account_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/v1/accounts/{account_id}/open-browser/refresh", response_model=_OpenBrowserResponse)
+    async def refresh_account_browser(
+        request: Request,
+        account_id: str,
+        body: _OpenBrowserRequest | None = None,
+    ) -> _OpenBrowserResponse:
+        mgr: ManualBrowserSessionManager = request.app.state.manual_browsers
+        custom_url = body.url if body is not None else None
+        try:
+            res = await mgr.refresh(account_id, custom_url=custom_url)
+        except AccountBusyError:
+            raise
+        except (ValueError, RuntimeError) as exc:
+            _safe_append_system_log(
+                request,
+                level="error",
+                category="account_browser",
+                action="refresh_browser",
+                account_id=account_id,
+                error_code="user_input" if isinstance(exc, ValueError) else "engine_bug",
+                message=str(exc),
+            )
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        _safe_append_system_log(
+            request,
+            level="info",
+            category="account_browser",
+            action="refresh_browser",
+            platform=res.get("platform"),
+            account_id=account_id,
+            message=res.get("message") or "已刷新独立浏览器窗口",
+        )
+        return _OpenBrowserResponse(**res)
+
+    @app.post("/api/v1/accounts/{account_id}/open-browser/close")
+    async def close_account_browser(request: Request, account_id: str) -> dict[str, Any]:
+        mgr: ManualBrowserSessionManager = request.app.state.manual_browsers
+        res = await mgr.close(account_id)
+        _safe_append_system_log(
+            request,
+            level="info",
+            category="account_browser",
+            action="close_browser",
+            platform=res.get("platform"),
+            account_id=account_id,
+            message=res.get("message") or "已关闭独立浏览器窗口",
+        )
+        return res
+
     VIDEO_EXTS = frozenset({".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"})
+    AUDIO_EXTS = frozenset({".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg"})
     IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
     ARTICLE_EXTS = frozenset({".md", ".markdown", ".html", ".htm", ".txt"})
     IMAGE_MIME_MAP = {
@@ -1553,14 +2276,18 @@ def create_app(
         ratio = w / max(1, h)
         if ratio >= 1.55:
             return "16:9"
-        if ratio >= 1.1:
+        if ratio >= 1.15:
             return "4:3"
+        if ratio >= 0.88:
+            return "1:1"
         return "3:4"
 
     def _classify_media(filename: str) -> str:
         ext = Path(filename).suffix.lower()
         if ext in VIDEO_EXTS:
             return "video"
+        if ext in AUDIO_EXTS:
+            return "audio"
         if ext in IMAGE_EXTS:
             return "image"
         if ext in ARTICLE_EXTS:
@@ -1643,6 +2370,10 @@ def create_app(
                 resp["cover_ratio"] = _classify_cover_ratio(dims[0], dims[1])
         elif kind == "video":
             resp.update(_probe_video_metadata(path))
+        elif kind == "audio":
+            meta = _probe_video_metadata(path)
+            if "duration_sec" in meta:
+                resp["duration_sec"] = meta["duration_sec"]
         return resp
 
     @app.get("/api/v1/media/thumbnail")
@@ -1742,7 +2473,7 @@ def create_app(
         raw_paths = body.get("paths")
         if not isinstance(raw_paths, list):
             raise ValueError("paths must be a list")
-        allowed_exts = VIDEO_EXTS | IMAGE_EXTS | ARTICLE_EXTS
+        allowed_exts = VIDEO_EXTS | AUDIO_EXTS | IMAGE_EXTS | ARTICLE_EXTS
         skip_dirs = {"__MACOSX", "node_modules"}
         files: list[str] = []
         seen: set[str] = set()
@@ -1891,6 +2622,7 @@ def create_app(
             short_title=body.short_title,
             description=body.description,
             tags=body.tags,
+            tag_overflow_policy=body.tag_overflow_policy,
             cover_map=body.cover_map,
             publish_mode=body.publish_mode,
             save_draft=body.save_draft,
@@ -1963,6 +2695,7 @@ def create_app(
             scheduled_at=body.scheduled_at,
             ai_declaration=body.ai_declaration,
             allow_high_risk_auto_publish=body.allow_high_risk_auto_publish,
+            tag_overflow_policy=body.tag_overflow_policy,
             composer_snapshot=body.composer_snapshot,
             initial_status=JobStatus(body.initial_status),
             jobs_spec=jobs_spec,
@@ -2011,6 +2744,44 @@ def create_app(
     ) -> list[JobResponse]:
         svc = _get_service(request)
         return [JobResponse(**j) for j in svc.list_jobs(batch_id=batch_id, status=status)]
+
+    @app.get("/api/v1/jobs/{job_id}/failure-snapshots")
+    def get_job_failure_snapshots(request: Request, job_id: str) -> dict[str, Any]:
+        from sadou.failure_snapshots import list_job_failure_snapshots
+
+        svc = _get_service(request)
+        svc.get_job(job_id)
+        snapshots = list_job_failure_snapshots(
+            request.app.state.settings.failures_dir,
+            job_id,
+        )
+        return {"job_id": job_id, "snapshots": snapshots}
+
+    @app.get("/api/v1/jobs/{job_id}/failure-snapshots/{filename}")
+    def get_job_failure_snapshot_image(
+        request: Request,
+        job_id: str,
+        filename: str,
+    ) -> FileResponse:
+        from sadou.failure_snapshots import resolve_job_failure_screenshot
+
+        svc = _get_service(request)
+        svc.get_job(job_id)
+        image_path = resolve_job_failure_screenshot(
+            request.app.state.settings.failures_dir,
+            job_id,
+            filename,
+        )
+        if image_path is None:
+            raise HTTPException(status_code=404, detail="未找到该任务的脱敏失败截图")
+        return FileResponse(
+            path=image_path,
+            media_type="image/png",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @app.post("/api/v1/jobs/dismiss-attention", response_model=BulkDismissAttentionResponse)
     def bulk_dismiss_job_attention(

@@ -25,6 +25,7 @@ COVER_SLOT_LABELS: dict[str, str] = {
     "portrait_3_4": "3:4 竖版封面",
     "landscape_4_3": "4:3 横版封面",
     "landscape_16_9": "16:9 横版封面",
+    "square_1_1": "1:1 方形封面",
     "custom": "自定义封面",
 }
 
@@ -42,6 +43,7 @@ CONTENT_TYPE_LABELS: dict[str, str] = {
     "video": "视频",
     "image_note": "图文",
     "article": "文章",
+    "audio": "音频",
 }
 
 
@@ -358,6 +360,43 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         supports_draft=False,
         notes="支持视频投稿；定时排期采用本机到点执行。",
     ),
+    "iqiyi": PlatformPolicy(
+        key="iqiyi",
+        label="爱奇艺",
+        title_max_chars=30,
+        title_min_chars=5,
+        description_max_chars=500,
+        tag_max_count=5,
+        tag_max_chars=20,
+        required_covers=("landscape_16_9",),
+        supported_content_types=("video",),
+        draft_content_types=("video",),
+        ai_declaration_content_types=("video",),
+        scheduled_content_types=("video",),
+        supports_verify=False,
+        supports_draft=True,
+        schedule_min_lead_seconds=3600,
+        schedule_max_lead_seconds=14 * 86400,
+        notes="通过爱奇艺号（creator.iqiyi.com）网页端上传视频，支持 16:9 封面、AI 声明与草稿。",
+    ),
+    "xiaoyuzhou": PlatformPolicy(
+        key="xiaoyuzhou",
+        label="小宇宙",
+        title_max_chars=100,
+        description_max_chars=10000,
+        tag_max_count=5,
+        required_covers=("square_1_1",),
+        supported_content_types=("audio",),
+        draft_content_types=("audio",),
+        ai_declaration_support="unsupported",
+        supports_channel_name=True,
+        scheduled_content_types=("audio",),
+        supports_verify=False,
+        supports_draft=True,
+        schedule_min_lead_seconds=4 * 3600,
+        schedule_max_lead_seconds=14 * 86400,
+        notes="支持小宇宙直接托管播客单集（MP3/M4A + 1:1 封面），定时窗口 4 小时至 14 天。",
+    ),
     "xueqiu": PlatformPolicy(
         key="xueqiu",
         label="雪球",
@@ -496,6 +535,7 @@ def plan_covers_for_platform(platform: str, cover_map: dict[str, str] | None) ->
         "portrait_3_4": covers.get("portrait_3_4") or covers.get("3:4"),
         "landscape_4_3": covers.get("landscape_4_3") or covers.get("4:3"),
         "landscape_16_9": covers.get("landscape_16_9") or covers.get("16:9"),
+        "square_1_1": covers.get("square_1_1") or covers.get("1:1"),
     }
     fallback_any = covers.get(key) or covers.get("default")
     slots: list[dict[str, Any]] = []
@@ -507,6 +547,9 @@ def plan_covers_for_platform(platform: str, cover_map: dict[str, str] | None) ->
             is_fallback = bool(chosen)
         elif not chosen and required == "landscape_16_9":
             chosen = by_ratio.get("landscape_4_3")
+            is_fallback = bool(chosen)
+        elif not chosen and required == "square_1_1":
+            chosen = by_ratio.get("landscape_4_3") or by_ratio.get("portrait_3_4") or by_ratio.get("landscape_16_9")
             is_fallback = bool(chosen)
         slots.append(
             {
@@ -583,6 +626,7 @@ def resolve_cover_for_platform(
     fallback_candidates: list[tuple[str, str | None]] = [
         ("custom", covers.get(key)),
         ("default", covers.get("default")),
+        ("square_1_1", covers.get("1:1") or covers.get("square_1_1")),
         ("landscape_16_9", covers.get("16:9") or covers.get("landscape_16_9")),
         ("landscape_4_3", covers.get("4:3") or covers.get("landscape_4_3")),
         ("portrait_3_4", covers.get("3:4") or covers.get("portrait_3_4")),
@@ -747,6 +791,78 @@ def resolve_cover_bundle_for_platform(
     }
 
 
+def resolve_tags_for_platform(
+    platform: str,
+    tags: list[str] | None,
+    *,
+    policy: str = "strict",
+    content_type: str = "video",
+) -> dict[str, Any]:
+    """Normalize tags and optionally auto-fit them to platform count/length limits.
+
+    - ``strict`` (default): deduplicate only; leave over-limit validation to callers.
+    - ``auto_fit``: preserve priority order, skip tags exceeding ``tag_max_chars``,
+      then keep up to ``tag_max_count`` (Threads defaults to 1 topic).
+    """
+    _ = content_type
+    plat_policy = get_platform_policy(platform)
+    eff_policy = "auto_fit" if str(policy or "").strip().lower() == "auto_fit" else "strict"
+
+    seen: set[str] = set()
+    clean: list[str] = []
+    for raw in tags or []:
+        if not isinstance(raw, str):
+            continue
+        item = raw.strip().lstrip("#").strip()
+        if not item or item in seen:
+            continue
+        seen.add(item)
+        clean.append(item)
+
+    if eff_policy == "strict":
+        return {
+            "applied": clean,
+            "skipped": [],
+            "changed": False,
+            "policy": "strict",
+        }
+
+    max_chars = plat_policy.tag_max_chars
+    max_count = plat_policy.tag_max_count
+    if max_count is None and plat_policy.key == "threads":
+        max_count = 1
+
+    applied: list[str] = []
+    skipped: list[dict[str, str]] = []
+    for tag in clean:
+        if max_chars is not None and len(tag) > max_chars:
+            skipped.append(
+                {
+                    "tag": tag,
+                    "reason": "too_long",
+                    "detail": f"超过 {max_chars} 字",
+                }
+            )
+            continue
+        if max_count is not None and len(applied) >= max_count:
+            skipped.append(
+                {
+                    "tag": tag,
+                    "reason": "over_limit",
+                    "detail": f"超出上限 {max_count} 个",
+                }
+            )
+            continue
+        applied.append(tag)
+
+    return {
+        "applied": applied,
+        "skipped": skipped,
+        "changed": bool(skipped),
+        "policy": "auto_fit",
+    }
+
+
 def validate_publish_payload(
     platform: str,
     *,
@@ -758,6 +874,7 @@ def validate_publish_payload(
     short_title: str | None = None,
     description: str = "",
     tags: list[str] | None = None,
+    tag_overflow_policy: str = "strict",
     publish_mode: str = "automatic",
     save_draft: bool = False,
     ai_declaration: bool = False,
@@ -856,6 +973,10 @@ def validate_publish_payload(
         errors.append("请先选择或拖入视频文件")
     elif ct == "video" and check_file_exists and not Path(clean_video).expanduser().is_file():
         errors.append("视频文件不存在或无法读取，请检查路径或重新选择")
+    if ct == "audio" and not clean_video:
+        errors.append("请先选择或拖入音频文件")
+    elif ct == "audio" and check_file_exists and not Path(clean_video).expanduser().is_file():
+        errors.append("音频文件不存在或无法读取，请检查路径或重新选择")
     if ct == "image_note" and not clean_media:
         errors.append("图文投稿至少需要添加 1 张图片")
     if ct == "image_note" and policy.key == "x" and len(clean_media) > 4:
@@ -870,7 +991,7 @@ def validate_publish_payload(
         if not clean_body:
             errors.append("文章正文不能为空")
 
-    if check_file_exists and ct in {"video", "article"}:
+    if check_file_exists and ct in {"video", "article", "audio"}:
         if explicit_cover_path and str(explicit_cover_path).strip():
             if not Path(str(explicit_cover_path).strip()).expanduser().is_file():
                 errors.append("指定的专属封面文件不存在或无法读取")
@@ -902,6 +1023,21 @@ def validate_publish_payload(
         if len(clean_title) < policy.title_min_chars:
             errors.append(f"百家号标题至少需要 {policy.title_min_chars} 个字符（当前 {len(clean_title)} 个）")
 
+    eff_tag_policy = (
+        "auto_fit"
+        if str(tag_overflow_policy or "").strip().lower() == "auto_fit"
+        else "strict"
+    )
+    tag_resolution = resolve_tags_for_platform(
+        policy.key,
+        clean_tags,
+        policy=eff_tag_policy,
+        content_type=ct,
+    )
+    effective_tags = (
+        tag_resolution["applied"] if eff_tag_policy == "auto_fit" else clean_tags
+    )
+
     if policy.key == "x":
         if clean_desc and clean_title and clean_title in clean_desc:
             x_body = clean_desc
@@ -909,7 +1045,7 @@ def validate_publish_payload(
             x_body = f"{clean_title}\n\n{clean_desc}"
         else:
             x_body = clean_desc or clean_title
-        for tag in clean_tags:
+        for tag in effective_tags:
             tok = f"#{tag.lstrip('#')}"
             if tok != "#" and tok.lower() not in x_body.lower():
                 x_body = f"{x_body} {tok}".strip() if x_body else tok
@@ -925,16 +1061,26 @@ def validate_publish_payload(
     if policy.disallow_bare_urls_in_desc and URL_PATTERN.search(clean_desc):
         warnings.append(f"{policy.label} 简介包含裸外链网址，可能影响审核或分发")
 
-    if policy.tag_max_count is not None and len(clean_tags) > policy.tag_max_count:
-        errors.append(
-            f"{policy.label} 标签数量超过上限（{len(clean_tags)}/{policy.tag_max_count}）"
-        )
-    if policy.tag_max_chars is not None:
-        for tag in clean_tags:
-            if len(tag) > policy.tag_max_chars:
-                errors.append(
-                    f"{policy.label} 单个标签「{tag}」超过 {policy.tag_max_chars} 字符"
-                )
+    if eff_tag_policy == "auto_fit":
+        skipped_tags = tag_resolution["skipped"]
+        if skipped_tags:
+            preview = "、".join(item["tag"] for item in skipped_tags[:4])
+            if len(skipped_tags) > 4:
+                preview += f" 等 {len(skipped_tags)} 个"
+            warnings.append(
+                f"{policy.label} 已自动采用前 {len(effective_tags)} 个标签，跳过：{preview}"
+            )
+    else:
+        if policy.tag_max_count is not None and len(clean_tags) > policy.tag_max_count:
+            errors.append(
+                f"{policy.label} 标签数量超过上限（{len(clean_tags)}/{policy.tag_max_count}）"
+            )
+        if policy.tag_max_chars is not None:
+            for tag in clean_tags:
+                if len(tag) > policy.tag_max_chars:
+                    errors.append(
+                        f"{policy.label} 单个标签「{tag}」超过 {policy.tag_max_chars} 字符"
+                    )
 
     if policy.key == "dayu" and ct == "video" and not dry_run:
         has_cover = bool(

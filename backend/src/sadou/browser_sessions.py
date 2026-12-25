@@ -3,20 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import shutil
 import signal
+import socket
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.request
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from sadou.account_locks import AccountLease, AccountLockManager
 from sadou.browser import (
+    BrowserInfo,
+    build_lean_chrome_args,
     cleanup_ephemeral_chrome_cache_dir,
     create_ephemeral_chrome_cache_dir,
     detect_preferred_browser,
@@ -26,6 +34,7 @@ from sadou.browser import (
     resolve_headless_browser_executable,
     windows_no_window_flags,
 )
+from sadou.cdp_client import CDPClient
 from sadou.config import exclude_from_macos_backup
 from sadou.events import EventBus
 from sadou.login_sessions import (
@@ -35,11 +44,47 @@ from sadou.login_sessions import (
     build_clean_native_chrome_args,
 )
 from sadou.protocol import RunnerRequest, parse_runner_event
+from sadou.sau_runner import (
+    _load_cookies_for_profile_seed,
+    _normalize_cookies_for_persistent_seed,
+)
 from sadou.service import ControlPlaneService
 
 logger = logging.getLogger("sadou.browser_sessions")
 
 _MOCK_KEYCHAIN_MARKER = ".sau_mock_keychain_v1"
+_CHROME_COOKIE_SYNC_MARKER = ".sau_chrome_cookie_sync_v2"
+
+
+def _profile_has_v10_cookies(browser_profile: Path) -> bool:
+    """Return True on macOS if Cookies DB contains legacy v10 rows unreadable by full Chrome 160."""
+    if sys.platform != "darwin":
+        return False
+    import sqlite3
+
+    for db_path in (
+        browser_profile / "Default" / "Cookies",
+        browser_profile / "Default" / "Network" / "Cookies",
+    ):
+        if not db_path.is_file():
+            continue
+        conn = None
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+            row = conn.execute(
+                "SELECT 1 FROM cookies WHERE substr(encrypted_value, 1, 3) = X'763130' LIMIT 1"
+            ).fetchone()
+            if row is not None:
+                return True
+        except Exception:
+            continue
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    return False
 
 PLATFORM_CREATOR_URLS: dict[str, str] = {
     "douyin": "https://creator.douyin.com/creator-micro/home",
@@ -63,6 +108,8 @@ PLATFORM_CREATOR_URLS: dict[str, str] = {
     "facebook-page": "https://business.facebook.com/",
     "threads": "https://www.threads.net/",
     "x": "https://x.com/home",
+    "iqiyi": "https://creator.iqiyi.com/",
+    "xiaoyuzhou": "https://podcaster.xiaoyuzhoufm.com/podcast",
 }
 
 
@@ -76,6 +123,150 @@ def _validate_target_url(platform: str, custom_url: str | None) -> str:
     return PLATFORM_CREATOR_URLS.get(platform.strip().lower(), "about:blank")
 
 
+def _activate_windows_process_by_pid(pid: int) -> bool:
+    """Bring a visible top-level window belonging to pid to the foreground on Windows."""
+    if os.name != "nt" or pid <= 0:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        target_hwnd: list[int] = []
+        enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def _enum_cb(hwnd: int, _lparam: int) -> bool:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            win_pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(win_pid))
+            if win_pid.value == pid:
+                target_hwnd.append(hwnd)
+                return False
+            return True
+
+        user32.EnumWindows(enum_proc_type(_enum_cb), 0)
+        if not target_hwnd:
+            return False
+        hwnd = target_hwnd[0]
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        return bool(user32.SetForegroundWindow(hwnd))
+    except Exception:
+        return False
+
+
+def _allocate_loopback_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _fetch_cdp_ws_url(port: int) -> str | None:
+    url = f"http://127.0.0.1:{port}/json/version"
+    try:
+        with urllib.request.urlopen(url, timeout=1.5) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        ws_url = data.get("webSocketDebuggerUrl") if isinstance(data, dict) else None
+        return str(ws_url) if ws_url else None
+    except Exception:
+        return None
+
+
+def _get_latest_cred_mtime(platform: str, profile_dir: Path) -> float:
+    plat = (platform or "").strip().lower()
+    candidates = (
+        (profile_dir / "biliup_cookies.json", profile_dir / "cookies.json")
+        if plat == "bilibili"
+        else (profile_dir / "storage_state.json",)
+    )
+    mtimes: list[float] = []
+    for p in candidates:
+        try:
+            if p.is_file():
+                mtimes.append(p.stat().st_mtime)
+        except OSError:
+            continue
+    return max(mtimes) if mtimes else 0.0
+
+
+def _load_origins_for_profile_seed(
+    platform: str, profile_dir: Path
+) -> dict[str, list[tuple[str, str]]]:
+    """Load localStorage entries per origin from storage_state.json."""
+    if (platform or "").strip().lower() == "bilibili":
+        return {}
+    state_file = profile_dir / "storage_state.json"
+    if not state_file.is_file():
+        return {}
+    try:
+        data = json.loads(state_file.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return {}
+    origins = data.get("origins") if isinstance(data, dict) else None
+    if not isinstance(origins, list):
+        return {}
+    result: dict[str, list[tuple[str, str]]] = {}
+    for entry in origins:
+        if not isinstance(entry, dict):
+            continue
+        origin = str(entry.get("origin") or "").strip().rstrip("/")
+        if not origin.startswith(("http://", "https://")):
+            continue
+        ls_items = entry.get("localStorage")
+        if not isinstance(ls_items, list):
+            continue
+        pairs: list[tuple[str, str]] = []
+        for item in ls_items:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name")
+            value = item.get("value")
+            if isinstance(name, str) and name and isinstance(value, str):
+                pairs.append((name, value))
+        if pairs:
+            result[origin] = pairs
+    return result
+
+
+def _to_cdp_cookie(cookie: dict[str, Any]) -> dict[str, Any] | None:
+    """Convert a Playwright storage_state cookie dict into a CDP CookieParam dict."""
+    name = str(cookie.get("name") or "").strip()
+    domain = str(cookie.get("domain") or "").strip()
+    if not name or not domain:
+        return None
+    param: dict[str, Any] = {
+        "name": name,
+        "value": str(cookie.get("value") or ""),
+        "domain": domain,
+        "path": str(cookie.get("path") or "/") or "/",
+        "secure": bool(cookie.get("secure", False)),
+        "httpOnly": bool(cookie.get("httpOnly", False)),
+    }
+    same_site = cookie.get("sameSite")
+    if isinstance(same_site, str) and same_site in {"Strict", "Lax", "None"}:
+        if same_site == "None" and not param["secure"]:
+            param["secure"] = True
+        param["sameSite"] = same_site
+    exp = cookie.get("expires")
+    if isinstance(exp, (int, float)) and exp > 0:
+        param["expires"] = float(exp)
+    return param
+
+
+@dataclass
+class _ChromeHub:
+    proc: Any
+    pgid: int | None
+    port: int
+    browser_name: str
+    user_data_dir: Path
+    cache_dir: Path
+    cdp: CDPClient
+    default_ctx_platform_owner: dict[str, str] = field(default_factory=dict)
+    reusable_initial_target_id: str | None = None
+
+
 @dataclass
 class _OpenBrowserEntry:
     account_id: str
@@ -86,8 +277,15 @@ class _OpenBrowserEntry:
     proc: Any
     pgid: int | None
     lease: AccountLease
+    display_name: str = ""
+    opened_at: str = ""
     cache_dir: Path | None = None
     watcher: asyncio.Task[None] | None = None
+    is_hub_tab: bool = False
+    target_id: str | None = None
+    session_id: str | None = None
+    browser_context_id: str | None = None
+    cred_mtime: float = 0.0
 
 
 class ManualBrowserSessionManager:
@@ -104,10 +302,34 @@ class ManualBrowserSessionManager:
         self._account_locks = account_locks
         self._event_bus = event_bus
         self._entries: dict[str, _OpenBrowserEntry] = {}
+        self._embedded_leases: dict[str, AccountLease] = {}
+        self._recent_embedded_releases: dict[str, tuple[str, float]] = {}
+        self._hub: _ChromeHub | None = None
+        self._hub_lock = asyncio.Lock()
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
+
+    def _spawn_bg_task(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+    def _is_hub_alive(self) -> bool:
+        return (
+            self._hub is not None
+            and self._hub.proc is not None
+            and self._hub.proc.poll() is None
+            and self._hub.cdp.connected
+        )
 
     def _reap(self, account_id: str) -> bool:
         entry = self._entries.get(account_id)
         if entry is None:
+            return True
+        if entry.is_hub_tab:
+            if self._is_hub_alive():
+                return False
+            self._entries.pop(account_id, None)
+            self._account_locks.release(entry.lease)
             return True
         if entry.proc is not None and entry.proc.poll() is None:
             return False
@@ -115,6 +337,30 @@ class ManualBrowserSessionManager:
         lock_held = os.name != "nt" and is_chromium_profile_locked(entry.browser_profile)
         if pgid_alive or lock_held:
             return False
+        self._cleanup_entry_resources(entry)
+        self._entries.pop(account_id, None)
+        self._account_locks.release(entry.lease)
+        return True
+
+    def _focus_entry(self, entry: _OpenBrowserEntry) -> bool:
+        raw_pid = getattr(entry.proc, "pid", None)
+        if sys.platform == "darwin":
+            if isinstance(raw_pid, int) and raw_pid > 0 and _activate_macos_process_by_pid(raw_pid):
+                return True
+            if entry.browser_name and _activate_macos_app(entry.browser_name):
+                return True
+        elif os.name == "nt":
+            if isinstance(raw_pid, int) and raw_pid > 0 and _activate_windows_process_by_pid(raw_pid):
+                return True
+        return False
+
+    def _publish_open_browsers(self) -> None:
+        try:
+            self._event_bus.publish("open_browsers_updated", {"items": self.list_open()})
+        except Exception:
+            logger.debug("Failed to publish open_browsers_updated event", exc_info=True)
+
+    def _cleanup_entry_resources(self, entry: _OpenBrowserEntry) -> None:
         for stream_name in ("stdout", "stderr"):
             stream = getattr(entry.proc, stream_name, None)
             if stream is not None:
@@ -131,18 +377,87 @@ class ManualBrowserSessionManager:
             prune_browser_profile_caches(entry.browser_profile)
         except Exception:
             pass
-        self._entries.pop(account_id, None)
-        self._account_locks.release(entry.lease)
-        return True
 
-    def _focus_entry(self, entry: _OpenBrowserEntry) -> bool:
-        if sys.platform == "darwin":
-            raw_pid = getattr(entry.proc, "pid", None)
-            if isinstance(raw_pid, int) and raw_pid > 0 and _activate_macos_process_by_pid(raw_pid):
-                return True
-            if entry.browser_name and _activate_macos_app(entry.browser_name):
-                return True
-        return False
+    async def _terminate_entry_process(self, entry: _OpenBrowserEntry) -> None:
+        proc = entry.proc
+        if proc is None:
+            return
+        raw_pid = getattr(proc, "pid", None)
+        if os.name == "nt":
+            if isinstance(raw_pid, int) and raw_pid > 0 and proc.poll() is None:
+                await asyncio.to_thread(
+                    subprocess.run,
+                    ["taskkill", "/T", "/PID", str(raw_pid)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                    creationflags=windows_no_window_flags(),
+                )
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    return
+                await asyncio.sleep(0.1)
+            if isinstance(raw_pid, int) and raw_pid > 0 and proc.poll() is None:
+                await asyncio.to_thread(
+                    subprocess.run,
+                    ["taskkill", "/F", "/T", "/PID", str(raw_pid)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                    creationflags=windows_no_window_flags(),
+                )
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+            return
+
+        # POSIX: terminate process group first, then escalate to SIGKILL if needed.
+        if entry.pgid is not None and _is_pgid_alive(entry.pgid):
+            try:
+                os.killpg(entry.pgid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+        elif proc.poll() is None:
+            try:
+                proc.terminate()
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+
+        deadline = time.monotonic() + 3.5
+        while time.monotonic() < deadline:
+            proc_done = proc.poll() is not None
+            pgid_done = entry.pgid is None or not _is_pgid_alive(entry.pgid)
+            lock_free = not is_chromium_profile_locked(entry.browser_profile)
+            if proc_done and pgid_done and lock_free:
+                return
+            await asyncio.sleep(0.1)
+
+        if entry.pgid is not None and _is_pgid_alive(entry.pgid):
+            try:
+                os.killpg(entry.pgid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+        elif proc.poll() is None:
+            try:
+                proc.kill()
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+
+        kill_deadline = time.monotonic() + 1.5
+        while time.monotonic() < kill_deadline:
+            proc_done = proc.poll() is not None
+            pgid_done = entry.pgid is None or not _is_pgid_alive(entry.pgid)
+            lock_free = not is_chromium_profile_locked(entry.browser_profile)
+            if proc_done and pgid_done and lock_free:
+                return
+            await asyncio.sleep(0.1)
 
     def _spawn_native_chrome(self, args: list[str]) -> Any:
         return subprocess.Popen(
@@ -167,7 +482,7 @@ class ManualBrowserSessionManager:
             platform=platform,
             profile_dir=profile_dir,
             chrome_executable=chrome_executable,
-            headless_chrome_executable=resolve_headless_browser_executable(chrome_executable),
+            headless_chrome_executable=None,
             proxy_url=proxy_url,
             headless=True,
             timeout_seconds=25,
@@ -328,11 +643,269 @@ class ManualBrowserSessionManager:
                         pass
                 raise RuntimeError(evt.message or "打开创作后台失败")
 
+    async def _ensure_hub(self, preferred: BrowserInfo) -> _ChromeHub:
+        async with self._hub_lock:
+            if self._is_hub_alive() and self._hub is not None:
+                return self._hub
+            if self._hub is not None:
+                await self._shutdown_hub_locked()
+
+            port = _allocate_loopback_port()
+            hub_dir = Path(tempfile.mkdtemp(prefix=f"sadou_hub_{uuid.uuid4().hex[:8]}_"))
+            if os.name != "nt":
+                try:
+                    os.chmod(hub_dir, 0o700)
+                except OSError:
+                    pass
+            exclude_from_macos_backup(hub_dir)
+            cache_dir = create_ephemeral_chrome_cache_dir()
+            args = [
+                preferred.executable_path,
+                f"--user-data-dir={hub_dir}",
+                f"--remote-debugging-port={port}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--use-mock-keychain",
+                "--password-store=basic",
+                "--disable-blink-features=AutomationControlled",
+                "--new-window",
+                *build_lean_chrome_args(cache_dir),
+                "about:blank",
+            ]
+            try:
+                proc = self._spawn_native_chrome(args)
+            except Exception:
+                cleanup_ephemeral_chrome_cache_dir(cache_dir)
+                shutil.rmtree(hub_dir, ignore_errors=True)
+                raise
+
+            ws_url: str | None = None
+            deadline = time.monotonic() + 15.0
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    break
+                ws_url = await asyncio.to_thread(_fetch_cdp_ws_url, port)
+                if ws_url:
+                    break
+                await asyncio.sleep(0.15)
+            if not ws_url:
+                raw_pid = getattr(proc, "pid", None)
+                pgid = raw_pid if isinstance(raw_pid, int) and raw_pid > 0 else None
+                dummy_entry = _OpenBrowserEntry(
+                    account_id="_hub",
+                    platform="_hub",
+                    url="about:blank",
+                    browser_name=preferred.name,
+                    browser_profile=hub_dir,
+                    proc=proc,
+                    pgid=pgid,
+                    lease=AccountLease(
+                        profile_key="_hub",
+                        account_id="_hub",
+                        owner_kind="hub",
+                        owner_id="_hub",
+                        label="hub",
+                        acquired_at="",
+                    ),
+                )
+                await self._terminate_entry_process(dummy_entry)
+                cleanup_ephemeral_chrome_cache_dir(cache_dir)
+                shutil.rmtree(hub_dir, ignore_errors=True)
+                raise RuntimeError("启动共享 Chrome 窗口失败（未能连接本地调试端口）")
+
+            cdp = await CDPClient.connect(ws_url, timeout=10.0)
+            await cdp.send("Target.setDiscoverTargets", {"discover": True})
+            reusable_id: str | None = None
+            try:
+                targets_res = await cdp.send("Target.getTargets")
+                for tgt in targets_res.get("targetInfos") or []:
+                    if (
+                        isinstance(tgt, dict)
+                        and tgt.get("type") == "page"
+                        and str(tgt.get("url") or "").startswith(("about:blank", "chrome://newtab"))
+                    ):
+                        reusable_id = str(tgt.get("targetId") or "") or None
+                        if reusable_id:
+                            break
+            except Exception:
+                reusable_id = None
+
+            raw_pid = getattr(proc, "pid", None)
+            pgid = raw_pid if isinstance(raw_pid, int) and raw_pid > 0 else None
+            hub = _ChromeHub(
+                proc=proc,
+                pgid=pgid,
+                port=port,
+                browser_name=preferred.name,
+                user_data_dir=hub_dir,
+                cache_dir=cache_dir,
+                cdp=cdp,
+                reusable_initial_target_id=reusable_id,
+            )
+
+            def _on_event(method: str, params: dict[str, Any], _session_id: str | None) -> None:
+                if method == "Target.targetDestroyed":
+                    tid = params.get("targetId")
+                    if isinstance(tid, str) and tid:
+                        self._spawn_bg_task(self._handle_hub_target_destroyed(tid))
+
+            def _on_disconnect() -> None:
+                if self._hub is hub:
+                    self._spawn_bg_task(self._handle_hub_disconnected(hub))
+
+            cdp.on_event(_on_event)
+            cdp.on_disconnect(_on_disconnect)
+            self._hub = hub
+            return hub
+
+    async def _shutdown_hub_locked(self) -> None:
+        hub = self._hub
+        self._hub = None
+        if hub is None:
+            return
+        try:
+            if hub.cdp.connected:
+                await hub.cdp.send("Browser.close", timeout=2.0)
+        except Exception:
+            pass
+        try:
+            await hub.cdp.close()
+        except Exception:
+            pass
+        dummy_entry = _OpenBrowserEntry(
+            account_id="_hub",
+            platform="_hub",
+            url="about:blank",
+            browser_name=hub.browser_name,
+            browser_profile=hub.user_data_dir,
+            proc=hub.proc,
+            pgid=hub.pgid,
+            lease=AccountLease(
+                profile_key="_hub",
+                account_id="_hub",
+                owner_kind="hub",
+                owner_id="_hub",
+                label="hub",
+                acquired_at="",
+            ),
+        )
+        try:
+            await self._terminate_entry_process(dummy_entry)
+        except Exception:
+            pass
+        try:
+            cleanup_ephemeral_chrome_cache_dir(hub.cache_dir)
+        except Exception:
+            pass
+        try:
+            shutil.rmtree(hub.user_data_dir, ignore_errors=True)
+        except Exception:
+            pass
+
+    async def _shutdown_hub(self) -> None:
+        async with self._hub_lock:
+            await self._shutdown_hub_locked()
+
+    async def _handle_hub_target_destroyed(self, target_id: str) -> None:
+        matched_aid: str | None = None
+        for aid, entry in list(self._entries.items()):
+            if entry.is_hub_tab and entry.target_id == target_id:
+                matched_aid = aid
+                break
+        if matched_aid is None:
+            return
+        entry = self._entries.pop(matched_aid, None)
+        if entry is None:
+            return
+        hub = self._hub
+        if hub is not None and entry.browser_context_id and hub.cdp.connected:
+            try:
+                await hub.cdp.send(
+                    "Target.disposeBrowserContext",
+                    {"browserContextId": entry.browser_context_id},
+                    timeout=3.0,
+                )
+            except Exception:
+                pass
+        self._account_locks.release(entry.lease)
+        has_hub_tabs = any(e.is_hub_tab for e in self._entries.values())
+        if not has_hub_tabs and self._hub is not None:
+            await self._shutdown_hub()
+        self._publish_open_browsers()
+
+    async def _handle_hub_disconnected(self, hub: _ChromeHub) -> None:
+        removed = False
+        for aid, entry in list(self._entries.items()):
+            if entry.is_hub_tab:
+                self._entries.pop(aid, None)
+                self._account_locks.release(entry.lease)
+                removed = True
+        if self._hub is hub:
+            await self._shutdown_hub()
+        if removed:
+            self._publish_open_browsers()
+
+    async def _inject_hub_session_state(
+        self,
+        hub: _ChromeHub,
+        session_id: str,
+        platform: str,
+        profile_path: Path,
+    ) -> int:
+        raw_cookies = _load_cookies_for_profile_seed(platform, profile_path)
+        cookies = _normalize_cookies_for_persistent_seed(raw_cookies)
+        cdp_cookies = [c for ck in cookies if (c := _to_cdp_cookie(ck)) is not None]
+        injected = 0
+        if cdp_cookies:
+            try:
+                await hub.cdp.send(
+                    "Network.setCookies",
+                    {"cookies": cdp_cookies},
+                    session_id=session_id,
+                    timeout=15.0,
+                )
+                injected = len(cdp_cookies)
+            except Exception:
+                for param in cdp_cookies:
+                    try:
+                        await hub.cdp.send(
+                            "Network.setCookie",
+                            param,
+                            session_id=session_id,
+                            timeout=5.0,
+                        )
+                        injected += 1
+                    except Exception:
+                        continue
+        origins_map = _load_origins_for_profile_seed(platform, profile_path)
+        if origins_map:
+            js_map = json.dumps(origins_map, ensure_ascii=False)
+            script = (
+                "(() => { try { "
+                f"const _m = {js_map}; "
+                "const _entries = _m[window.location.origin]; "
+                "if (!_entries) return; "
+                "for (const [k, v] of _entries) { "
+                "if (window.localStorage.getItem(k) === null) window.localStorage.setItem(k, v); "
+                "} } catch (e) {} })();"
+            )
+            try:
+                await hub.cdp.send(
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    {"source": script},
+                    session_id=session_id,
+                    timeout=5.0,
+                )
+            except Exception:
+                logger.debug("Failed to register localStorage seed script for %s", platform)
+        return injected
+
     async def _watch_exit(self, account_id: str) -> None:
         try:
             while account_id in self._entries:
                 await asyncio.sleep(1.0)
                 if self._reap(account_id):
+                    self._publish_open_browsers()
                     break
         except asyncio.CancelledError:
             return
@@ -340,20 +913,31 @@ class ManualBrowserSessionManager:
     async def open(self, account_id: str, *, custom_url: str | None = None) -> dict[str, Any]:
         account = self._service.get_account(account_id)
         platform = str(account["platform"]).strip().lower()
+        display_name = str(
+            account.get("display_name") or account.get("platform_nickname") or account_id
+        ).strip()
         self._service.assert_no_profile_dir_conflict(account_id, action_label="打开浏览器")
         target_url = _validate_target_url(platform, custom_url)
 
         if account_id in self._entries and not self._reap(account_id):
             existing = self._entries[account_id]
-            self._focus_entry(existing)
+            if existing.is_hub_tab and self._is_hub_alive() and self._hub is not None and existing.target_id:
+                try:
+                    await self._hub.cdp.send(
+                        "Target.activateTarget", {"targetId": existing.target_id}, timeout=5.0
+                    )
+                except Exception:
+                    pass
+            await asyncio.to_thread(self._focus_entry, existing)
             return {
                 "account_id": account_id,
                 "platform": platform,
+                "display_name": existing.display_name or display_name,
                 "ok": True,
                 "already_open": True,
                 "url": existing.url,
                 "pid": getattr(existing.proc, "pid", None),
-                "message": "已将该账号的浏览器窗口切到前台",
+                "message": f"已将「{existing.display_name or display_name}」的浏览器窗口切到前台",
             }
 
         lease = self._account_locks.try_acquire(
@@ -383,6 +967,130 @@ class ManualBrowserSessionManager:
                 )
 
             raw_proxy = self._service.get_account_proxy_raw(account_id)
+            if not (raw_proxy and str(raw_proxy).strip()):
+                # Path A: Single-Process Shared Chrome Hub (1 Dock/Taskbar icon total).
+                hub = await self._ensure_hub(preferred)
+                browser_context_id: str | None = None
+                target_id: str | None = None
+                owner = hub.default_ctx_platform_owner.get(platform)
+                use_default_ctx = owner is None or owner == account_id
+                if use_default_ctx:
+                    hub.default_ctx_platform_owner[platform] = account_id
+                    if hub.reusable_initial_target_id:
+                        candidate_id = hub.reusable_initial_target_id
+                        hub.reusable_initial_target_id = None
+                        try:
+                            targets_res = await hub.cdp.send("Target.getTargets", timeout=5.0)
+                            if any(
+                                isinstance(t, dict) and t.get("targetId") == candidate_id
+                                for t in (targets_res.get("targetInfos") or [])
+                            ):
+                                target_id = candidate_id
+                        except Exception:
+                            target_id = None
+                    if not target_id:
+                        created = await hub.cdp.send(
+                            "Target.createTarget", {"url": "about:blank"}, timeout=10.0
+                        )
+                        target_id = str(created.get("targetId") or "")
+                else:
+                    ctx_res = await hub.cdp.send("Target.createBrowserContext", {}, timeout=10.0)
+                    browser_context_id = str(ctx_res.get("browserContextId") or "") or None
+                    create_params: dict[str, Any] = {"url": "about:blank"}
+                    if browser_context_id:
+                        create_params["browserContextId"] = browser_context_id
+                    created = await hub.cdp.send(
+                        "Target.createTarget", create_params, timeout=10.0
+                    )
+                    target_id = str(created.get("targetId") or "")
+
+                if not target_id:
+                    if browser_context_id:
+                        try:
+                            await hub.cdp.send(
+                                "Target.disposeBrowserContext",
+                                {"browserContextId": browser_context_id},
+                                timeout=3.0,
+                            )
+                        except Exception:
+                            pass
+                    raise RuntimeError("在共享 Chrome 窗口中创建标签页失败")
+
+                try:
+                    attach_res = await hub.cdp.send(
+                        "Target.attachToTarget",
+                        {"targetId": target_id, "flatten": True},
+                        timeout=10.0,
+                    )
+                    session_id = str(attach_res.get("sessionId") or "")
+                    if not session_id:
+                        raise RuntimeError("附加到浏览器标签页失败")
+                    await hub.cdp.send("Page.enable", {}, session_id=session_id, timeout=5.0)
+                    await hub.cdp.send("Network.enable", {}, session_id=session_id, timeout=5.0)
+                    await self._inject_hub_session_state(hub, session_id, platform, profile_path)
+                    if target_url != "about:blank":
+                        await hub.cdp.send(
+                            "Page.navigate",
+                            {"url": target_url},
+                            session_id=session_id,
+                            timeout=15.0,
+                        )
+                    await hub.cdp.send(
+                        "Target.activateTarget", {"targetId": target_id}, timeout=5.0
+                    )
+                except Exception:
+                    try:
+                        await hub.cdp.send(
+                            "Target.closeTarget", {"targetId": target_id}, timeout=3.0
+                        )
+                    except Exception:
+                        pass
+                    if browser_context_id:
+                        try:
+                            await hub.cdp.send(
+                                "Target.disposeBrowserContext",
+                                {"browserContextId": browser_context_id},
+                                timeout=3.0,
+                            )
+                        except Exception:
+                            pass
+                    if not any(e.is_hub_tab for e in self._entries.values()):
+                        await self._shutdown_hub()
+                    raise
+
+                raw_pid = getattr(hub.proc, "pid", None)
+                entry = _OpenBrowserEntry(
+                    account_id=account_id,
+                    platform=platform,
+                    url=target_url,
+                    browser_name=hub.browser_name,
+                    browser_profile=browser_profile,
+                    proc=hub.proc,
+                    pgid=hub.pgid,
+                    lease=lease,
+                    display_name=display_name,
+                    opened_at=datetime.now(timezone.utc).isoformat(),
+                    is_hub_tab=True,
+                    target_id=target_id,
+                    session_id=session_id,
+                    browser_context_id=browser_context_id,
+                    cred_mtime=_get_latest_cred_mtime(platform, profile_path),
+                )
+                self._entries[account_id] = entry
+                await asyncio.to_thread(self._focus_entry, entry)
+                self._publish_open_browsers()
+                return {
+                    "account_id": account_id,
+                    "platform": platform,
+                    "display_name": display_name,
+                    "ok": True,
+                    "already_open": False,
+                    "url": target_url,
+                    "pid": raw_pid,
+                    "message": f"已在共享 Chrome 窗口打开「{display_name}」后台标签；使用完请关闭标签再执行自动发布",
+                }
+
+            # Path B: Explicit per-account proxy uses isolated standalone browser process.
             parsed_proxy = parse_proxy_url(raw_proxy, allow_auth=True) if raw_proxy else None
             has_auth_proxy = bool(
                 parsed_proxy and (parsed_proxy.get("username") or parsed_proxy.get("password"))
@@ -409,9 +1117,15 @@ class ManualBrowserSessionManager:
                     if p.is_file()
                 ]
                 marker_file = browser_profile / _MOCK_KEYCHAIN_MARKER
+                sync_marker_file = browser_profile / _CHROME_COOKIE_SYNC_MARKER
                 needs_seed = False
                 if cookie_files:
-                    if not cookie_dbs or not marker_file.is_file():
+                    if (
+                        not cookie_dbs
+                        or not marker_file.is_file()
+                        or not sync_marker_file.is_file()
+                        or _profile_has_v10_cookies(browser_profile)
+                    ):
                         needs_seed = True
                     else:
                         try:
@@ -428,23 +1142,26 @@ class ManualBrowserSessionManager:
                         proxy_url=raw_proxy,
                     )
                     if seeded:
-                        try:
-                            marker_file.write_text("1\n", encoding="utf-8")
-                            if os.name != "nt":
-                                os.chmod(marker_file, 0o600)
-                        except OSError:
-                            pass
+                        for mf in (marker_file, sync_marker_file):
+                            try:
+                                mf.write_text("1\n", encoding="utf-8")
+                                if os.name != "nt":
+                                    os.chmod(mf, 0o600)
+                            except OSError:
+                                pass
                     else:
                         raise RuntimeError(
                             "同步账号登录态到独立浏览器失败，请关闭该账号已打开的浏览器窗口后重试"
                         )
-                elif not marker_file.is_file():
-                    try:
-                        marker_file.write_text("1\n", encoding="utf-8")
-                        if os.name != "nt":
-                            os.chmod(marker_file, 0o600)
-                    except OSError:
-                        pass
+                else:
+                    for mf in (marker_file, sync_marker_file):
+                        if not mf.is_file():
+                            try:
+                                mf.write_text("1\n", encoding="utf-8")
+                                if os.name != "nt":
+                                    os.chmod(mf, 0o600)
+                            except OSError:
+                                pass
                 ephemeral_cache_dir = create_ephemeral_chrome_cache_dir()
                 try:
                     args = build_clean_native_chrome_args(
@@ -490,22 +1207,216 @@ class ManualBrowserSessionManager:
                 proc=proc,
                 pgid=pgid,
                 lease=lease,
+                display_name=display_name,
+                opened_at=datetime.now(timezone.utc).isoformat(),
                 cache_dir=ephemeral_cache_dir,
             )
             self._entries[account_id] = entry
             entry.watcher = asyncio.create_task(self._watch_exit(account_id))
+            self._publish_open_browsers()
             return {
                 "account_id": account_id,
                 "platform": platform,
+                "display_name": display_name,
                 "ok": True,
                 "already_open": False,
                 "url": target_url,
                 "pid": raw_pid,
-                "message": f"已以「{account['display_name']}」的登录态进入平台创作后台；使用完请关闭窗口再执行自动发布",
+                "message": f"已以「{display_name}」的登录态进入平台创作后台；使用完请关闭窗口再执行自动发布",
             }
         except Exception:
             self._account_locks.release(lease)
             raise
+
+    async def focus(self, account_id: str) -> dict[str, Any]:
+        if account_id not in self._entries or self._reap(account_id):
+            raise ValueError("该账号当前未打开后台窗口")
+        entry = self._entries[account_id]
+        if entry.is_hub_tab and self._is_hub_alive() and self._hub is not None and entry.target_id:
+            try:
+                await self._hub.cdp.send(
+                    "Target.activateTarget", {"targetId": entry.target_id}, timeout=5.0
+                )
+            except Exception:
+                pass
+        focused = await asyncio.to_thread(self._focus_entry, entry)
+        label = entry.display_name or account_id
+        return {
+            "account_id": account_id,
+            "platform": entry.platform,
+            "display_name": label,
+            "ok": True,
+            "focused": focused,
+            "url": entry.url,
+            "pid": getattr(entry.proc, "pid", None),
+            "message": f"已将「{label}」后台窗口切到前台",
+        }
+
+    async def close(self, account_id: str, *, publish: bool = True) -> dict[str, Any]:
+        if account_id not in self._entries or self._reap(account_id):
+            if publish:
+                self._publish_open_browsers()
+            return {
+                "account_id": account_id,
+                "ok": True,
+                "closed": True,
+                "already_closed": True,
+                "message": "窗口已关闭",
+            }
+        entry = self._entries.pop(account_id)
+        if entry.watcher is not None and not entry.watcher.done():
+            entry.watcher.cancel()
+            try:
+                await entry.watcher
+            except asyncio.CancelledError:
+                pass
+        if entry.is_hub_tab:
+            hub = self._hub
+            if hub is not None and hub.cdp.connected:
+                if entry.target_id:
+                    try:
+                        await hub.cdp.send(
+                            "Target.closeTarget", {"targetId": entry.target_id}, timeout=3.0
+                        )
+                    except Exception:
+                        pass
+                if entry.browser_context_id:
+                    try:
+                        await hub.cdp.send(
+                            "Target.disposeBrowserContext",
+                            {"browserContextId": entry.browser_context_id},
+                            timeout=3.0,
+                        )
+                    except Exception:
+                        pass
+            self._account_locks.release(entry.lease)
+            if not any(e.is_hub_tab for e in self._entries.values()) and self._hub is not None:
+                await self._shutdown_hub()
+            if publish:
+                self._publish_open_browsers()
+            label = entry.display_name or account_id
+            return {
+                "account_id": account_id,
+                "platform": entry.platform,
+                "display_name": label,
+                "ok": True,
+                "closed": True,
+                "already_closed": False,
+                "message": f"已关闭「{label}」后台标签并释放账号锁",
+            }
+        try:
+            await self._terminate_entry_process(entry)
+        finally:
+            self._cleanup_entry_resources(entry)
+            self._account_locks.release(entry.lease)
+        if publish:
+            self._publish_open_browsers()
+        label = entry.display_name or account_id
+        return {
+            "account_id": account_id,
+            "platform": entry.platform,
+            "display_name": label,
+            "ok": True,
+            "closed": True,
+            "already_closed": False,
+            "message": f"已关闭「{label}」后台窗口并释放账号锁",
+        }
+
+    async def close_all(self) -> dict[str, Any]:
+        for aid in list(self._entries.keys()):
+            self._reap(aid)
+        ids = list(self._entries.keys())
+        for aid in ids:
+            await self.close(aid, publish=False)
+        if self._hub is not None:
+            await self._shutdown_hub()
+        self._publish_open_browsers()
+        return {
+            "ok": True,
+            "closed_count": len(ids),
+            "closed_account_ids": ids,
+            "message": (
+                f"已关闭 {len(ids)} 个后台窗口并释放账号锁"
+                if ids
+                else "当前没有已打开的后台窗口"
+            ),
+        }
+
+    async def refresh(self, account_id: str, *, custom_url: str | None = None) -> dict[str, Any]:
+        is_open = account_id in self._entries and not self._reap(account_id)
+        if is_open:
+            entry = self._entries[account_id]
+            if (
+                entry.is_hub_tab
+                and self._is_hub_alive()
+                and self._hub is not None
+                and entry.session_id
+                and entry.target_id
+            ):
+                hub = self._hub
+                profile_path = entry.browser_profile.parent
+                latest_mtime = _get_latest_cred_mtime(entry.platform, profile_path)
+                if latest_mtime > entry.cred_mtime:
+                    await self._inject_hub_session_state(
+                        hub, entry.session_id, entry.platform, profile_path
+                    )
+                    entry.cred_mtime = latest_mtime
+                url_changed = False
+                if custom_url is not None and str(custom_url).strip():
+                    next_url = _validate_target_url(entry.platform, custom_url)
+                    await hub.cdp.send(
+                        "Page.navigate",
+                        {"url": next_url},
+                        session_id=entry.session_id,
+                        timeout=15.0,
+                    )
+                    url_changed = next_url != entry.url
+                    entry.url = next_url
+                else:
+                    await hub.cdp.send(
+                        "Page.reload",
+                        {"ignoreCache": False},
+                        session_id=entry.session_id,
+                        timeout=15.0,
+                    )
+                try:
+                    await hub.cdp.send(
+                        "Target.activateTarget", {"targetId": entry.target_id}, timeout=5.0
+                    )
+                except Exception:
+                    pass
+                await asyncio.to_thread(self._focus_entry, entry)
+                if url_changed:
+                    self._publish_open_browsers()
+                label = entry.display_name or account_id
+                return {
+                    "account_id": account_id,
+                    "platform": entry.platform,
+                    "display_name": label,
+                    "ok": True,
+                    "already_open": True,
+                    "refreshed": True,
+                    "url": entry.url,
+                    "pid": getattr(entry.proc, "pid", None),
+                    "message": f"已刷新「{label}」的平台后台标签",
+                }
+        target_url: str | None
+        if custom_url is not None and str(custom_url).strip():
+            account = self._service.get_account(account_id)
+            target_url = _validate_target_url(str(account["platform"]), custom_url)
+        elif is_open:
+            target_url = self._entries[account_id].url
+        else:
+            target_url = None
+        if is_open:
+            await self.close(account_id, publish=False)
+        res = await self.open(account_id, custom_url=target_url)
+        label = res.get("display_name") or account_id
+        return {
+            **res,
+            "refreshed": True,
+            "message": f"已刷新「{label}」的平台后台窗口",
+        }
 
     def list_open(self) -> list[dict[str, Any]]:
         for aid in list(self._entries.keys()):
@@ -514,11 +1425,116 @@ class ManualBrowserSessionManager:
             {
                 "account_id": e.account_id,
                 "platform": e.platform,
+                "display_name": e.display_name or e.account_id,
                 "url": e.url,
                 "pid": getattr(e.proc, "pid", None),
+                "browser_name": e.browser_name,
+                "opened_at": e.opened_at,
             }
             for e in self._entries.values()
         ]
+
+    def acquire_embedded(self, account_id: str, *, custom_url: str | None = None) -> dict[str, Any]:
+        """Acquire an account lease and return normalized cookies/origins for Electron WebContentsView."""
+        account = self._service.get_account(account_id)
+        platform = str(account["platform"]).strip().lower()
+        display_name = str(
+            account.get("display_name") or account.get("platform_nickname") or account_id
+        ).strip()
+        self._service.assert_no_profile_dir_conflict(account_id, action_label="软件内打开后台")
+        target_url = _validate_target_url(platform, custom_url)
+
+        existing = self._embedded_leases.get(account_id)
+        if existing is None:
+            lease = self._account_locks.try_acquire(
+                account["profile_dir"],
+                account_id=account_id,
+                owner_kind="embedded_browser",
+                owner_id=f"embedded_{uuid.uuid4().hex[:8]}",
+                label="软件内浏览后台",
+            )
+            self._embedded_leases[account_id] = lease
+        else:
+            lease = existing
+
+        profile_path = Path(account["profile_dir"]).expanduser()
+        raw_proxy = self._service.get_account_proxy_raw(account_id)
+        cookies = _normalize_cookies_for_persistent_seed(
+            _load_cookies_for_profile_seed(platform, profile_path)
+        )
+        origins = _load_origins_for_profile_seed(platform, profile_path)
+        return {
+            "ok": True,
+            "account_id": account_id,
+            "platform": platform,
+            "display_name": display_name,
+            "url": target_url,
+            "proxy_url": raw_proxy,
+            "lease_id": lease.owner_id,
+            "cookies": cookies,
+            "origins": origins,
+        }
+
+    def release_embedded(self, account_id: str, *, lease_id: str | None = None) -> dict[str, Any]:
+        """Release an embedded browser account lease idempotently."""
+        existing = self._embedded_leases.get(account_id)
+        if existing is None:
+            return {"ok": True, "account_id": account_id, "released": False}
+        if lease_id and existing.owner_id != lease_id:
+            return {"ok": True, "account_id": account_id, "released": False}
+        self._embedded_leases.pop(account_id, None)
+        self._recent_embedded_releases[account_id] = (existing.owner_id, time.monotonic())
+        self._account_locks.release(existing)
+        return {"ok": True, "account_id": account_id, "released": True}
+
+    def sync_embedded_session(
+        self,
+        account_id: str,
+        *,
+        lease_id: str | None = None,
+        base_injected_keys: list[str] | None = None,
+        cookies: list[dict[str, Any]] | None = None,
+        origins: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Validate lease ownership and safely 3-way merge Electron cookies back to storage_state.json."""
+        from sadou.embedded_sync import sync_embedded_session as _do_sync
+
+        account = self._service.get_account(account_id)
+        clean_lease = str(lease_id or "").strip()
+        active_lease = self._embedded_leases.get(account_id)
+        lease_ok = False
+        if active_lease is not None:
+            if clean_lease and active_lease.owner_id == clean_lease:
+                lease_ok = True
+        elif clean_lease and not self._account_locks.is_busy(account["profile_dir"]):
+            recent = self._recent_embedded_releases.get(account_id)
+            if recent is not None and recent[0] == clean_lease and (time.monotonic() - recent[1]) <= 60.0:
+                lease_ok = True
+        if not lease_ok:
+            raise ValueError("内嵌浏览器会话租约无效或已过期，已拒绝回写登录态")
+
+        platform = str(account["platform"]).strip().lower()
+        profile_path = Path(account["profile_dir"]).expanduser()
+        expected_uid = str(account.get("platform_uid") or "").strip() or None
+        result = _do_sync(
+            platform=platform,
+            profile_dir=profile_path,
+            base_injected_keys=list(base_injected_keys or []),
+            raw_cookies=list(cookies or []),
+            raw_origins=origins if isinstance(origins, dict) else None,
+            expected_platform_uid=expected_uid,
+        )
+        return result
+
+    def release_all_embedded(self) -> dict[str, Any]:
+        """Release all embedded browser account leases."""
+        items = list(self._embedded_leases.items())
+        self._embedded_leases.clear()
+        now_mono = time.monotonic()
+        for aid, lease in items:
+            self._recent_embedded_releases[aid] = (lease.owner_id, now_mono)
+            self._account_locks.release(lease)
+        return {"ok": True, "released_count": len(items)}
 
     async def shutdown(self) -> None:
         for aid, entry in list(self._entries.items()):
@@ -530,3 +1546,9 @@ class ManualBrowserSessionManager:
                     pass
             self._entries.pop(aid, None)
             self._account_locks.release(entry.lease)
+        self.release_all_embedded()
+        if self._hub is not None:
+            await self._shutdown_hub()
+        for task in list(self._bg_tasks):
+            if not task.done():
+                task.cancel()

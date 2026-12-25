@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -384,3 +385,138 @@ class DaemonClient:
         if endpoint_url is not None:
             body["endpoint_url"] = endpoint_url
         return self.request("PUT", "/api/v1/telemetry/settings", body=body)
+
+
+_COVER_IMAGE_EXTENSIONS: frozenset[str] = frozenset({".jpg", ".jpeg", ".png", ".webp"})
+_COVER_RATIO_ALIASES: dict[str, str] = {
+    "16:9": "16:9",
+    "16x9": "16:9",
+    "16_9": "16:9",
+    "16-9": "16:9",
+    "landscape_16_9": "16:9",
+    "4:3": "4:3",
+    "4x3": "4:3",
+    "4_3": "4:3",
+    "4-3": "4:3",
+    "landscape_4_3": "4:3",
+    "3:4": "3:4",
+    "3x4": "3:4",
+    "3_4": "3:4",
+    "3-4": "3:4",
+    "portrait_3_4": "3:4",
+    "1:1": "1:1",
+    "1x1": "1:1",
+    "1_1": "1:1",
+    "1-1": "1:1",
+    "square_1_1": "1:1",
+    "9:16": "9:16",
+    "9x16": "9:16",
+    "9_16": "9:16",
+    "9-16": "9:16",
+    "portrait_9_16": "9:16",
+}
+_COVER_RATIO_FILENAME_RE = re.compile(
+    r"(?<!\d)(16[:x_-]9|4[:x_-]3|3[:x_-]4|1[:x_-]1|9[:x_-]16)(?!\d)",
+    re.IGNORECASE,
+)
+
+
+def normalize_cover_slot_key(raw: str) -> str:
+    """Normalize cover ratio aliases to canonical keys (``16:9``, ``4:3``, ``3:4``, ``1:1``, ``9:16``)."""
+    cleaned = str(raw or "").strip().lower()
+    if not cleaned:
+        return cleaned
+    return _COVER_RATIO_ALIASES.get(cleaned, cleaned)
+
+
+def discover_covers_from_dir(cover_dir: str | Path) -> dict[str, str]:
+    """Scan ``cover_dir`` for ratio-named image files and return ``{ratio_key: abs_path}``."""
+    resolved_dir = Path(cover_dir).expanduser().resolve()
+    if not resolved_dir.is_dir():
+        raise DaemonClientError(f"Cover directory not found: {resolved_dir}")
+    discovered: dict[str, str] = {}
+    for entry in sorted(resolved_dir.iterdir(), key=lambda p: p.name.lower()):
+        if not entry.is_file() or entry.suffix.lower() not in _COVER_IMAGE_EXTENSIONS:
+            continue
+        match = _COVER_RATIO_FILENAME_RE.search(entry.stem)
+        if not match:
+            continue
+        slot_key = normalize_cover_slot_key(match.group(1))
+        if slot_key and slot_key not in discovered:
+            discovered[slot_key] = str(entry.resolve())
+    return discovered
+
+
+def _resolve_existing_cover_file(raw_path: str, *, label: str = "Cover") -> str:
+    path = Path(str(raw_path or "").strip()).expanduser().resolve()
+    if not str(raw_path or "").strip() or not path.is_file():
+        raise DaemonClientError(f"{label} file not found: {path}")
+    return str(path)
+
+
+def build_cover_map(
+    *,
+    cover: str | None = None,
+    cover_dir: str | Path | None = None,
+    cover_map: dict[str, str] | None = None,
+    cover_ratios: list[str] | None = None,
+) -> dict[str, str]:
+    """Build a validated ``cover_map`` from directory discovery, default cover, dict, and ``KEY=PATH`` overrides."""
+    resolved: dict[str, str] = {}
+    if cover_dir:
+        resolved.update(discover_covers_from_dir(cover_dir))
+    if cover:
+        resolved["default"] = _resolve_existing_cover_file(cover, label="Cover")
+    if cover_map:
+        for raw_key, raw_path in cover_map.items():
+            slot_key = normalize_cover_slot_key(raw_key)
+            if not slot_key:
+                raise DaemonClientError(f"Invalid cover_map key: {raw_key!r}")
+            resolved[slot_key] = _resolve_existing_cover_file(raw_path, label=f"Cover ({slot_key})")
+    if cover_ratios:
+        for item in cover_ratios:
+            if "=" not in item:
+                raise DaemonClientError(
+                    f"Invalid --cover-ratio value {item!r}; expected KEY=PATH (e.g. 16:9=/path/to/cover.jpg)"
+                )
+            raw_key, raw_path = item.split("=", 1)
+            slot_key = normalize_cover_slot_key(raw_key)
+            if not slot_key:
+                raise DaemonClientError(f"Invalid --cover-ratio key in {item!r}")
+            resolved[slot_key] = _resolve_existing_cover_file(raw_path, label=f"Cover ({slot_key})")
+    return resolved
+
+
+def resolve_publish_targets(
+    client: DaemonClient,
+    *,
+    account_ids: list[str] | None = None,
+    group: str | None = None,
+    tags: list[str] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Resolve deduplicated target account IDs and optional group default tags (never enables ai_declaration)."""
+    target_ids: list[str] = []
+    for aid in account_ids or []:
+        clean_id = str(aid or "").strip()
+        if clean_id and clean_id not in target_ids:
+            target_ids.append(clean_id)
+    resolved_tags = [str(t).strip() for t in (tags or []) if str(t).strip()]
+
+    if group:
+        groups = client.list_groups()
+        matched = next((g for g in groups if g["name"] == group or g["id"] == group), None)
+        if matched is None:
+            raise DaemonClientError(f"Group not found: {group}")
+        excluded = set(matched.get("excluded_platforms") or [])
+        has_member_list = "account_ids" in matched
+        member_ids = set(matched.get("account_ids") or [])
+        for acc in client.list_accounts():
+            in_group = acc["id"] in member_ids if has_member_list else acc.get("group_id") == matched["id"]
+            if in_group and acc["platform"] not in excluded and acc["id"] not in target_ids:
+                target_ids.append(acc["id"])
+        if not resolved_tags and matched.get("default_tags"):
+            resolved_tags = list(matched["default_tags"])
+
+    if not target_ids:
+        raise DaemonClientError("Specify at least one --account/account_ids or a --group with eligible accounts")
+    return target_ids, resolved_tags

@@ -31,6 +31,7 @@ from sadou.browser import (
     NON_BROWSER_PROFILE_PLATFORMS,
     ProfileLockError,
     acquire_profile_lock,
+    build_desktop_chrome_user_agent,
     build_lean_chrome_args,
     cleanup_ephemeral_chrome_cache_dir,
     create_ephemeral_chrome_cache_dir,
@@ -89,6 +90,8 @@ PLATFORM_LOGIN_URLS: dict[str, str] = {
     "facebook-page": "https://business.facebook.com/",
     "x": "https://x.com/i/flow/login",
     "threads": "https://www.threads.net/login",
+    "iqiyi": "https://creator.iqiyi.com/",
+    "xiaoyuzhou": "https://podcaster.xiaoyuzhoufm.com/podcast",
 }
 
 _FALLBACK_COMMIT_MARKERS: tuple[str, ...] = (
@@ -99,6 +102,88 @@ _FALLBACK_COMMIT_MARKERS: tuple[str, ...] = (
     "published:",
     "submitted:",
 )
+
+_STRUCTURED_COMMIT_PUBLISH_TARGETS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("iqiyi", "publish_video"),
+        ("baijiahao", "publish_video"),
+        ("tiktok", "publish_video"),
+        ("tiktok", "publish_note"),
+        ("douyin", "publish_video"),
+        ("douyin", "publish_note"),
+        ("xiaohongshu", "publish_video"),
+        ("xiaohongshu", "publish_note"),
+        ("toutiao", "publish_video"),
+        ("toutiao", "publish_note"),
+        ("toutiao", "publish_article"),
+        ("weibo", "publish_video"),
+        ("weibo", "publish_note"),
+        ("zhihu", "publish_video"),
+        ("zhihu", "publish_article"),
+        ("xueqiu", "publish_article"),
+        ("hupu", "publish_video"),
+        ("x", "publish_video"),
+        ("x", "publish_note"),
+        ("xiaoyuzhou", "publish_audio"),
+        ("bilibili", "publish_video"),
+        ("instagram", "publish_video"),
+        ("instagram", "publish_note"),
+    }
+)
+
+_EXCEPTION_LINE_PREFIXES: tuple[str, ...] = (
+    "traceback",
+    'file "',
+    "raise ",
+)
+
+_EXCEPTION_OR_NEGATION_TERMS: tuple[str, ...] = (
+    "valueerror:",
+    "runtimeerror:",
+    "timeouterror:",
+    "assertionerror:",
+    "exception:",
+    "error:",
+    "点击发布前",
+    "发布前中止",
+    "发布前停止",
+    "发布前校验",
+    "发布前拦截",
+    "未点击",
+    "未能点击",
+    "拒绝",
+    "中止",
+    "已取消",
+    "跳过",
+    "失败",
+    "超时",
+    "before commit",
+    "aborted",
+    "refusing",
+    "not clicked",
+    "failed",
+)
+
+
+def _is_exception_or_negation_line(raw_line: str, log_level: str = "info") -> bool:
+    if (log_level or "").strip().lower() in {"error", "warning"}:
+        return True
+    low = strip_ansi(raw_line or "").strip().lower()
+    if not low:
+        return False
+    if low.startswith(_EXCEPTION_LINE_PREFIXES):
+        return True
+    return any(term in low for term in _EXCEPTION_OR_NEGATION_TERMS)
+
+
+def _should_emit_fallback_commit(raw_line: str, log_level: str, log_message: str) -> bool:
+    if _is_exception_or_negation_line(raw_line, log_level) or _is_exception_or_negation_line(
+        log_message, log_level
+    ):
+        return False
+    raw_low = strip_ansi(raw_line or "").strip().lower()
+    msg_low = strip_ansi(log_message or "").strip().lower()
+    return any(marker in raw_low or marker in msg_low for marker in _FALLBACK_COMMIT_MARKERS)
 
 
 def _emit(event: RunnerEvent, stream: TextIO | None = None) -> None:
@@ -127,13 +212,18 @@ def _run_dry_publish(req: RunnerRequest) -> int:
         _emit(make_error_event("user_input", f"Profile directory does not exist: {profile}"))
         return 1
 
-    ct_label = {"video": "视频", "image_note": "图文", "article": "文章"}.get(
+    ct_label = {"video": "视频", "image_note": "图文", "article": "文章", "audio": "音频"}.get(
         req.content_type, req.content_type
     )
     if req.content_type == "video" and req.video_path:
         video = Path(req.video_path)
         if not video.exists():
             _emit(make_error_event("user_input", f"Video file not found: {video}"))
+            return 1
+    elif req.content_type == "audio":
+        audio_raw = req.audio_path or req.video_path
+        if audio_raw and not Path(audio_raw).exists():
+            _emit(make_error_event("user_input", f"Audio file not found: {audio_raw}"))
             return 1
     elif req.content_type == "image_note":
         for img_path in req.media_paths:
@@ -206,15 +296,52 @@ def _validate_local_credential_file(platform: str, state_file: Path) -> tuple[bo
     return True, "local_ok"
 
 
+def _validate_official_api_credential(platform: str, profile: Path) -> tuple[bool, Path | None]:
+    plat = platform.strip().lower()
+    if plat == "youtube":
+        api_path = profile / "youtube_api_credentials.json"
+        if api_path.is_file() and api_path.stat().st_size > 0:
+            try:
+                data = json.loads(api_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return False, None
+            if isinstance(data, dict) and (
+                str(data.get("access_token") or "").strip()
+                or (
+                    str(data.get("refresh_token") or "").strip()
+                    and str(data.get("client_id") or "").strip()
+                    and str(data.get("client_secret") or "").strip()
+                )
+            ):
+                return True, api_path
+        return False, None
+    if plat == "threads":
+        api_path = profile / "threads_api_credentials.json"
+        if api_path.is_file() and api_path.stat().st_size > 0:
+            try:
+                data = json.loads(api_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return False, None
+            if isinstance(data, dict) and str(data.get("access_token") or "").strip():
+                return True, api_path
+        return False, None
+    return False, None
+
+
 def _run_check_account(req: RunnerRequest) -> int:
     platform = req.platform.strip().lower()
     profile = Path(req.profile_dir)
-    state_file = account_credential_path(platform, profile)
-    _emit(make_log_event(f"检测账号登录态：{state_file}"))
-    ok, reason = _validate_local_credential_file(platform, state_file)
-    if not ok:
-        _emit(make_error_event("auth_required", reason, retryable=False))
-        return 1
+    api_ok, api_path = _validate_official_api_credential(platform, profile)
+    if api_ok and api_path is not None:
+        state_file = api_path
+        _emit(make_log_event(f"检测到官方 API 凭据：{state_file}"))
+    else:
+        state_file = account_credential_path(platform, profile)
+        _emit(make_log_event(f"检测账号登录态：{state_file}"))
+        ok, reason = _validate_local_credential_file(platform, state_file)
+        if not ok:
+            _emit(make_error_event("auth_required", reason, retryable=False))
+            return 1
 
     if req.verify_online and platform in ENGINE_SUPPORTED_PLATFORMS:
         _emit(make_log_event(f"正在向 {platform} 发起在线登录态校验..."))
@@ -947,12 +1074,49 @@ def _run_live_login(req: RunnerRequest) -> int:
     return 0
 
 
+def _is_playwright_call_log_noise(line: str) -> bool:
+    stripped = line.strip().lower()
+    if not stripped:
+        return True
+    if stripped == "call log:":
+        return True
+    if stripped.startswith(
+        (
+            "- waiting ",
+            "- retrying ",
+            "- scrolling ",
+            "- done scrolling",
+            "- attempting ",
+            "- element is ",
+            "- locator resolved to ",
+            "- navigating to ",
+            "- waiting for ",
+        )
+    ):
+        return True
+    return False
+
+
 def _pick_error_summary_line(lines: list[str], exit_code: int) -> str:
     if not lines:
         return f"执行引擎返回非零退出码 {exit_code}"
+    window = lines[-50:]
+    intercept_line: str | None = None
+    for line in window:
+        if "intercepts pointer events" in line.lower():
+            intercept_line = line.strip()
+            break
+
+    exc_markers = (
+        "timeouterror:",
+        "error:",
+        "exception:",
+    )
     markers = (
         "error:",
         "exception:",
+        "timeout",
+        "intercepts pointer events",
         "失败",
         "超时",
         "失效",
@@ -965,10 +1129,23 @@ def _pick_error_summary_line(lines: list[str], exit_code: int) -> str:
         "not found",
         "missing",
     )
-    for line in reversed(lines[-15:]):
+    exc_line: str | None = None
+    for line in reversed(window):
+        low = line.lower()
+        if any(m in low for m in exc_markers):
+            exc_line = line.strip()
+            break
+    if intercept_line:
+        if exc_line and exc_line != intercept_line:
+            return f"{exc_line} | {intercept_line}"[:300]
+        return intercept_line[:300]
+    for line in reversed(window):
         low = line.lower()
         if any(m in low for m in markers):
-            return line[:300]
+            return line.strip()[:300]
+    for line in reversed(window):
+        if not _is_playwright_call_log_noise(line):
+            return line.strip()[:300]
     return lines[-1][:300]
 
 
@@ -1226,6 +1403,8 @@ def _infer_progress_from_log_line(line: str, current_pct: int) -> tuple[int, str
     clean = strip_ansi(line).strip()
     if not clean:
         return None
+    if _is_exception_or_negation_line(clean):
+        return None
     low = clean.lower()
     if any(k in low for k in ("上传进度", "上传中", "upload", "uploading")):
         m = _UPLOAD_PCT_RE.search(clean)
@@ -1336,6 +1515,11 @@ def _stream_upstream_command(
             timed_out_by_timer = False
             current_pct = 15
             last_prog_msg = ""
+            is_custom_upstream_bin = bool(os.environ.get("SAU_UPSTREAM_BIN", "").strip())
+            use_fallback_commit = allow_fallback_commit and (
+                is_custom_upstream_bin
+                or (req.platform.strip().lower(), req.action) not in _STRUCTURED_COMMIT_PUBLISH_TARGETS
+            )
 
             def _on_timeout() -> None:
                 nonlocal timed_out_by_timer
@@ -1374,7 +1558,7 @@ def _stream_upstream_command(
                         collected_lines.append(safe_line)
                         log_level, log_message = parse_upstream_log_line(safe_line)
                         _emit(make_log_event(log_message, level=log_level))
-                        if req.action in {"publish_video", "publish_note", "publish_article"}:
+                        if req.action in {"publish_video", "publish_note", "publish_article", "publish_audio"}:
                             inferred = _infer_progress_from_log_line(safe_line, current_pct)
                             if inferred is not None:
                                 inf_pct, inf_phase, inf_msg = inferred
@@ -1382,11 +1566,13 @@ def _stream_upstream_command(
                                     current_pct = max(current_pct, inf_pct)
                                     last_prog_msg = inf_msg
                                     _emit(make_progress_event(current_pct, inf_phase, inf_msg))
-                        if allow_fallback_commit and not emitted_commit:
-                            low = safe_line.lower()
-                            if any(marker in low for marker in _FALLBACK_COMMIT_MARKERS):
-                                emitted_commit = True
-                                _emit(make_commit_point_event(log_message[:120]))
+                        if (
+                            use_fallback_commit
+                            and not emitted_commit
+                            and _should_emit_fallback_commit(safe_line, log_level, log_message)
+                        ):
+                            emitted_commit = True
+                            _emit(make_commit_point_event(log_message[:120]))
             finally:
                 watchdog.cancel()
 
@@ -1513,6 +1699,11 @@ def _run_live_publish(req: RunnerRequest) -> int:
         if not req.video_path or not Path(req.video_path).is_file():
             _emit(make_error_event("user_input", f"视频文件不存在：{req.video_path}"))
             return 1
+    elif req.content_type == "audio":
+        audio_raw = req.audio_path or req.video_path
+        if not audio_raw or not Path(audio_raw).is_file():
+            _emit(make_error_event("user_input", f"音频文件不存在：{audio_raw}"))
+            return 1
     elif req.content_type == "image_note":
         if not req.media_paths or any(not Path(p).is_file() for p in req.media_paths):
             _emit(make_error_event("user_input", "图文投稿缺少有效图片文件"))
@@ -1521,7 +1712,9 @@ def _run_live_publish(req: RunnerRequest) -> int:
         if not req.content_body.strip():
             _emit(make_error_event("user_input", "文章正文不能为空"))
             return 1
-    if req.platform.strip().lower() not in {"bilibili", "x"} and not req.chrome_executable:
+    plat_lower = req.platform.strip().lower()
+    api_only_ok, _ = _validate_official_api_credential(plat_lower, Path(req.profile_dir))
+    if plat_lower not in {"bilibili", "x"} and not api_only_ok and not req.chrome_executable:
         _emit(make_error_event("user_input", "未检测到本机 Chrome/Edge/Brave，请先安装浏览器"))
         return 1
     return _stream_upstream_command(req, allow_fallback_commit=True)
@@ -1893,6 +2086,7 @@ async def _verify_clean_login_async(req: RunnerRequest, browser_profile: Path, c
         "headless": True,
         "executable_path": effective_exe,
         "locale": "zh-CN",
+        "user_agent": build_desktop_chrome_user_agent(effective_exe),
         "chromium_sandbox": should_enable_chromium_sandbox(),
     }
     proxy_cfg = _parse_proxy_for_playwright(req.proxy_url)
@@ -1908,7 +2102,7 @@ async def _verify_clean_login_async(req: RunnerRequest, browser_profile: Path, c
     cache_dir = create_ephemeral_chrome_cache_dir()
     launch_kwargs["args"] = merge_chrome_args(
         launch_kwargs.get("args"),
-        build_lean_chrome_args(cache_dir),
+        build_lean_chrome_args(cache_dir) + ["--use-mock-keychain", "--password-store=basic"],
     )
     allowed_suffixes = platform_domains.get(platform, ())
     try:
@@ -1919,7 +2113,23 @@ async def _verify_clean_login_async(req: RunnerRequest, browser_profile: Path, c
             try:
                 page = context.pages[0] if context.pages else await context.new_page()
                 await page.goto(target_url, wait_until="domcontentloaded", timeout=60_000)
-                await page.wait_for_timeout(3000)
+                if platform == "youtube":
+                    for _ in range(16):
+                        cur_url = str(page.url or "")
+                        if any(marker in cur_url.lower() for marker in _CHALLENGE_OR_AUTH_URL_MARKERS):
+                            break
+                        if _extract_yt_channel_id(cur_url):
+                            try:
+                                path_low = urlsplit(cur_url).path.rstrip("/").lower()
+                                if not path_low.endswith("/404") and await page.locator(
+                                    "ytcp-navigation-drawer, #create-icon, ytcp-entity-page"
+                                ).first.is_visible(timeout=400):
+                                    break
+                            except Exception:
+                                pass
+                        await page.wait_for_timeout(500)
+                else:
+                    await page.wait_for_timeout(3000)
                 cookies = await context.cookies()
                 scoped_cookies = [
                     c for c in cookies
@@ -1948,6 +2158,17 @@ async def _verify_clean_login_async(req: RunnerRequest, browser_profile: Path, c
                     _chmod_private(tmp_verified)
                     tmp_verified.replace(verified_path)
                     return True, f"{platform} 纯净原生登录核验通过，登录态已保存"
+                try:
+                    parsed = urlsplit(str(page.url or ""))
+                    safe_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path}" if parsed.netloc else parsed.path
+                except ValueError:
+                    safe_url = ""
+                _emit(
+                    make_log_event(
+                        f"纯净原生登录核验未通过: url={safe_url or '<empty>'} reason={reason}",
+                        level="warning",
+                    )
+                )
                 return False, reason
             finally:
                 await context.close()
@@ -2067,6 +2288,89 @@ def _normalize_cookies_for_persistent_seed(
     return normalized
 
 
+def _has_incompatible_v10_cookies(browser_profile: Path) -> bool:
+    """Return True on macOS if browser_profile Cookies DB contains v10 rows unreadable by Chrome 160."""
+    if sys.platform != "darwin":
+        return False
+    import sqlite3
+
+    for db_path in (
+        browser_profile / "Default" / "Cookies",
+        browser_profile / "Default" / "Network" / "Cookies",
+    ):
+        if not db_path.is_file():
+            continue
+        conn = None
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+            row = conn.execute(
+                "SELECT 1 FROM cookies WHERE substr(encrypted_value, 1, 3) = X'763130' LIMIT 1"
+            ).fetchone()
+            if row is not None:
+                return True
+        except Exception:
+            continue
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    return False
+
+
+_ACCOUNT_MISMATCH_MARKERS: tuple[str, ...] = (
+    "与账号绑定",
+    "账号不一致",
+    "绑定平台 uid",
+    "绑定专页",
+    "uid mismatch",
+    "account mismatch",
+)
+
+
+def is_account_mismatch_error(message: str | None) -> bool:
+    """Return True when an error message indicates a bound UID/account mismatch rather than stale cookies."""
+    low = (message or "").lower()
+    return any(marker in low for marker in _ACCOUNT_MISMATCH_MARKERS)
+
+
+def has_syncable_local_cookies(platform: str, profile_dir: str | Path) -> bool:
+    """Return True if the account has non-expired local browser cookies that can be synced to a profile."""
+    plat = (platform or "").strip().lower()
+    if plat in NON_BROWSER_PROFILE_PLATFORMS:
+        return False
+    profile = Path(profile_dir).expanduser()
+    api_ok, _api_path = _validate_official_api_credential(plat, profile)
+    if api_ok:
+        return False
+    cookies = _normalize_cookies_for_persistent_seed(
+        _load_cookies_for_profile_seed(plat, profile)
+    )
+    return bool(cookies)
+
+
+def _purge_cookie_db_files(browser_profile: Path) -> None:
+    """Remove stale Cookies SQLite files so Chrome recreates a clean v11 database before seeding."""
+    for base in (browser_profile / "Default", browser_profile / "Default" / "Network"):
+        for name in ("Cookies", "Cookies-journal", "Cookies-wal", "Cookies-shm"):
+            p = base / name
+            try:
+                if p.is_file():
+                    p.unlink()
+            except OSError:
+                pass
+
+
+def _unlink_migration_marker(profile_path: Path) -> None:
+    marker = profile_path / ".sau_cookie_migrated.json"
+    try:
+        if marker.is_file():
+            marker.unlink()
+    except OSError:
+        pass
+
+
 async def _seed_browser_profile_async(req: RunnerRequest, browser_profile: Path, profile_dir: Path) -> int:
     from patchright.async_api import async_playwright
 
@@ -2077,14 +2381,39 @@ async def _seed_browser_profile_async(req: RunnerRequest, browser_profile: Path,
         return 0
     browser_profile.mkdir(parents=True, exist_ok=True)
     _chmod_private(browser_profile)
+    # Clear stale headless sibling profile state so chrome-headless-shell cleanly re-imports fresh cookies.
+    headless_profile = profile_dir / "browser_profile_headless"
+    _purge_cookie_db_files(headless_profile)
+    _unlink_migration_marker(headless_profile)
+    _unlink_migration_marker(browser_profile)
+    # Purge any stale or legacy v10 rows written by chrome-headless-shell on macOS before Chrome 160 seeds v11.
+    state_file = profile_dir / "storage_state.json"
+    rev_file = browser_profile / ".sau_state_sync_rev"
+    expected_state_sha: str | None = None
+    rev_mismatch = False
+    if state_file.is_file():
+        try:
+            expected_state_sha = hashlib.sha256(state_file.read_bytes()).hexdigest()
+        except OSError:
+            expected_state_sha = None
+    if expected_state_sha and rev_file.is_file():
+        try:
+            current_rev = rev_file.read_text(encoding="utf-8", errors="replace").strip()
+            rev_mismatch = bool(current_rev != expected_state_sha)
+        except OSError:
+            rev_mismatch = True
+    elif expected_state_sha and req.force_resync:
+        rev_mismatch = True
+    if req.force_resync or rev_mismatch or _has_incompatible_v10_cookies(browser_profile):
+        _purge_cookie_db_files(browser_profile)
     proxy_cfg = _parse_proxy_for_playwright(req.proxy_url)
     kwargs: dict[str, Any] = {
         "headless": True,
         "chromium_sandbox": should_enable_chromium_sandbox(),
     }
-    effective_exe = req.headless_chrome_executable or resolve_headless_browser_executable(
-        req.chrome_executable
-    )
+    # Always seed browser_profile with full Chrome (NEVER chrome-headless-shell) so Cookie
+    # encryption format matches ManualBrowserSessionManager.open() on macOS (v11 vs v10).
+    effective_exe = (req.chrome_executable or "").strip()
     if effective_exe and Path(effective_exe).is_file():
         kwargs["executable_path"] = effective_exe
     else:
@@ -2093,7 +2422,7 @@ async def _seed_browser_profile_async(req: RunnerRequest, browser_profile: Path,
         kwargs["proxy"] = proxy_cfg
     cache_dir = create_ephemeral_chrome_cache_dir()
     kwargs["args"] = merge_chrome_args(
-        kwargs.get("args"),
+        ["--use-mock-keychain", "--password-store=basic"],
         build_lean_chrome_args(cache_dir),
     )
     added = 0
@@ -2113,6 +2442,21 @@ async def _seed_browser_profile_async(req: RunnerRequest, browser_profile: Path,
                             continue
             finally:
                 await context.close()
+        if added > 0:
+            for marker_name in (".sau_mock_keychain_v1", ".sau_chrome_cookie_sync_v2"):
+                marker_path = browser_profile / marker_name
+                try:
+                    marker_path.write_text("ok\n", encoding="utf-8")
+                    _chmod_private(marker_path)
+                except OSError:
+                    pass
+        # Always stamp rev after a clean seed attempt so expired-only cookie sets do not loop-purge.
+        if expected_state_sha:
+            try:
+                rev_file.write_text(expected_state_sha + "\n", encoding="utf-8")
+                _chmod_private(rev_file)
+            except OSError:
+                pass
     finally:
         cleanup_ephemeral_chrome_cache_dir(cache_dir)
         try:

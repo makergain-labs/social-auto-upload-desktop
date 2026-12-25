@@ -37,6 +37,8 @@ EXPECTED_21 = {
     "facebook-page",
     "x",
     "threads",
+    "iqiyi",
+    "xiaoyuzhou",
 }
 
 

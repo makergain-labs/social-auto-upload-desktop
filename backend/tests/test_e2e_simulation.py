@@ -98,6 +98,7 @@ def test_full_flow_simulation_in_process(tmp_path: Path) -> None:
         token=token,
         enable_scheduler=True,
         runner_command=runner_cmd,
+        max_transient_retries=0,
     )
 
     with TestClient(app, base_url="http://127.0.0.1:17865") as client:
@@ -107,7 +108,7 @@ def test_full_flow_simulation_in_process(tmp_path: Path) -> None:
         assert r.json()["db_journal_mode"] == "wal"
         assert client.get("/health").status_code == 401
         assert client.get("/health", headers={**headers, "Origin": "https://evil.example"}).status_code == 403
-        assert len(client.get("/api/v1/system/manifest", headers=headers).json()["platforms"]) == 21
+        assert len(client.get("/api/v1/system/manifest", headers=headers).json()["platforms"]) == 23
         assert client.get("/api/v1/system/policies", headers=headers).json()["xiaohongshu"]["auto_publish_enabled"] is False
 
         # 2. Groups, accounts, M2M & proxy masking

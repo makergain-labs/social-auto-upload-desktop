@@ -8,6 +8,7 @@ import pytest
 
 from sadou.browser import (
     BROWSER_INSTALL_LINKS,
+    build_desktop_chrome_user_agent,
     detect_browsers,
     detect_preferred_browser,
     ensure_account_profile_dir,
@@ -89,3 +90,23 @@ def test_ensure_account_profile_dir_enforces_0700(tmp_path: Path) -> None:
 def test_ensure_account_profile_dir_rejects_traversal(tmp_path: Path, bad_id: str) -> None:
     with pytest.raises(ValueError):
         ensure_account_profile_dir(tmp_path / "profiles", bad_id)
+
+
+def test_build_desktop_chrome_user_agent_extracts_version_and_os(tmp_path: Path) -> None:
+    fake_chrome = tmp_path / "Google Chrome"
+    fake_chrome.write_text("#!/bin/sh\necho 'Google Chrome 145.0.7500.12'\n", encoding="utf-8")
+    os.chmod(fake_chrome, 0o755)
+
+    ua_mac = build_desktop_chrome_user_agent(fake_chrome, platform_name="Darwin")
+    assert "HeadlessChrome" not in ua_mac
+    assert "Macintosh; Intel Mac OS X 10_15_7" in ua_mac
+    assert "Chrome/145.0.0.0" in ua_mac
+
+    ua_win = build_desktop_chrome_user_agent(None, platform_name="Windows")
+    assert "HeadlessChrome" not in ua_win
+    assert "Windows NT 10.0; Win64; x64" in ua_win
+    assert "Chrome/136.0.0.0" in ua_win
+
+    ua_linux = build_desktop_chrome_user_agent(None, platform_name="Linux")
+    assert "HeadlessChrome" not in ua_linux
+    assert "X11; Linux x86_64" in ua_linux

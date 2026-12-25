@@ -66,7 +66,7 @@ def test_all_21_platforms_commands_parse_with_real_upstream_argparse(
 ) -> None:
     sau_cli, _ = _load_vendored_sau_cli(monkeypatch, tmp_path)
     parser = sau_cli.build_parser()
-    assert len(ENGINE_SUPPORTED_PLATFORMS) == 21
+    assert len(ENGINE_SUPPORTED_PLATFORMS) == 23
 
     profile = tmp_path / "prof"
     profile.mkdir()
@@ -292,7 +292,7 @@ def test_structured_commit_point_event_forwarded_and_error_classified(
 def test_all_21_platforms_enabled_for_live_publish_and_manifest() -> None:
     manifest_path = Path(__file__).resolve().parents[2] / "engine-manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assert len(ENGINE_SUPPORTED_PLATFORMS) == 21
+    assert len(ENGINE_SUPPORTED_PLATFORMS) == 23
     for platform in sorted(ENGINE_SUPPORTED_PLATFORMS):
         assert manifest["platforms"][platform]["supported_in_v01"] is True
         res_live = validate_publish_payload(

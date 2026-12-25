@@ -229,6 +229,7 @@ def prune_old_logs(
     retention_days: int | None = None,
     now: datetime | None = None,
     engine_logs_dir: Path | None = None,
+    max_failure_bytes: int = 500 * 1024 * 1024,
 ) -> dict[str, int]:
     """Delete log files, failure artifacts, and SQLite log rows older than retention_days (default 7).
 
@@ -270,8 +271,10 @@ def prune_old_logs(
 
     deleted_failure_files = 0
     if failures_path.is_dir():
+        remaining_failures: list[tuple[float, int, Path]] = []
+        total_failure_bytes = 0
         for path in failures_path.iterdir():
-            if not path.is_file():
+            if not path.is_file() or path.is_symlink():
                 continue
             if path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".json", ".txt", ".log"}:
                 continue
@@ -279,8 +282,24 @@ def prune_old_logs(
                 if _is_file_expired(path, cutoff_date, cutoff_dt):
                     path.unlink(missing_ok=True)
                     deleted_failure_files += 1
+                    continue
+                stat = path.stat()
+                total_failure_bytes += stat.st_size
+                remaining_failures.append((stat.st_mtime, stat.st_size, path))
             except OSError:
                 continue
+        cap_bytes = max(0, int(max_failure_bytes))
+        if cap_bytes > 0 and total_failure_bytes > cap_bytes:
+            remaining_failures.sort(key=lambda item: item[0])
+            for _mtime, size, path in remaining_failures:
+                if total_failure_bytes <= cap_bytes:
+                    break
+                try:
+                    path.unlink(missing_ok=True)
+                    total_failure_bytes -= size
+                    deleted_failure_files += 1
+                except OSError:
+                    continue
 
     deleted_engine_files = 0
     if engine_path.is_dir():

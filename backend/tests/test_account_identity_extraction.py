@@ -418,3 +418,227 @@ def test_placeholder_display_name_syncs_from_platform_nickname(tmp_path: Path) -
     assert member["display_name"] == "志玲姐姐聊财经"
     assert member["platform_nickname"] == "志玲姐姐聊财经"
     assert member["platform_avatar_url"] == "https://example.com/ks.jpg"
+
+
+class _FakeEmptyLocator:
+    async def count(self) -> int:
+        return 0
+
+    async def is_visible(self, **_kwargs) -> bool:
+        return False
+
+
+class _FakePage:
+    def __init__(self, eval_result=None) -> None:
+        self._eval_result = eval_result
+        self.eval_called = False
+
+    def locator(self, _sel: str):
+        class _Wrapper:
+            first = _FakeEmptyLocator()
+
+        return _Wrapper()
+
+    async def evaluate(self, _script: str, *_args):
+        self.eval_called = True
+        return self._eval_result
+
+
+class _HeaderRecordingRequestCtx:
+    def __init__(self, responses: dict[str, _FakeResp]) -> None:
+        self._responses = responses
+        self.calls: list[tuple[str, dict]] = []
+
+    async def get(self, url: str, **kwargs) -> _FakeResp:
+        self.calls.append((url, kwargs))
+        for key, resp in self._responses.items():
+            if key in url:
+                return resp
+        return _FakeResp({}, ok=False, status_code=404)
+
+
+class _CookieContext:
+    def __init__(self, cookies: list[dict], responses: dict[str, _FakeResp]) -> None:
+        self._cookies = cookies
+        self.request = _HeaderRecordingRequestCtx(responses)
+
+    async def cookies(self, _urls=None) -> list[dict]:
+        return list(self._cookies)
+
+
+def test_fetch_api_identity_xiaoyuzhou_sends_access_token_header() -> None:
+    async def _run() -> None:
+        ctx = _CookieContext(
+            cookies=[
+                {"name": "x-jike-access-token", "value": "tok_xyz_123", "domain": ".xiaoyuzhoufm.com"},
+            ],
+            responses={
+                "/v1/profile/get": _FakeResp(
+                    {
+                        "data": {
+                            "uid": "67b4c3a7f369aaf79a86eecd",
+                            "nickname": "李逍遥说说",
+                            "avatar": {
+                                "picture": {
+                                    "picUrl": "https://image.xyzcdn.net/abc.jpg",
+                                    "smallPicUrl": "https://image.xyzcdn.net/abc.jpg@small",
+                                }
+                            },
+                        }
+                    }
+                )
+            },
+        )
+        uid, nick, avatar = await ai.fetch_api_identity("xiaoyuzhou", ctx)
+        assert uid == "67b4c3a7f369aaf79a86eecd"
+        assert nick == "李逍遥说说"
+        assert avatar == "https://image.xyzcdn.net/abc.jpg@small"
+        assert ctx.request.calls
+        sent_headers = ctx.request.calls[0][1].get("headers", {})
+        assert sent_headers.get("x-jike-access-token") == "tok_xyz_123"
+        assert sent_headers.get("Origin") == "https://podcaster.xiaoyuzhoufm.com"
+
+        # Without x-jike-access-token cookie, fail soft without calling API.
+        empty_ctx = _CookieContext(cookies=[], responses={})
+        assert await ai.fetch_api_identity("xiaoyuzhou", empty_ctx) == (None, None, None)
+        assert empty_ctx.request.calls == []
+
+    asyncio.run(_run())
+
+
+def test_fetch_api_identity_tiktok_in_page_and_preserves_uid_tt(tmp_path: Path) -> None:
+    async def _run() -> None:
+        tt_payload = {
+            "userId": "7341405873748722706",
+            "userBaseInfo": {
+                "UserProfile": {
+                    "UserBase": {
+                        "Id": "7341405873748722706",
+                        "NickName": "MingoShow 明哥秀",
+                        "UniqId": "mingoshow0",
+                        "Avatars": [
+                            {
+                                "UrlInfo": {
+                                    "Uri": "tos-alisg-avt-0068/abc",
+                                    "UrlList": ["tos-alisg-avt-0068/abc"],
+                                }
+                            }
+                        ],
+                        "AvatarUris": {
+                            "1": "tos-alisg-avt-0068/abc",
+                            "6": "https://lh3.googleusercontent.com/a/avatar=s300-c",
+                        },
+                    }
+                }
+            },
+        }
+        ctx = _CookieContext(
+            cookies=[
+                {"name": "uid_tt", "value": "cookie_uid_tt_bound", "domain": ".tiktok.com"},
+            ],
+            responses={"/tiktokstudio/api/web/user": _FakeResp(tt_payload)},
+        )
+        fake_page = _FakePage(eval_result=tt_payload)
+
+        # In-page fetch path should be preferred and avoid context.request.
+        res = await ai.fetch_api_identity("tiktok", ctx, page=fake_page)
+        assert res == (
+            "7341405873748722706",
+            "MingoShow 明哥秀",
+            "https://lh3.googleusercontent.com/a/avatar=s300-c",
+        )
+        assert fake_page.eval_called is True
+        assert ctx.request.calls == []
+
+        # Fallback to context.request when page is None.
+        res_fb = await ai.fetch_api_identity("tiktok", ctx, page=None)
+        assert res_fb == res
+        assert len(ctx.request.calls) == 1
+
+        # End-to-end extract_and_write_platform_identity keeps uid_tt cookie as platform_uid.
+        state_file = tmp_path / "storage_state.json"
+        state_file.write_text('{"cookies": []}', encoding="utf-8")
+        out = await ai.extract_and_write_platform_identity(
+            "tiktok", fake_page, ctx, state_file, allow_fallback_goto=False
+        )
+        assert out is not None
+        assert out["platform_uid"] == "cookie_uid_tt_bound"
+        assert out["platform_nickname"] == "MingoShow 明哥秀"
+        assert out["platform_avatar_url"] == "https://lh3.googleusercontent.com/a/avatar=s300-c"
+
+    asyncio.run(_run())
+
+
+def test_fetch_api_identity_baijiahao_extracts_app_id() -> None:
+    async def _run() -> None:
+        ctx = _FakeContext(
+            {
+                "appinfo": _FakeResp(
+                    {
+                        "data": {
+                            "user": {
+                                "app_id": 1796677060249839,
+                                "userid": 51826202,
+                                "name": "明哥秀",
+                                "avatar_unify": "https://pic.rmb.bdstatic.com/b.jpg",
+                            }
+                        }
+                    }
+                )
+            }
+        )
+        assert await ai.fetch_api_identity("baijiahao", ctx) == (
+            "1796677060249839",
+            "明哥秀",
+            "https://pic.rmb.bdstatic.com/b.jpg",
+        )
+
+    asyncio.run(_run())
+
+
+def test_extract_identity_domain_scoping_for_iqiyi_and_xiaoyuzhou(tmp_path: Path) -> None:
+    iqiyi_dir = tmp_path / "iqiyi"
+    iqiyi_dir.mkdir()
+    (iqiyi_dir / "storage_state.json").write_text(
+        json.dumps(
+            {
+                "cookies": [
+                    {"name": "uid", "value": "FOREIGN_UID", "domain": ".other.com"},
+                    {"name": "uid", "value": "IQIYI_UID", "domain": ".iqiyi.com"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert _extract_identity_from_profile("iqiyi", iqiyi_dir)["platform_uid"] == "IQIYI_UID"
+
+    xyz_dir = tmp_path / "xiaoyuzhou"
+    xyz_dir.mkdir()
+    (xyz_dir / "storage_state.json").write_text(
+        json.dumps(
+            {
+                "cookies": [
+                    {"name": "uid", "value": "FOREIGN_UID", "domain": ".other.com"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert _extract_identity_from_profile("xiaoyuzhou", xyz_dir)["platform_uid"] is None
+
+
+def test_decode_qrcode_skips_opencv_in_desktop_events_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sadou.vendor.upstream_sau.utils import login_qrcode
+
+    qr_file = tmp_path / "qr.png"
+    qr_file.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    monkeypatch.setenv("SAU_DESKTOP_EVENTS", "1")
+    monkeypatch.setattr(login_qrcode, "emit_desktop_qrcode", lambda **_kw: None)
+
+    def _fail_cv2(*_args, **_kwargs):
+        raise AssertionError("OpenCV should not be invoked when SAU_DESKTOP_EVENTS=1")
+
+    monkeypatch.setattr(login_qrcode.cv2, "QRCodeDetector", _fail_cv2)
+    assert login_qrcode.decode_qrcode_from_path(qr_file) == "__desktop_inline__"

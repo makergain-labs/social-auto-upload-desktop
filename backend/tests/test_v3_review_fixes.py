@@ -457,7 +457,7 @@ def test_p1_account_session_proxy_storage_cleanup_manual_draft_and_policies_api(
         pol_res = client.get("/api/v1/system/policies", headers=headers)
         assert pol_res.status_code == 200
         pol_map = pol_res.json()
-        assert len(pol_map) == len(PLATFORM_POLICIES) == 21
+        assert len(pol_map) == len(PLATFORM_POLICIES) == 23
         for key, item in pol_map.items():
             for field in (
                 "draft_content_types",

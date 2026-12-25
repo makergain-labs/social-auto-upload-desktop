@@ -74,6 +74,8 @@ class SauAdapter(EngineAdapter):
             "facebook-page",
             "x",
             "threads",
+            "iqiyi",
+            "xiaoyuzhou",
         }
     )
 

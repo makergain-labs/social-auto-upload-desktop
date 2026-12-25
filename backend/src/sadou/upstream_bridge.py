@@ -47,6 +47,8 @@ ENGINE_SUPPORTED_PLATFORMS: frozenset[str] = frozenset(
         "tiktok",
         "threads",
         "x",
+        "iqiyi",
+        "xiaoyuzhou",
     }
 )
 
@@ -82,6 +84,8 @@ _PLATFORMS_WITH_RUNTIME_FLAGS: frozenset[str] = frozenset(
         "toutiao",
         "tiktok",
         "threads",
+        "iqiyi",
+        "xiaoyuzhou",
     }
 )
 
@@ -103,6 +107,8 @@ _LOGIN_WITH_RUNTIME_FLAGS: frozenset[str] = frozenset(
         "toutiao",
         "tiktok",
         "threads",
+        "iqiyi",
+        "xiaoyuzhou",
     }
 )
 
@@ -685,6 +691,16 @@ def _build_env(
     data_dir = profile_path.parent.parent / "engine-runtime"
     env["SAU_UPSTREAM_DATA_DIR"] = str(data_dir)
     env["SAU_STORAGE_STATE"] = str(account_credential_path(platform, profile_path))
+    yt_api_creds = profile_path / "youtube_api_credentials.json"
+    if platform == "youtube" and yt_api_creds.is_file():
+        env["SAU_YOUTUBE_API_CREDENTIALS"] = str(yt_api_creds)
+    else:
+        env.pop("SAU_YOUTUBE_API_CREDENTIALS", None)
+    threads_api_creds = profile_path / "threads_api_credentials.json"
+    if platform == "threads" and threads_api_creds.is_file():
+        env["SAU_THREADS_API_CREDENTIALS"] = str(threads_api_creds)
+    else:
+        env.pop("SAU_THREADS_API_CREDENTIALS", None)
     if platform in NON_BROWSER_PROFILE_PLATFORMS:
         env.pop("SAU_BROWSER_USER_DATA_DIR", None)
         env.pop("SAU_BROWSER_CACHE_DIR", None)
@@ -717,7 +733,16 @@ def _build_env(
         or (req.creation_statement and "AI" in req.creation_statement.upper())
     )
     env["SAU_AI_DECLARATION"] = "1" if wants_ai_decl else "0"
+    if req.creation_statement and req.creation_statement.strip():
+        env["SAU_CREATION_STATEMENT"] = req.creation_statement.strip()
+    else:
+        env.pop("SAU_CREATION_STATEMENT", None)
     env["SAU_FAILURE_DIR"] = str(profile_path.parent.parent / "logs" / "failures")
+    selector_override = profile_path.parent.parent / "selector_registry.json"
+    if not selector_override.is_symlink() and selector_override.is_file():
+        env["SAU_SELECTOR_REGISTRY_PATH"] = str(selector_override)
+    else:
+        env.pop("SAU_SELECTOR_REGISTRY_PATH", None)
     env["SAU_LOG_PLATFORM"] = platform
     env["SAU_LOG_ACTION"] = req.action
     env["SAU_LOG_JOB_ID"] = req.job_id or ""
@@ -794,13 +819,13 @@ def build_upstream_command(
         cmd = [*sau_bin, platform, "login", "--account", account_name]
         if platform in _LOGIN_WITH_RUNTIME_FLAGS:
             cmd.append("--headed")
-        if platform in {"facebook", "facebook-page", "instagram", "tiktok", "toutiao", "threads", "x"} and req.proxy_url:
+        if platform in {"facebook", "facebook-page", "instagram", "tiktok", "toutiao", "threads", "x", "iqiyi", "xiaoyuzhou"} and req.proxy_url:
             cmd.extend(["--proxy", req.proxy_url])
         return cmd, env
 
     if req.action == "check_account":
         cmd = [*sau_bin, platform, "check", "--account", account_name]
-        if platform in {"facebook", "facebook-page", "instagram", "tiktok", "toutiao", "threads", "x"} and req.proxy_url:
+        if platform in {"facebook", "facebook-page", "instagram", "tiktok", "toutiao", "threads", "x", "iqiyi", "xiaoyuzhou", "youtube"} and req.proxy_url:
             cmd.extend(["--proxy", req.proxy_url])
         return cmd, env
 
@@ -956,6 +981,7 @@ def build_upstream_command(
         "publish_video": "video",
         "publish_note": "image_note",
         "publish_article": "article",
+        "publish_audio": "audio",
     }
     if req.action in action_to_ct:
         ct = action_to_ct[req.action]
@@ -1075,6 +1101,9 @@ def build_upstream_command(
                 cmd.extend(["--thumbnail", req.cover_path])
             cmd.extend(["--visibility", "public"])
             cmd.extend(sched_flags)
+            if req.proxy_url:
+                cmd.extend(["--proxy", req.proxy_url])
+            cmd.extend(["--result", str(result_file)])
             cmd.append(_runtime_flag(headless))
             return cmd, env
 
@@ -1201,7 +1230,51 @@ def build_upstream_command(
             cmd.extend(["--result", str(result_file)])
             return cmd, env
 
+        if platform == "iqiyi":
+            if req.description:
+                cmd.extend(["--desc", req.description])
+            if tags_csv:
+                cmd.extend(["--tags", tags_csv])
+            cover = req.cover_path or req.cover_landscape_path
+            if cover:
+                cmd.extend(["--thumbnail", cover])
+            cmd.extend(sched_flags)
+            if req.ai_declaration or (req.creation_statement and "AI" in req.creation_statement.upper()):
+                cmd.append("--ai-declaration")
+            if _is_prepare_only(req):
+                cmd.append("--prepare-only")
+            if req.proxy_url:
+                cmd.extend(["--proxy", req.proxy_url])
+            cmd.extend(["--result", str(result_file)])
+            cmd.append(_runtime_flag(headless))
+            return cmd, env
+
         raise ValueError(f"平台「{platform}」不支持视频发布（upload-video）")
+
+    if req.action == "publish_audio":
+        audio_file = req.audio_path or req.video_path
+        if not audio_file:
+            raise ValueError("audio_path is required for publish_audio")
+        if platform != "xiaoyuzhou":
+            raise ValueError(f"平台「{platform}」暂不支持音频播客发布（upload-audio）")
+        cmd = [*sau_bin, platform, "upload-audio", "--account", account_name, "--file", audio_file, "--title", title]
+        desc = req.description or req.content_body
+        if desc:
+            cmd.extend(["--desc", desc])
+        if tags_csv:
+            cmd.extend(["--tags", tags_csv])
+        if req.cover_path:
+            cmd.extend(["--thumbnail", req.cover_path])
+        if req.channel_name:
+            cmd.extend(["--channel", req.channel_name])
+        cmd.extend(sched_flags)
+        if _is_prepare_only(req):
+            cmd.append("--prepare-only")
+        if req.proxy_url:
+            cmd.extend(["--proxy", req.proxy_url])
+        cmd.extend(["--result", str(result_file)])
+        cmd.append(_runtime_flag(headless))
+        return cmd, env
 
     if req.action == "publish_note":
         if not req.media_paths:

@@ -175,6 +175,43 @@ def _probe_browser_version(executable: Path) -> str | None:
     return line[0].strip() if line else None
 
 
+_CHROME_MAJOR_CACHE: dict[str, str] = {}
+_CHROME_MAJOR_RE = re.compile(r"(\d+)\.\d+\.\d+")
+
+
+def build_desktop_chrome_user_agent(
+    executable_path: str | Path | None = None,
+    *,
+    platform_name: str | None = None,
+) -> str:
+    """Return a clean desktop Chrome User-Agent without the HeadlessChrome token."""
+    major = "136"
+    if executable_path:
+        exe_path = Path(executable_path)
+        cache_key = str(exe_path.resolve()) if exe_path.exists() else str(exe_path)
+        cached = _CHROME_MAJOR_CACHE.get(cache_key)
+        if cached:
+            major = cached
+        else:
+            version_text = _probe_browser_version(exe_path)
+            match = _CHROME_MAJOR_RE.search(version_text or "")
+            if match:
+                major = match.group(1)
+                _CHROME_MAJOR_CACHE[cache_key] = major
+
+    norm_plat = (platform_name or platform.system()).lower()
+    if norm_plat == "darwin":
+        os_token = "Macintosh; Intel Mac OS X 10_15_7"
+    elif norm_plat == "windows":
+        os_token = "Windows NT 10.0; Win64; x64"
+    else:
+        os_token = "X11; Linux x86_64"
+    return (
+        f"Mozilla/5.0 ({os_token}) AppleWebKit/537.36 "
+        f"(KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
+    )
+
+
 def _default_candidates(platform_name: str) -> list[tuple[str, str, list[Path]]]:
     home = Path.home()
     norm = platform_name.lower()
@@ -399,9 +436,11 @@ def resolve_headless_browser_executable(
     """Resolve optional executable override for headless-only runs.
 
     Priority: custom_headless_path (or SAU_HEADLESS_CHROME_PATH) ->
-    Playwright chrome-headless-shell (when SAU_USE_HEADLESS_SHELL=1) ->
-    fallback_executable.
+    Playwright chrome-headless-shell (enabled by SAU_USE_HEADLESS_SHELL=1, or
+    automatically on macOS when installed unless SAU_USE_HEADLESS_SHELL=0, to
+    avoid Dock icon bouncing) -> fallback_executable.
     """
+    norm_plat = (platform_name or platform.system()).lower()
     raw_custom = (
         str(custom_headless_path)
         if custom_headless_path is not None
@@ -415,11 +454,16 @@ def resolve_headless_browser_executable(
         if _is_executable_file(direct):
             return str(direct)
 
-    want_shell = (
-        use_headless_shell
-        if use_headless_shell is not None
-        else os.environ.get("SAU_USE_HEADLESS_SHELL", "").strip().lower() in {"1", "true", "yes", "on"}
-    )
+    raw_env = os.environ.get("SAU_USE_HEADLESS_SHELL", "").strip().lower()
+    if use_headless_shell is not None:
+        want_shell = bool(use_headless_shell)
+    elif raw_env in {"1", "true", "yes", "on"}:
+        want_shell = True
+    elif raw_env in {"0", "false", "no", "off"}:
+        want_shell = False
+    else:
+        want_shell = norm_plat == "darwin"
+
     if want_shell:
         shell_path = detect_playwright_headless_shell(
             platform_name=platform_name,

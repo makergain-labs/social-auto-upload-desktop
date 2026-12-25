@@ -608,3 +608,333 @@ def test_default_update_channel_follows_build_channel_hint(tmp_path: Path) -> No
     assert stable_mgr.get_state()["settings"]["channel"] == "stable"
 
 
+def _sample_atom_feed(entries: list[tuple[str, str, str]]) -> str:
+    items = []
+    for tag, updated, title in entries:
+        href = f"https://github.com/makergain-labs/social-auto-upload-desktop/releases/tag/{tag}"
+        items.append(
+            f"""
+            <entry>
+              <id>tag:github.com,2008:Repository/123/{tag}</id>
+              <updated>{updated}</updated>
+              <link rel="alternate" type="text/html" href="{href}"/>
+              <title>{title}</title>
+            </entry>
+            """
+        )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<feed xmlns="http://www.w3.org/2005/Atom">'
+        + "".join(items)
+        + "</feed>"
+    )
+
+
+def test_parse_github_releases_atom_and_channel_selection() -> None:
+    from sadou.updater import parse_github_releases_atom, select_atom_entry_for_channel
+
+    xml_text = _sample_atom_feed(
+        [
+            ("v0.2.0-beta.2", "2026-12-20T01:00:00Z", "Beta 2"),
+            ("v0.2.0-beta.10", "2026-12-21T01:00:00Z", "Beta 10"),
+            ("v0.1.0", "2026-12-19T01:00:00Z", "Stable 0.1.0"),
+            ("v0.3.0%2Bbuild.1", "2026-12-22T01:00:00Z", "Encoded"),
+            ("not-a-semver", "2026-12-22T02:00:00Z", "Invalid"),
+        ]
+    )
+    entries = parse_github_releases_atom(xml_text)
+    assert len(entries) == 5
+    assert entries[3]["tag_name"] == "v0.3.0+build.1"
+
+    beta = select_atom_entry_for_channel(entries, "beta")
+    assert beta is not None and beta["tag_name"] == "v0.3.0+build.1"
+
+    stable_only = parse_github_releases_atom(
+        _sample_atom_feed([("v0.1.0-alpha.2", "2026-12-23T16:16:58Z", "Alpha 2")])
+    )
+    assert select_atom_entry_for_channel(stable_only, "stable") is None
+    assert select_atom_entry_for_channel(stable_only, "beta")["tag_name"] == "v0.1.0-alpha.2"
+
+
+def test_static_github_release_resolution_zero_api_quota(tmp_path: Path) -> None:
+    import urllib.error
+
+    service = _make_service(tmp_path)
+    bus = EventBus()
+    build = BuildInfo(
+        version="0.1.0-alpha.1",
+        build_number=1,
+        built_at="",
+        channel_hint="beta",
+        platform="macos",
+        arch="arm64",
+        is_dev_build=False,
+    )
+    seen_urls: list[str] = []
+
+    stable_manifest = {
+        "version": "0.2.0",
+        "channel": "stable",
+        "is_prerelease": False,
+        "platforms": {
+            "macos-universal": {
+                "filename": "Sadou-mac-0.2.0.pkg",
+                "url": "https://github.com/makergain-labs/social-auto-upload-desktop/releases/download/v0.2.0/Sadou-mac-0.2.0.pkg",
+                "size_bytes": 100,
+                "sha256": "a" * 64,
+                "ed25519_signature": "",
+            }
+        },
+    }
+    beta_manifest = {
+        "version": "0.3.0-beta.1",
+        "channel": "beta",
+        "is_prerelease": True,
+        "platforms": {
+            "macos-universal": {
+                "filename": "Sadou-mac-0.3.0-beta.1.pkg",
+                "url": "https://github.com/makergain-labs/social-auto-upload-desktop/releases/download/v0.3.0-beta.1/Sadou-mac-0.3.0-beta.1.pkg",
+                "size_bytes": 120,
+                "sha256": "b" * 64,
+                "ed25519_signature": "",
+            }
+        },
+    }
+
+    def fake_fetch_json(url: str) -> Any:
+        seen_urls.append(url)
+        assert "api.github.com" not in url
+        if url.endswith("/releases/latest/download/release-manifest.json"):
+            return stable_manifest
+        if url.endswith("/releases/download/v0.3.0-beta.1/release-manifest.json"):
+            return beta_manifest
+        raise AssertionError(f"Unexpected JSON URL: {url}")
+
+    def fake_fetch_text(url: str) -> str:
+        seen_urls.append(url)
+        assert url.endswith("/releases.atom")
+        return _sample_atom_feed(
+            [
+                ("v0.2.0", "2026-12-20T00:00:00Z", "0.2.0"),
+                ("v0.3.0-beta.1", "2026-12-21T00:00:00Z", "0.3.0-beta.1"),
+            ]
+        )
+
+    mgr = UpdateManager(
+        service=service,
+        event_bus=bus,
+        updates_dir=tmp_path / "updates",
+        build_info=build,
+        fetch_json=fake_fetch_json,
+        fetch_text=fake_fetch_text,
+        app_bundle_detector=lambda: None,
+    )
+
+    stable_state = asyncio.run(mgr.check_for_updates(manual=True, channel="stable"))
+    assert stable_state["status"] == "available"
+    assert stable_state["available_update"]["version"] == "0.2.0"
+
+    beta_state = asyncio.run(mgr.check_for_updates(manual=True, channel="beta"))
+    assert beta_state["status"] == "available"
+    assert beta_state["available_update"]["version"] == "0.3.0-beta.1"
+    assert not any("api.github.com" in u for u in seen_urls)
+
+    # Stable when repo only has prereleases -> 404 on /latest/download, Atom has only alpha -> up_to_date
+    def fake_fetch_json_prerelease_only(url: str) -> Any:
+        assert "api.github.com" not in url
+        raise urllib.error.HTTPError(url, 404, "Not Found", hdrs={}, fp=None)  # type: ignore[arg-type]
+
+    def fake_fetch_text_prerelease_only(_url: str) -> str:
+        return _sample_atom_feed([("v0.1.0-alpha.2", "2026-12-23T16:16:58Z", "Alpha 2")])
+
+    mgr_pre = UpdateManager(
+        service=service,
+        event_bus=bus,
+        updates_dir=tmp_path / "updates-pre",
+        build_info=build,
+        fetch_json=fake_fetch_json_prerelease_only,
+        fetch_text=fake_fetch_text_prerelease_only,
+        app_bundle_detector=lambda: None,
+    )
+    res_pre = asyncio.run(mgr_pre.check_for_updates(manual=True, channel="stable"))
+    assert res_pre["status"] == "up_to_date"
+    assert res_pre["last_error"] is None
+
+
+def test_conditional_fetch_etag_304_and_static_fallback_to_api(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+    import urllib.error
+    import urllib.request
+    from email.message import Message
+    from sadou import updater as updater_mod
+
+    seen_if_none_match: list[str | None] = []
+    responses: list[Any] = [
+        (
+            200,
+            {"ETag": 'W/"etag-1"'},
+            json.dumps(
+                [
+                    {
+                        "tag_name": "v0.9.0",
+                        "draft": False,
+                        "prerelease": False,
+                        "body": "fallback",
+                        "assets": [
+                            {
+                                "name": "Sadou-mac-0.9.0.pkg",
+                                "browser_download_url": "https://example.invalid/Sadou-mac-0.9.0.pkg",
+                                "size": 42,
+                            }
+                        ],
+                    }
+                ]
+            ).encode("utf-8"),
+        ),
+        (304, {}, b""),
+    ]
+
+    class _FakeHttpResp(io.BytesIO):
+        def __init__(self, body: bytes, hdrs: dict[str, str]) -> None:
+            super().__init__(body)
+            self.headers = hdrs
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.close()
+
+    def fake_urlopen(req, timeout=15.0):
+        seen_if_none_match.append(req.headers.get("If-none-match") or req.headers.get("If-None-Match"))
+        code, hdrs, body = responses.pop(0)
+        if code == 304:
+            msg = Message()
+            raise urllib.error.HTTPError(req.full_url, 304, "Not Modified", hdrs=msg, fp=None)
+        return _FakeHttpResp(body, hdrs)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    data1, etag1, nm1 = updater_mod._default_fetch_json_conditional(
+        "https://api.github.com/repos/x/y/releases?per_page=20",
+        user_agent="test",
+    )
+    assert nm1 is False and etag1 == 'W/"etag-1"' and isinstance(data1, list)
+    data2, etag2, nm2 = updater_mod._default_fetch_json_conditional(
+        "https://api.github.com/repos/x/y/releases?per_page=20",
+        user_agent="test",
+        etag=etag1,
+    )
+    assert nm2 is True and data2 is None and etag2 == 'W/"etag-1"'
+    assert seen_if_none_match == [None, 'W/"etag-1"']
+
+    # Static manifest 404 + Atom unavailable -> falls back to api.github.com and reuses 304 cache
+    service = _make_service(tmp_path)
+    mgr = UpdateManager(
+        service=service,
+        event_bus=EventBus(),
+        updates_dir=tmp_path / "updates",
+        build_info=BuildInfo(
+            version="0.1.0",
+            build_number=1,
+            built_at="",
+            channel_hint="stable",
+            platform="macos",
+            arch="arm64",
+            is_dev_build=False,
+        ),
+        app_bundle_detector=lambda: None,
+    )
+    call_count = {"n": 0}
+
+    def fake_cond(url: str, *, user_agent: str, etag: str | None = None, timeout: float = 15.0):
+        call_count["n"] += 1
+        if call_count["n"] == 1:
+            return (
+                [
+                    {
+                        "tag_name": "v0.9.0",
+                        "draft": False,
+                        "prerelease": False,
+                        "body": "fallback",
+                        "assets": [
+                            {
+                                "name": "Sadou-mac-0.9.0.pkg",
+                                "browser_download_url": "https://example.invalid/Sadou-mac-0.9.0.pkg",
+                                "size": 42,
+                            }
+                        ],
+                    }
+                ],
+                'W/"abc"',
+                False,
+            )
+        assert etag == 'W/"abc"'
+        return None, 'W/"abc"', True
+
+    monkeypatch.setattr(updater_mod, "_default_fetch_json_conditional", fake_cond)
+    monkeypatch.setattr(
+        mgr,
+        "_resolve_update_from_github_static",
+        lambda _channel: (False, None),
+    )
+
+    s1 = asyncio.run(mgr.check_for_updates(manual=True, channel="stable"))
+    s2 = asyncio.run(mgr.check_for_updates(manual=True, channel="stable"))
+    assert s1["available_update"]["version"] == "0.9.0"
+    assert s2["available_update"]["version"] == "0.9.0"
+    assert call_count["n"] == 2
+
+
+def test_rate_limit_403_backoff_and_log_dedup(tmp_path: Path) -> None:
+    import time
+    import urllib.error
+    from email.message import Message
+
+    service = _make_service(tmp_path)
+    attempts = {"n": 0}
+
+    def fake_fetch_json(url: str) -> Any:
+        attempts["n"] += 1
+        hdrs = Message()
+        hdrs["X-RateLimit-Remaining"] = "0"
+        hdrs["X-RateLimit-Reset"] = str(int(time.time()) + 600)
+        raise urllib.error.HTTPError(url, 403, "rate limit exceeded", hdrs=hdrs, fp=None)
+
+    mgr = UpdateManager(
+        service=service,
+        event_bus=EventBus(),
+        updates_dir=tmp_path / "updates",
+        build_info=BuildInfo(
+            version="0.1.0",
+            build_number=1,
+            built_at="",
+            channel_hint="stable",
+            platform="macos",
+            arch="arm64",
+            is_dev_build=False,
+        ),
+        fetch_json=fake_fetch_json,
+    )
+
+    s1 = asyncio.run(mgr.check_for_updates(manual=False))
+    assert s1["status"] == "error"
+    assert "频率限制" in (s1["last_error"] or "")
+    assert attempts["n"] == 1
+
+    # Second background check during cooldown skips network and does not add duplicate warning logs.
+    s2 = asyncio.run(mgr.check_for_updates(manual=False))
+    assert s2["status"] == "error"
+    assert attempts["n"] == 1
+
+    # Manual check bypasses cooldown, still deduplicated only when manual=False; manual=True logs.
+    s3 = asyncio.run(mgr.check_for_updates(manual=True))
+    assert s3["status"] == "error"
+    assert attempts["n"] == 2
+
+    logs = service.list_system_logs(category="updater", limit=10)
+    assert len(logs) == 2
+
+

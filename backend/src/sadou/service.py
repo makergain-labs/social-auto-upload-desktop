@@ -12,6 +12,7 @@ import platform as py_platform
 import re
 import shutil
 import sqlite3
+import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -72,6 +73,7 @@ from sadou.policies import (
     resolve_cover_bundle_for_platform,
     resolve_cover_for_platform,
     resolve_schedule_strategy,
+    resolve_tags_for_platform,
     validate_publish_payload,
 )
 from sadou.state_machine import (
@@ -148,6 +150,8 @@ _PLATFORM_COOKIE_DOMAINS: dict[str, tuple[str, ...]] = {
     "alipay": ("alipay.com",),
     "hupu": ("hupu.com",),
     "xueqiu": ("xueqiu.com",),
+    "iqiyi": ("iqiyi.com",),
+    "xiaoyuzhou": ("xiaoyuzhoufm.com",),
     "instagram": ("instagram.com",),
     "facebook": ("facebook.com",),
     "facebook-page": ("facebook.com",),
@@ -204,6 +208,26 @@ def _extract_identity_from_profile(platform: str, profile_dir: Path) -> dict[str
             pass
 
     if plat in {"youtube", "facebook-page"}:
+        # Prefer official YouTube Data API v3 cached channel identity when configured.
+        if plat == "youtube":
+            yt_file = profile_dir / "youtube_api_credentials.json"
+            if yt_file.is_file():
+                try:
+                    raw = json.loads(yt_file.read_text(encoding="utf-8", errors="replace"))
+                    if isinstance(raw, dict):
+                        cid = str(raw.get("channel_id") or "").strip()
+                        ctitle = str(raw.get("channel_title") or "").strip()
+                        cava = str(raw.get("avatar_url") or "").strip()
+                        if cid:
+                            return {
+                                "platform_uid": f"yt_channel:{cid}",
+                                "platform_nickname": ctitle or None,
+                                "platform_avatar_url": (
+                                    cava if cava.startswith(("http://", "https://")) and len(cava) <= 2048 else None
+                                ),
+                            }
+                except Exception:
+                    pass
         # Never fall back to generic Google/Meta cookies for channel/page publishing targets.
         return {
             "platform_uid": snap_uid,
@@ -284,6 +308,28 @@ def _extract_identity_from_profile(platform: str, profile_dir: Path) -> dict[str
             "platform_nickname": snap_nick or nickname,
             "platform_avatar_url": snap_avatar or avatar_url,
         }
+
+    # 2b. threads_api_credentials.json (official Threads API identity takes priority when present)
+    if plat == "threads":
+        th_file = profile_dir / "threads_api_credentials.json"
+        if th_file.is_file():
+            try:
+                raw = json.loads(th_file.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(raw, dict):
+                    th_uid = str(raw.get("user_id") or "").strip()
+                    th_uname = str(raw.get("username") or "").strip().lstrip("@")
+                    th_name = str(raw.get("name") or "").strip()
+                    th_ava = str(raw.get("avatar_url") or "").strip()
+                    if th_uid or th_uname:
+                        return {
+                            "platform_uid": th_uid or (f"threads:{th_uname.lower()}" if th_uname else None),
+                            "platform_nickname": (f"@{th_uname}" if th_uname else (th_name or None)),
+                            "platform_avatar_url": (
+                                th_ava if th_ava.startswith(("http://", "https://")) and len(th_ava) <= 2048 else None
+                            ),
+                        }
+            except Exception:
+                pass
 
     # 3. storage_state.json (live cookies strictly domain-scoped per platform)
     allowed_domains = _PLATFORM_COOKIE_DOMAINS.get(plat)
@@ -421,6 +467,70 @@ def _resolve_synced_display_name(
     return cur
 
 
+def _inspect_account_auth_modes(platform: str, profile_dir_str: str) -> tuple[bool, bool, str | None]:
+    plat = (platform or "").strip().lower()
+    pdir = Path(profile_dir_str).expanduser()
+    api_ok = False
+    browser_ok = False
+    if plat == "youtube":
+        yt_file = pdir / "youtube_api_credentials.json"
+        if yt_file.is_file():
+            try:
+                raw = json.loads(yt_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    api_ok = bool(
+                        str(raw.get("access_token") or "").strip()
+                        or (
+                            str(raw.get("refresh_token") or "").strip()
+                            and str(raw.get("client_id") or "").strip()
+                            and str(raw.get("client_secret") or "").strip()
+                        )
+                    )
+            except (OSError, ValueError):
+                api_ok = False
+        browser_ok = (pdir / "storage_state.json").is_file()
+    elif plat == "threads":
+        th_file = pdir / "threads_api_credentials.json"
+        if th_file.is_file():
+            try:
+                raw = json.loads(th_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    api_ok = bool(str(raw.get("access_token") or "").strip())
+            except (OSError, ValueError):
+                api_ok = False
+        browser_ok = (pdir / "storage_state.json").is_file()
+    elif plat == "x":
+        x_file = pdir / "x_credentials.json"
+        if x_file.is_file():
+            try:
+                raw = json.loads(x_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    api_ok = bool(
+                        str(raw.get("oauth2_access_token") or "").strip()
+                        or (
+                            str(raw.get("oauth2_refresh_token") or "").strip()
+                            and str(raw.get("oauth2_client_id") or "").strip()
+                        )
+                    )
+            except (OSError, ValueError):
+                api_ok = False
+        browser_ok = False
+    elif plat == "bilibili":
+        browser_ok = (pdir / "biliup_cookies.json").is_file()
+    else:
+        browser_ok = (pdir / "storage_state.json").is_file()
+
+    if api_ok and browser_ok:
+        mode: str | None = "both"
+    elif api_ok:
+        mode = "api"
+    elif browser_ok:
+        mode = "browser"
+    else:
+        mode = None
+    return api_ok, browser_ok, mode
+
+
 def _row_to_account(
     row: sqlite3.Row,
     *,
@@ -433,6 +543,10 @@ def _row_to_account(
     notes = row["notes"] if "notes" in keys else ""
     raw_key = row["profile_key"] if "profile_key" in keys else None
     joined = groups or []
+    eff_profile_dir = resolved_profile_dir or row["profile_dir"]
+    api_configured, browser_configured, auth_mode = _inspect_account_auth_modes(
+        row["platform"], eff_profile_dir
+    )
     return {
         "id": row["id"],
         "platform": row["platform"],
@@ -440,7 +554,7 @@ def _row_to_account(
         "group_id": row["group_id"],
         "group_ids": [g["id"] for g in joined],
         "groups": joined,
-        "profile_dir": resolved_profile_dir or row["profile_dir"],
+        "profile_dir": eff_profile_dir,
         "profile_key": raw_key or _extract_safe_profile_key(row["profile_dir"]),
         "health_status": row["health_status"],
         "has_proxy": bool(raw_proxy),
@@ -455,6 +569,9 @@ def _row_to_account(
         "identity_verified_at": row["identity_verified_at"] if "identity_verified_at" in keys else None,
         "identity_source": row["identity_source"] if "identity_source" in keys else None,
         "duplicate_uid_account_names": list(duplicate_uid_account_names or []),
+        "api_configured": api_configured,
+        "browser_configured": browser_configured,
+        "auth_mode": auth_mode,
     }
 
 
@@ -649,7 +766,7 @@ def find_missing_batch_media(
     """Return deduplicated local media file paths referenced by a batch/job that no longer exist."""
     candidates: list[str] = []
     ct = str(batch.get("content_type") or "video").strip().lower()
-    if ct == "video":
+    if ct in {"video", "audio"}:
         vp = str(batch.get("video_path") or "").strip()
         if vp:
             candidates.append(vp)
@@ -2359,6 +2476,286 @@ class ControlPlaneService:
         return {"account": updated, "status": self.get_x_credentials_status(account_id)}
 
     @staticmethod
+    def _atomic_write_json(target_path: Path, data: dict[str, Any], prefix: str) -> None:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = target_path.with_name(f".{prefix}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            if os.name != "nt":
+                try:
+                    os.chmod(tmp_path, 0o600)
+                except OSError:
+                    pass
+            tmp_path.replace(target_path)
+            if os.name != "nt":
+                try:
+                    os.chmod(target_path, 0o600)
+                except OSError:
+                    pass
+        finally:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+
+    def _youtube_profile_path(self, account_id: str) -> tuple[dict[str, Any], Path]:
+        account = self.get_account(account_id)
+        if str(account.get("platform") or "").strip().lower() != "youtube":
+            raise ValueError("仅 YouTube 账号支持配置 YouTube Data API v3 凭据")
+        profile_dir = Path(str(account["profile_dir"])).expanduser()
+        return account, profile_dir / "youtube_api_credentials.json"
+
+    def get_youtube_credentials_status(self, account_id: str) -> dict[str, Any]:
+        account, creds_path = self._youtube_profile_path(account_id)
+        browser_configured = (creds_path.parent / "storage_state.json").is_file()
+        data: dict[str, Any] = {}
+        if creds_path.is_file():
+            try:
+                loaded = json.loads(creds_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            except (OSError, ValueError):
+                data = {}
+        client_id = str(data.get("client_id") or "").strip()
+        has_client_secret = bool(str(data.get("client_secret") or "").strip())
+        has_access = bool(str(data.get("access_token") or "").strip())
+        has_refresh = bool(str(data.get("refresh_token") or "").strip())
+        configured = bool(has_access or (has_refresh and client_id and has_client_secret))
+        return {
+            "account_id": account_id,
+            "configured": configured,
+            "browser_configured": browser_configured,
+            "has_access_token": has_access,
+            "has_refresh_token": has_refresh,
+            "client_id_masked": self._mask_secret(client_id),
+            "has_client_secret": has_client_secret,
+            "callback_uri": "http://127.0.0.1:8788/callback",
+            "channel_id": str(data.get("channel_id") or "").strip() or None,
+            "channel_title": str(data.get("channel_title") or "").strip() or None,
+            "custom_url": str(data.get("custom_url") or "").strip() or None,
+            "avatar_url": str(data.get("avatar_url") or "").strip() or None,
+            "updated_at": str(data.get("updated_at") or "").strip() or None,
+            "health_status": account.get("health_status"),
+        }
+
+    def get_youtube_oauth2_client_raw(self, account_id: str) -> tuple[Path, str, str]:
+        _account, creds_path = self._youtube_profile_path(account_id)
+        data: dict[str, Any] = {}
+        if creds_path.is_file():
+            try:
+                loaded = json.loads(creds_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            except (OSError, ValueError):
+                data = {}
+        return (
+            creds_path,
+            str(data.get("client_id") or "").strip(),
+            str(data.get("client_secret") or "").strip(),
+        )
+
+    def save_youtube_credentials(
+        self,
+        account_id: str,
+        payload: dict[str, Any],
+        *,
+        target_path: Path | None = None,
+        reset_identity_on_token_change: bool = True,
+    ) -> dict[str, Any]:
+        _account, default_creds_path = self._youtube_profile_path(account_id)
+        creds_path = target_path if target_path is not None else default_creds_path
+        existing: dict[str, Any] = {}
+        seed_path = default_creds_path if (target_path is not None and not target_path.is_file()) else creds_path
+        if seed_path.is_file():
+            try:
+                loaded = json.loads(seed_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except (OSError, ValueError):
+                existing = {}
+
+        merged = dict(payload)
+        raw_json = str(merged.get("client_secret_json") or "").strip()
+        if raw_json:
+            from sadou.upstream_bridge import VENDORED_SAU_DIR
+
+            if str(VENDORED_SAU_DIR) not in sys.path:
+                sys.path.insert(0, str(VENDORED_SAU_DIR))
+            from uploader.youtube_uploader.api import parse_google_client_secret_json
+
+            parsed = parse_google_client_secret_json(raw_json)
+            if not str(merged.get("client_id") or "").strip():
+                merged["client_id"] = parsed["client_id"]
+            if not str(merged.get("client_secret") or "").strip() and parsed.get("client_secret"):
+                merged["client_secret"] = parsed["client_secret"]
+
+        prev_access = str(existing.get("access_token") or "").strip()
+        prev_refresh = str(existing.get("refresh_token") or "").strip()
+        new_access = str(merged.get("access_token") or "").strip()
+        new_refresh = str(merged.get("refresh_token") or "").strip()
+        if reset_identity_on_token_change and (
+            (new_access and new_access != prev_access) or (new_refresh and new_refresh != prev_refresh)
+        ):
+            for k in ("channel_id", "channel_title", "custom_url", "avatar_url"):
+                existing.pop(k, None)
+
+        for key in ("client_id", "client_secret", "access_token", "refresh_token"):
+            if key in merged and merged[key] is not None:
+                val = str(merged[key]).strip()
+                if val:
+                    existing[key] = val
+
+        existing["updated_at"] = _utc_now()
+        self._atomic_write_json(creds_path, existing, "youtube_api_credentials")
+        return self.get_youtube_credentials_status(account_id)
+
+    def delete_youtube_credentials(self, account_id: str) -> dict[str, Any]:
+        _account, creds_path = self._youtube_profile_path(account_id)
+        if creds_path.is_file():
+            creds_path.unlink()
+        browser_exists = (creds_path.parent / "storage_state.json").is_file()
+        now = _utc_now()
+        new_health = "ok" if browser_exists else "unknown"
+        with self.db.transaction() as conn:
+            if browser_exists:
+                conn.execute(
+                    "UPDATE accounts SET health_status = ?, last_checked_at = ? WHERE id = ?",
+                    (new_health, now, account_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE accounts SET health_status = 'unknown', last_ok_at = NULL, last_checked_at = ? WHERE id = ?",
+                    (now, account_id),
+                )
+            row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+            assert row is not None
+            updated = self._enrich_accounts(conn, [row])[0]
+        return {"account": updated, "status": self.get_youtube_credentials_status(account_id)}
+
+    def _threads_profile_path(self, account_id: str) -> tuple[dict[str, Any], Path]:
+        account = self.get_account(account_id)
+        if str(account.get("platform") or "").strip().lower() != "threads":
+            raise ValueError("仅 Threads 账号支持配置 Threads 官方 API 凭据")
+        profile_dir = Path(str(account["profile_dir"])).expanduser()
+        return account, profile_dir / "threads_api_credentials.json"
+
+    def get_threads_credentials_status(self, account_id: str) -> dict[str, Any]:
+        account, creds_path = self._threads_profile_path(account_id)
+        browser_configured = (creds_path.parent / "storage_state.json").is_file()
+        data: dict[str, Any] = {}
+        if creds_path.is_file():
+            try:
+                loaded = json.loads(creds_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            except (OSError, ValueError):
+                data = {}
+        app_id = str(data.get("app_id") or "").strip()
+        has_app_secret = bool(str(data.get("app_secret") or "").strip())
+        has_access = bool(str(data.get("access_token") or "").strip())
+        return {
+            "account_id": account_id,
+            "configured": has_access,
+            "browser_configured": browser_configured,
+            "has_access_token": has_access,
+            "app_id_masked": self._mask_secret(app_id),
+            "has_app_secret": has_app_secret,
+            "media_base_url": str(data.get("media_base_url") or "").strip() or None,
+            "user_id": str(data.get("user_id") or "").strip() or None,
+            "username": str(data.get("username") or "").strip() or None,
+            "name": str(data.get("name") or "").strip() or None,
+            "avatar_url": str(data.get("avatar_url") or "").strip() or None,
+            "expires_at": str(data.get("expires_at") or "").strip() or None,
+            "updated_at": str(data.get("updated_at") or "").strip() or None,
+            "health_status": account.get("health_status"),
+        }
+
+    def get_threads_app_raw(self, account_id: str) -> tuple[Path, str, str]:
+        _account, creds_path = self._threads_profile_path(account_id)
+        data: dict[str, Any] = {}
+        if creds_path.is_file():
+            try:
+                loaded = json.loads(creds_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            except (OSError, ValueError):
+                data = {}
+        return (
+            creds_path,
+            str(data.get("app_id") or "").strip(),
+            str(data.get("app_secret") or "").strip(),
+        )
+
+    def save_threads_credentials(
+        self,
+        account_id: str,
+        payload: dict[str, Any],
+        *,
+        target_path: Path | None = None,
+        reset_identity_on_token_change: bool = True,
+    ) -> dict[str, Any]:
+        _account, default_creds_path = self._threads_profile_path(account_id)
+        creds_path = target_path if target_path is not None else default_creds_path
+        existing: dict[str, Any] = {}
+        seed_path = default_creds_path if (target_path is not None and not target_path.is_file()) else creds_path
+        if seed_path.is_file():
+            try:
+                loaded = json.loads(seed_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except (OSError, ValueError):
+                existing = {}
+
+        prev_access = str(existing.get("access_token") or "").strip()
+        new_access = str(payload.get("access_token") or "").strip()
+        if reset_identity_on_token_change and new_access and new_access != prev_access:
+            for k in ("user_id", "username", "name", "avatar_url", "expires_at"):
+                existing.pop(k, None)
+
+        for key in ("app_id", "app_secret", "access_token"):
+            if key in payload and payload[key] is not None:
+                val = str(payload[key]).strip()
+                if val:
+                    existing[key] = val
+
+        if payload.get("clear_media_base_url"):
+            existing.pop("media_base_url", None)
+        elif "media_base_url" in payload and payload["media_base_url"] is not None:
+            raw_base = str(payload["media_base_url"]).strip().rstrip("/")
+            if raw_base:
+                if not raw_base.startswith(("http://", "https://")):
+                    raise ValueError("media_base_url 必须以 http:// 或 https:// 开头")
+                existing["media_base_url"] = raw_base
+
+        existing["updated_at"] = _utc_now()
+        self._atomic_write_json(creds_path, existing, "threads_api_credentials")
+        return self.get_threads_credentials_status(account_id)
+
+    def delete_threads_credentials(self, account_id: str) -> dict[str, Any]:
+        _account, creds_path = self._threads_profile_path(account_id)
+        if creds_path.is_file():
+            creds_path.unlink()
+        browser_exists = (creds_path.parent / "storage_state.json").is_file()
+        now = _utc_now()
+        new_health = "ok" if browser_exists else "unknown"
+        with self.db.transaction() as conn:
+            if browser_exists:
+                conn.execute(
+                    "UPDATE accounts SET health_status = ?, last_checked_at = ? WHERE id = ?",
+                    (new_health, now, account_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE accounts SET health_status = 'unknown', last_ok_at = NULL, last_checked_at = ? WHERE id = ?",
+                    (now, account_id),
+                )
+            row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+            assert row is not None
+            updated = self._enrich_accounts(conn, [row])[0]
+        return {"account": updated, "status": self.get_threads_credentials_status(account_id)}
+
+    @staticmethod
     def _clean_profile_session_artifacts(profile_dir: Path) -> tuple[list[str], list[str]]:
         """Remove credentials, QR images, temp login scripts/dirs, and browser_profile."""
         removed_files: list[str] = []
@@ -2369,6 +2766,8 @@ class ControlPlaneService:
             "storage_state.json",
             "biliup_cookies.json",
             "x_credentials.json",
+            "youtube_api_credentials.json",
+            "threads_api_credentials.json",
             ".sau_verified_identity.json",
             "qrcode.png",
             "storage_state_verification_qr.png",
@@ -2386,7 +2785,7 @@ class ControlPlaneService:
                 else:
                     removed_files.append(fname)
         for child in list(profile_dir.iterdir()):
-            if child.name.startswith((".bili_login_", ".x_cred_cand_", "wechat_results")) and child.is_dir():
+            if child.name.startswith((".bili_login_", ".x_cred_cand_", ".yt_cred_cand_", ".threads_cred_cand_", "wechat_results")) and child.is_dir():
                 shutil.rmtree(child, ignore_errors=True)
                 if child.exists():
                     failed_removals.append(child.name)
@@ -2397,7 +2796,14 @@ class ControlPlaneService:
                 or ("login_qrcode" in child.name and child.suffix.lower() == ".png")
                 or child.name.endswith(("_verification_qr.png", ".submitted.png", ".error.png"))
                 or (
-                    child.name.startswith((".x_credentials.", ".storage_state.", ".sau_verified_identity.", ".biliup_cookies."))
+                    child.name.startswith((
+                        ".x_credentials.",
+                        ".youtube_api_credentials.",
+                        ".threads_api_credentials.",
+                        ".storage_state.",
+                        ".sau_verified_identity.",
+                        ".biliup_cookies.",
+                    ))
                     and child.name.endswith(".tmp")
                 )
             ):
@@ -2704,6 +3110,7 @@ class ControlPlaneService:
         scheduled_at: str | None = None,
         ai_declaration: bool = False,
         allow_high_risk_auto_publish: bool = False,
+        tag_overflow_policy: str = "strict",
         composer_snapshot: dict[str, Any] | None = None,
         allow_past_schedule: bool = False,
         initial_status: JobStatus = JobStatus.QUEUED,
@@ -2727,6 +3134,24 @@ class ControlPlaneService:
                 raise ValueError("video_path must not be empty")
             if not effective_sha:
                 raise ValueError("video_sha256 must not be empty")
+        elif clean_ct == "audio":
+            if not effective_path:
+                raise ValueError("音频投稿必须提供音频文件路径")
+            if not effective_sha:
+                p_audio = Path(effective_path).expanduser()
+                if p_audio.is_file():
+                    effective_sha = hashlib.sha256(p_audio.read_bytes()).hexdigest()
+                else:
+                    canonical = json.dumps(
+                        {
+                            "content_type": "audio",
+                            "audio_path": effective_path,
+                            "title": title_hint.strip(),
+                        },
+                        sort_keys=True,
+                        ensure_ascii=False,
+                    )
+                    effective_sha = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         elif clean_ct == "image_note":
             if not clean_media:
                 raise ValueError("图文投稿至少需要添加 1 张图片")
@@ -2804,6 +3229,22 @@ class ControlPlaneService:
                         f"任务平台「{platform}」与账号所属平台「{acc_platform}」不一致，已阻止创建"
                     )
                 platform = acc_platform
+
+                eff_tag_overflow = str(
+                    payload.get("tag_overflow_policy") or tag_overflow_policy or "strict"
+                ).strip().lower()
+                if eff_tag_overflow == "auto_fit" and isinstance(payload.get("tags"), list):
+                    tag_res = resolve_tags_for_platform(
+                        platform,
+                        payload["tags"],
+                        policy="auto_fit",
+                        content_type=clean_ct,
+                    )
+                    if tag_res["changed"]:
+                        payload["original_tags"] = list(payload["tags"])
+                        payload["tags_skipped"] = tag_res["skipped"]
+                    payload["tags"] = tag_res["applied"]
+                    payload["tag_overflow_policy"] = "auto_fit"
 
                 policy = get_platform_policy(platform)
                 if clean_ct not in policy.supported_content_types:
@@ -4451,6 +4892,7 @@ class ControlPlaneService:
         short_title: str | None = None,
         description: str = "",
         tags: list[str] | None = None,
+        tag_overflow_policy: str = "strict",
         cover_map: dict[str, str] | None = None,
         publish_mode: str | None = None,
         save_draft: bool = False,
@@ -4532,6 +4974,20 @@ class ControlPlaneService:
                 else None
             )
 
+            eff_tag_policy = (
+                "auto_fit"
+                if str(tag_overflow_policy or "").strip().lower() == "auto_fit"
+                else "strict"
+            )
+            tag_res = resolve_tags_for_platform(
+                platform,
+                eff_tags,
+                policy=eff_tag_policy,
+                content_type=content_type,
+            )
+            resolved_eff_tags = tag_res["applied"] if eff_tag_policy == "auto_fit" else eff_tags
+            skipped_tags = tag_res["skipped"] if eff_tag_policy == "auto_fit" else []
+
             check = validate_publish_payload(
                 platform,
                 content_type=content_type,
@@ -4542,6 +4998,7 @@ class ControlPlaneService:
                 short_title=eff_short_title,
                 description=eff_desc,
                 tags=eff_tags,
+                tag_overflow_policy=eff_tag_policy,
                 publish_mode=resolved_mode,
                 save_draft=eff_save_draft,
                 ai_declaration=eff_ai_decl,
@@ -4676,7 +5133,8 @@ class ControlPlaneService:
                     "needs_login": needs_login,
                     "effective_title": eff_title,
                     "effective_description": eff_desc,
-                    "effective_tags": eff_tags,
+                    "effective_tags": resolved_eff_tags,
+                    "skipped_tags": skipped_tags,
                     "effective_save_draft": eff_save_draft,
                     "ai_declaration_requested": eff_ai_decl,
                     "ai_declaration_status": ai_decl_status,
@@ -5116,7 +5574,7 @@ class ControlPlaneService:
                 "total_works": 0,
                 "total_jobs": 0,
                 "_group_agg": {},
-                "by_content_type": {"video": 0, "image_note": 0, "article": 0},
+                "by_content_type": {"video": 0, "image_note": 0, "article": 0, "audio": 0},
                 "items": [],
             }
 

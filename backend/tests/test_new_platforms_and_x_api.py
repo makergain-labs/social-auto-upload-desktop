@@ -134,6 +134,7 @@ def test_x_oauth2_pkce_loopback_login_saves_0600(
     monkeypatch.setattr(x_mod.requests, "request", fake_request)
 
     callback_error: list[Exception] = []
+    cancel_event = threading.Event()
 
     def hit_callback(auth_url: str) -> None:
         qs = parse_qs(urlsplit(auth_url).query)
@@ -147,6 +148,8 @@ def test_x_oauth2_pkce_loopback_login_saves_0600(
                 ).read()
             except Exception as exc:
                 callback_error.append(exc)
+                if isinstance(exc, OSError):
+                    cancel_event.set()
 
         threading.Thread(target=_send, daemon=True).start()
 
@@ -158,9 +161,14 @@ def test_x_oauth2_pkce_loopback_login_saves_0600(
             timeout_seconds=10,
             open_browser=False,
             on_auth_url=hit_callback,
+            cancel_event=cancel_event,
         )
     except PermissionError:
         pytest.skip("Loopback socket blocked in sandbox")
+    except RuntimeError:
+        if callback_error and isinstance(callback_error[0], OSError):
+            pytest.skip(f"Loopback HTTP request blocked in sandbox: {callback_error[0]}")
+        raise
     if callback_error and isinstance(callback_error[0], OSError):
         pytest.skip(f"Loopback HTTP request blocked in sandbox: {callback_error[0]}")
 

@@ -123,6 +123,9 @@ class AccountResponse(BaseModel):
     identity_verified_at: str | None = None
     identity_source: str | None = None
     duplicate_uid_account_names: list[str] = Field(default_factory=list)
+    api_configured: bool = False
+    browser_configured: bool = False
+    auth_mode: Literal["api", "browser", "both"] | None = None
 
 
 class JobSpecRequest(BaseModel):
@@ -131,7 +134,7 @@ class JobSpecRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
-ContentType = Literal["video", "image_note", "article"]
+ContentType = Literal["video", "image_note", "article", "audio"]
 
 
 class BatchCreateRequest(BaseModel):
@@ -148,6 +151,7 @@ class BatchCreateRequest(BaseModel):
     ai_declaration: bool = False
     dry_run: bool = False
     allow_high_risk_auto_publish: bool = False
+    tag_overflow_policy: Literal["strict", "auto_fit"] = "strict"
     composer_snapshot: dict[str, Any] = Field(default_factory=dict)
     initial_status: Literal["draft", "validating", "queued"] = "queued"
     jobs: list[JobSpecRequest] = Field(min_length=1)
@@ -430,6 +434,7 @@ class BatchValidateRequest(BaseModel):
     creation_statement: str | None = None
     description: str = ""
     tags: list[str] = Field(default_factory=list)
+    tag_overflow_policy: Literal["strict", "auto_fit"] = "strict"
     cover_map: dict[str, str] = Field(default_factory=dict)
     publish_mode: str | None = None
     save_draft: bool = False
@@ -657,6 +662,78 @@ class XOAuth2AuthorizeRequest(BaseModel):
     oauth2_client_secret: str | None = None
     port: int = Field(default=8787, ge=1024, le=65535)
     timeout_seconds: int = Field(default=300, ge=30, le=900)
+
+
+class YouTubeCredentialsStatusResponse(BaseModel):
+    account_id: str
+    configured: bool = False
+    browser_configured: bool = False
+    has_access_token: bool = False
+    has_refresh_token: bool = False
+    client_id_masked: str | None = None
+    has_client_secret: bool = False
+    callback_uri: str = "http://127.0.0.1:8788/callback"
+    channel_id: str | None = None
+    channel_title: str | None = None
+    custom_url: str | None = None
+    avatar_url: str | None = None
+    updated_at: str | None = None
+    verified: bool | None = None
+    verify_message: str | None = None
+    health_status: str | None = None
+
+
+class YouTubeCredentialsUpdateRequest(BaseModel):
+    client_id: str | None = None
+    client_secret: str | None = None
+    client_secret_json: str | None = None
+    access_token: str | None = None
+    refresh_token: str | None = None
+    verify_now: bool = True
+
+
+class YouTubeOAuth2AuthorizeRequest(BaseModel):
+    client_id: str | None = None
+    client_secret: str | None = None
+    client_secret_json: str | None = None
+    port: int = Field(default=8788, ge=1024, le=65535)
+    timeout_seconds: int = Field(default=300, ge=30, le=900)
+
+
+class ThreadsCredentialsStatusResponse(BaseModel):
+    account_id: str
+    configured: bool = False
+    browser_configured: bool = False
+    has_access_token: bool = False
+    app_id_masked: str | None = None
+    has_app_secret: bool = False
+    media_base_url: str | None = None
+    user_id: str | None = None
+    username: str | None = None
+    name: str | None = None
+    avatar_url: str | None = None
+    expires_at: str | None = None
+    updated_at: str | None = None
+    verified: bool | None = None
+    verify_message: str | None = None
+    health_status: str | None = None
+
+
+class ThreadsCredentialsUpdateRequest(BaseModel):
+    app_id: str | None = None
+    app_secret: str | None = None
+    access_token: str | None = None
+    media_base_url: str | None = None
+    clear_media_base_url: bool = False
+    verify_now: bool = True
+
+
+class ThreadsOAuthExchangeRequest(BaseModel):
+    app_id: str | None = None
+    app_secret: str | None = None
+    code: str = Field(min_length=1)
+    redirect_uri: str = Field(min_length=1)
+    media_base_url: str | None = None
 
 
 class PickFilesRequest(BaseModel):

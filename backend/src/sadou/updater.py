@@ -23,7 +23,9 @@ import sys
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -513,6 +515,92 @@ def _fallback_asset_from_github_release(
 
 
 # ---------------------------------------------------------------------------
+# GitHub Releases Atom feed parsing (zero REST API quota)
+# ---------------------------------------------------------------------------
+
+_ATOM_NS = "{http://www.w3.org/2005/Atom}"
+_MAX_ATOM_FEED_BYTES = 2 * 1024 * 1024
+
+
+def _atom_child_text(entry: ET.Element, name: str) -> str:
+    el = entry.find(f"{_ATOM_NS}{name}")
+    if el is None:
+        el = entry.find(name)
+    return (el.text or "").strip() if el is not None else ""
+
+
+def parse_github_releases_atom(atom_xml: str) -> list[dict[str, str]]:
+    """Parse GitHub ``releases.atom`` XML into lightweight release tag entries."""
+    if len(atom_xml.encode("utf-8", errors="ignore")) > _MAX_ATOM_FEED_BYTES:
+        raise ValueError("Atom feed too large")
+    root = ET.fromstring(atom_xml)
+    entries_el = root.findall(f"{_ATOM_NS}entry")
+    if not entries_el:
+        entries_el = root.findall("entry")
+    results: list[dict[str, str]] = []
+    for entry in entries_el:
+        links = entry.findall(f"{_ATOM_NS}link") or entry.findall("link")
+        html_url = ""
+        first_href = ""
+        for link in links:
+            href = (link.attrib.get("href") or "").strip()
+            if not href:
+                continue
+            if not first_href:
+                first_href = href
+            if (link.attrib.get("rel") or "").strip().lower() == "alternate":
+                html_url = href
+                break
+        if not html_url:
+            html_url = first_href
+
+        tag_name = ""
+        if "/releases/tag/" in html_url:
+            raw_tag = html_url.split("/releases/tag/", 1)[1].split("?", 1)[0].split("#", 1)[0]
+            tag_name = urllib.parse.unquote(raw_tag.rstrip("/")).strip()
+        if not tag_name:
+            entry_id = _atom_child_text(entry, "id")
+            if "/" in entry_id:
+                tag_name = urllib.parse.unquote(entry_id.rsplit("/", 1)[1]).strip()
+        if not tag_name:
+            continue
+
+        results.append(
+            {
+                "tag_name": tag_name,
+                "html_url": html_url,
+                "published_at": _atom_child_text(entry, "updated"),
+                "title": _atom_child_text(entry, "title"),
+            }
+        )
+    return results
+
+
+def select_atom_entry_for_channel(
+    entries: list[dict[str, str]],
+    channel: str,
+) -> dict[str, str] | None:
+    """Pick the highest SemVer Atom entry matching ``channel``."""
+    best: tuple[str, dict[str, str]] | None = None
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        tag = str(entry.get("tag_name") or "").strip()
+        if not tag:
+            continue
+        version = tag.lstrip("vV")
+        try:
+            parse_semver(version)
+        except ValueError:
+            continue
+        if channel == "stable" and is_prerelease(version):
+            continue
+        if best is None or compare_versions(version, best[0]) > 0:
+            best = (version, entry)
+    return best[1] if best is not None else None
+
+
+# ---------------------------------------------------------------------------
 # Default HTTP transport helpers
 # ---------------------------------------------------------------------------
 
@@ -527,6 +615,60 @@ def _default_fetch_json(url: str, *, user_agent: str, timeout: float = 15.0) -> 
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _default_fetch_json_conditional(
+    url: str,
+    *,
+    user_agent: str,
+    etag: str | None = None,
+    timeout: float = 15.0,
+) -> tuple[Any, str | None, bool]:
+    """Fetch JSON with optional ``If-None-Match`` ETag; returns ``(data, new_etag, not_modified)``."""
+    headers = {
+        "Accept": "application/vnd.github+json, application/json",
+        "User-Agent": user_agent,
+    }
+    clean_etag = (etag or "").strip()
+    if clean_etag:
+        headers["If-None-Match"] = clean_etag
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp_etag = resp.headers.get("ETag") if resp.headers is not None else None
+            return json.loads(resp.read().decode("utf-8")), (resp_etag or clean_etag or None), False
+    except urllib.error.HTTPError as exc:
+        if exc.code == 304:
+            return None, (clean_etag or None), True
+        raise
+
+
+def _extract_rate_limit_cooldown(exc: urllib.error.HTTPError) -> float | None:
+    """Return backoff seconds when ``exc`` indicates GitHub/HTTP rate limiting."""
+    headers = exc.headers
+    remaining = str(headers.get("X-RateLimit-Remaining") or "").strip() if headers is not None else ""
+    reason_low = str(exc.reason or "").lower()
+    is_rate_limit = exc.code == 429 or (
+        exc.code == 403 and (remaining == "0" or "rate limit" in reason_low)
+    )
+    if not is_rate_limit:
+        return None
+    cooldown = 3600.0
+    if headers is not None:
+        retry_after = str(headers.get("Retry-After") or "").strip()
+        if retry_after:
+            try:
+                cooldown = float(retry_after)
+            except ValueError:
+                pass
+        else:
+            reset_raw = str(headers.get("X-RateLimit-Reset") or "").strip()
+            if reset_raw:
+                try:
+                    cooldown = (float(reset_raw) - time.time()) + 5.0
+                except ValueError:
+                    pass
+    return max(60.0, min(6 * 3600.0, cooldown))
 
 
 def _default_fetch_text(url: str, *, user_agent: str, timeout: float = 15.0) -> str:
@@ -618,8 +760,18 @@ class UpdateManager:
             ).strip()
         )
         self._ua = f"SadouDesktop/{self.build_info.version}"
-        self._fetch_json = fetch_json or (lambda url: _default_fetch_json(url, user_agent=self._ua))
-        self._fetch_text = fetch_text or (lambda url: _default_fetch_text(url, user_agent=self._ua))
+        self._default_fetch_json_fn: Callable[[str], Any] = lambda url: _default_fetch_json(
+            url, user_agent=self._ua
+        )
+        self._default_fetch_text_fn: Callable[[str], str] = lambda url: _default_fetch_text(
+            url, user_agent=self._ua
+        )
+        self._fetch_json = fetch_json or self._default_fetch_json_fn
+        self._fetch_text = fetch_text or self._default_fetch_text_fn
+        self._api_etag: str | None = None
+        self._api_cached_releases: list[dict[str, Any]] | None = None
+        self._rate_limit_until: float = 0.0
+        self._last_logged_error_key: str | None = None
         self._download_file = download_file or (
             lambda url, tmp, cb: _default_download_file(
                 url, tmp, user_agent=self._ua, on_progress=cb
@@ -704,7 +856,11 @@ class UpdateManager:
                 self._last_error = str(exc)
                 self._emit_state()
             try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=self.check_interval_seconds)
+                sleep_seconds = self.check_interval_seconds
+                rem_backoff = self._rate_limit_until - time.monotonic()
+                if rem_backoff > sleep_seconds:
+                    sleep_seconds = rem_backoff
+                await asyncio.wait_for(self._stop_event.wait(), timeout=sleep_seconds)
                 return
             except asyncio.TimeoutError:
                 pass
@@ -792,9 +948,118 @@ class UpdateManager:
             },
         }
 
+    def _resolve_update_from_github_static(
+        self, channel: str
+    ) -> tuple[bool, dict[str, Any] | None]:
+        """Resolve latest release via quota-free GitHub static URLs and ``releases.atom``.
+
+        Returns ``(resolved, candidate)``. When ``resolved`` is ``True`` the static source
+        gave a definitive answer (either a candidate or ``None`` meaning no matching release
+        exists for ``channel``). When ``False`` the caller should fall back to ``api.github.com``.
+        """
+        base = f"https://github.com/{self.github_repo}"
+        if channel == "stable":
+            latest_manifest_url = f"{base}/releases/latest/download/release-manifest.json"
+            try:
+                manifest_data = self._fetch_json(latest_manifest_url)
+                if isinstance(manifest_data, dict) and manifest_data.get("version"):
+                    ver = str(manifest_data["version"]).strip().lstrip("vV")
+                    if not manifest_data.get("is_prerelease") and not is_prerelease(ver):
+                        return True, self._build_candidate_from_entry(
+                            manifest_data,
+                            channel="stable",
+                            release_url=str(manifest_data.get("release_url") or f"{base}/releases/latest"),
+                        )
+            except urllib.error.HTTPError as exc:
+                logger.debug("Static latest manifest unavailable (HTTP %s), checking releases.atom", exc.code)
+            except Exception as exc:
+                logger.debug("Static latest manifest fetch failed (%s), checking releases.atom", exc)
+
+            try:
+                atom_xml = self._fetch_text(f"{base}/releases.atom")
+                entries = parse_github_releases_atom(atom_xml)
+            except Exception as exc:
+                logger.debug("GitHub releases.atom unavailable for stable (%s), falling back to API", exc)
+                return False, None
+
+            chosen_atom = select_atom_entry_for_channel(entries, "stable")
+            if chosen_atom is None:
+                return True, None
+            tag = chosen_atom["tag_name"]
+            manifest_url = (
+                f"{base}/releases/download/{urllib.parse.quote(tag, safe='')}/release-manifest.json"
+            )
+            try:
+                manifest_data = self._fetch_json(manifest_url)
+                if isinstance(manifest_data, dict):
+                    manifest_data.setdefault("version", tag.lstrip("vV"))
+                    return True, self._build_candidate_from_entry(
+                        manifest_data,
+                        channel="stable",
+                        release_url=chosen_atom["html_url"],
+                        published_at=chosen_atom["published_at"],
+                    )
+            except Exception as exc:
+                logger.debug("Static manifest for %s unavailable (%s), falling back to API", tag, exc)
+            return False, None
+
+        # beta channel: resolve highest SemVer (stable or prerelease) tag via releases.atom
+        try:
+            atom_xml = self._fetch_text(f"{base}/releases.atom")
+            entries = parse_github_releases_atom(atom_xml)
+        except Exception as exc:
+            logger.debug("GitHub releases.atom unavailable for beta (%s), falling back to API", exc)
+            return False, None
+
+        if not entries:
+            return True, None
+        chosen_atom = select_atom_entry_for_channel(entries, "beta")
+        if chosen_atom is None:
+            return True, None
+        tag = chosen_atom["tag_name"]
+        manifest_url = (
+            f"{base}/releases/download/{urllib.parse.quote(tag, safe='')}/release-manifest.json"
+        )
+        try:
+            manifest_data = self._fetch_json(manifest_url)
+            if isinstance(manifest_data, dict):
+                manifest_data.setdefault("version", tag.lstrip("vV"))
+                return True, self._build_candidate_from_entry(
+                    manifest_data,
+                    channel="beta",
+                    release_url=chosen_atom["html_url"],
+                    published_at=chosen_atom["published_at"],
+                )
+        except Exception as exc:
+            logger.debug("Static manifest for %s unavailable (%s), falling back to API", tag, exc)
+        return False, None
+
     def _resolve_update_from_github(self, channel: str) -> dict[str, Any] | None:
+        can_use_static = (
+            self._fetch_json is self._default_fetch_json_fn
+            and self._fetch_text is self._default_fetch_text_fn
+        ) or (self._fetch_text is not self._default_fetch_text_fn)
+        if can_use_static:
+            resolved, static_candidate = self._resolve_update_from_github_static(channel)
+            if resolved:
+                return static_candidate
+
         api_url = f"https://api.github.com/repos/{self.github_repo}/releases?per_page=20"
-        releases = self._fetch_json(api_url)
+        if self._fetch_json is self._default_fetch_json_fn:
+            data, new_etag, not_modified = _default_fetch_json_conditional(
+                api_url,
+                user_agent=self._ua,
+                etag=self._api_etag,
+            )
+            if not_modified and self._api_cached_releases is not None:
+                releases = self._api_cached_releases
+            else:
+                releases = data
+                if isinstance(releases, list):
+                    self._api_etag = new_etag
+                    self._api_cached_releases = releases
+        else:
+            releases = self._fetch_json(api_url)
         if not isinstance(releases, list):
             raise RuntimeError("GitHub Releases API returned unexpected response")
         chosen = select_release_for_channel(releases, channel)
@@ -870,6 +1135,8 @@ class UpdateManager:
         channel: str | None = None,
     ) -> dict[str, Any]:
         async with self._lock:
+            if not manual and self._rate_limit_until > time.monotonic():
+                return self.get_state()
             settings = self.service.get_update_settings()
             effective_channel = (channel or settings["channel"]).strip().lower()
             if effective_channel not in ("stable", "beta"):
@@ -886,37 +1153,50 @@ class UpdateManager:
                 )
             except urllib.error.HTTPError as exc:
                 self._status = "error"
-                self._last_error = f"检查更新失败（HTTP {exc.code}）"
+                cooldown = _extract_rate_limit_cooldown(exc)
+                if cooldown is not None:
+                    self._rate_limit_until = time.monotonic() + cooldown
+                    self._last_error = f"检查更新触发 GitHub 频率限制（HTTP {exc.code}），已自动延后重试"
+                else:
+                    self._last_error = f"检查更新失败（HTTP {exc.code}）"
                 logger.warning("Update check HTTP error: %s", exc)
-                try:
-                    self.service.append_system_log(
-                        level="warning",
-                        category="updater",
-                        action="check_for_updates",
-                        message=self._last_error,
-                        detail=traceback.format_exc(),
-                    )
-                except Exception:
-                    pass
+                err_key = f"http:{exc.code}"
+                if manual or err_key != self._last_logged_error_key:
+                    self._last_logged_error_key = err_key
+                    try:
+                        self.service.append_system_log(
+                            level="warning",
+                            category="updater",
+                            action="check_for_updates",
+                            message=self._last_error,
+                            detail=traceback.format_exc(),
+                        )
+                    except Exception:
+                        pass
                 self._emit_state()
                 return self.get_state()
             except Exception as exc:
                 self._status = "error"
                 self._last_error = f"检查更新失败：{exc}"
                 logger.warning("Update check failed: %s", exc)
-                try:
-                    self.service.append_system_log(
-                        level="warning",
-                        category="updater",
-                        action="check_for_updates",
-                        message=self._last_error,
-                        detail=traceback.format_exc(),
-                    )
-                except Exception:
-                    pass
+                err_key = f"err:{type(exc).__name__}"
+                if manual or err_key != self._last_logged_error_key:
+                    self._last_logged_error_key = err_key
+                    try:
+                        self.service.append_system_log(
+                            level="warning",
+                            category="updater",
+                            action="check_for_updates",
+                            message=self._last_error,
+                            detail=traceback.format_exc(),
+                        )
+                    except Exception:
+                        pass
                 self._emit_state()
                 return self.get_state()
 
+            self._rate_limit_until = 0.0
+            self._last_logged_error_key = None
             self.service.update_update_settings(last_checked_at=_utc_now())
 
             if candidate is None or compare_versions(candidate["version"], self.build_info.version) <= 0:

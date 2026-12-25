@@ -11,6 +11,7 @@ RunnerAction = Literal[
     "publish_video",
     "publish_note",
     "publish_article",
+    "publish_audio",
     "verify_work",
     "publish_draft",
     "delete_work",
@@ -34,8 +35,9 @@ class RunnerRequest(BaseModel):
     headless_chrome_executable: str | None = None
     proxy_url: str | None = None
     enable_stealth_js: bool = False  # Opt-in only per upstream PR #323/#326
-    content_type: Literal["video", "image_note", "article"] = "video"
+    content_type: Literal["video", "image_note", "article", "audio"] = "video"
     video_path: str | None = None
+    audio_path: str | None = None
     media_paths: list[str] = Field(default_factory=list)
     content_body: str = ""
     article_theme: str = "modern"
@@ -71,6 +73,7 @@ class RunnerRequest(BaseModel):
     expected_platform_uid: str | None = None
     target_url: str | None = None
     login_mode: Literal["standard", "clean_native", "in_app_qr", "terminal_fallback"] | None = None
+    force_resync: bool = False
     timeout_seconds: int = Field(default=600, ge=5, le=3600)
 
 

@@ -1790,7 +1790,13 @@ def test_manual_browser_open_all_platforms_and_lock(
     db.init_schema()
     try:
         svc = ControlPlaneService(db, tmp_path / "mb_profiles")
-        acc = svc.create_account(platform="kuaishou", display_name="KSBrowser")
+        # Unauthenticated proxy exercises Path B (per-account isolated native Chrome);
+        # Path A (shared Chrome Hub) is covered in test_manual_browser_sessions.py.
+        acc = svc.create_account(
+            platform="kuaishou",
+            display_name="KSBrowser",
+            proxy_url="http://127.0.0.1:7890",
+        )
         locks = AccountLockManager()
         mgr = ManualBrowserSessionManager(service=svc, account_locks=locks, event_bus=EventBus())
 
@@ -1831,8 +1837,12 @@ def test_manual_browser_open_all_platforms_and_lock(
             # Without an auth proxy, all platforms open via clean native Chrome (full sandbox).
             assert launched_via == ["native"]
 
-            # Clean-native platform (YouTube) also uses zero-CDP native Chrome.
-            yt_acc = svc.create_account(platform="youtube", display_name="YTBrowser")
+            # Clean-native platform (YouTube) with unauthenticated proxy also uses zero-CDP native Chrome.
+            yt_acc = svc.create_account(
+                platform="youtube",
+                display_name="YTBrowser",
+                proxy_url="http://127.0.0.1:7890",
+            )
             res_yt = await mgr.open(yt_acc["id"])
             assert res_yt["ok"] is True
             assert launched_via == ["native", "native"]
@@ -1874,7 +1884,11 @@ def test_manual_browser_open_all_platforms_and_lock(
             locks.release(lease)
 
             # One-time re-seed when mock-keychain marker is absent even if Cookies DB is newer.
-            reseed_acc = svc.create_account(platform="douyin", display_name="DYReseed")
+            reseed_acc = svc.create_account(
+                platform="douyin",
+                display_name="DYReseed",
+                proxy_url="http://127.0.0.1:7890",
+            )
             reseed_profile = Path(reseed_acc["profile_dir"])
             reseed_bp = reseed_profile / "browser_profile"
             reseed_cookies_db = reseed_bp / "Default" / "Cookies"
@@ -1921,7 +1935,11 @@ def test_manual_browser_open_all_platforms_and_lock(
         acc_api = client.post(
             "/api/v1/accounts",
             headers=headers,
-            json={"platform": "douyin", "display_name": "DYOpen"},
+            json={
+                "platform": "douyin",
+                "display_name": "DYOpen",
+                "proxy_url": "http://127.0.0.1:7890",
+            },
         ).json()
         bad = client.post(
             f"/api/v1/accounts/{acc_api['id']}/open-browser",
@@ -2165,7 +2183,11 @@ def test_manual_browser_open_rejects_locked_profile_and_seed_failure(
         asyncio.run(_test_locked())
 
         # 2. Failed seed raises RuntimeError, does not write marker, does not spawn Chrome, and releases lock.
-        seed_fail_acc = svc.create_account(platform="douyin", display_name="DYSeedFail")
+        seed_fail_acc = svc.create_account(
+            platform="douyin",
+            display_name="DYSeedFail",
+            proxy_url="http://127.0.0.1:7890",
+        )
         profile_dir = Path(seed_fail_acc["profile_dir"])
         (profile_dir / "storage_state.json").write_text(
             json.dumps({"cookies": [{"name": "sid", "value": "v", "domain": ".douyin.com"}]}),

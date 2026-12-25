@@ -16,6 +16,7 @@ DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = (
     "tauri://localhost",
     "https://tauri.localhost",
     "http://tauri.localhost",
+    "sadou://app",
 )
 
 
@@ -93,6 +94,10 @@ class Settings:
     @property
     def evidence_dir(self) -> Path:
         return self.home_dir / "evidence"
+
+    @property
+    def selector_registry_override_path(self) -> Path:
+        return self.home_dir / "selector_registry.json"
 
 
 def exclude_from_macos_backup(path: Path) -> None:

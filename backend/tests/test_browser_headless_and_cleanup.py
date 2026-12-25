@@ -93,18 +93,42 @@ def test_resolve_headless_browser_executable_precedence(
     monkeypatch.delenv("SAU_HEADLESS_CHROME_PATH", raising=False)
     monkeypatch.delenv("SAU_USE_HEADLESS_SHELL", raising=False)
 
-    # Default keeps fallback untouched
-    assert (
-        resolve_headless_browser_executable(
-            str(fallback), platform_name="darwin", cache_roots=[root]
-        )
-        == str(fallback)
-    )
-
-    # Opt-in headless shell
-    monkeypatch.setenv("SAU_USE_HEADLESS_SHELL", "1")
     with monkeypatch.context() as mp:
         mp.setattr("platform.machine", lambda: "arm64")
+        # macOS auto-prefers installed chrome-headless-shell to avoid Dock icon bouncing
+        assert (
+            resolve_headless_browser_executable(
+                str(fallback), platform_name="darwin", cache_roots=[root]
+            )
+            == str(shell)
+        )
+
+        # Opt-out on macOS via SAU_USE_HEADLESS_SHELL=0 keeps fallback untouched
+        mp.setenv("SAU_USE_HEADLESS_SHELL", "0")
+        assert (
+            resolve_headless_browser_executable(
+                str(fallback), platform_name="darwin", cache_roots=[root]
+            )
+            == str(fallback)
+        )
+
+        # Linux/Windows keep fallback untouched by default
+        mp.delenv("SAU_USE_HEADLESS_SHELL", raising=False)
+        assert (
+            resolve_headless_browser_executable(
+                str(fallback), platform_name="linux", cache_roots=[root]
+            )
+            == str(fallback)
+        )
+        assert (
+            resolve_headless_browser_executable(
+                str(fallback), platform_name="windows", cache_roots=[root]
+            )
+            == str(fallback)
+        )
+
+        # Opt-in headless shell
+        mp.setenv("SAU_USE_HEADLESS_SHELL", "1")
         assert (
             resolve_headless_browser_executable(
                 str(fallback), platform_name="darwin", cache_roots=[root]
@@ -147,7 +171,7 @@ def test_upstream_bridge_sets_and_clears_headless_env(
 
     monkeypatch.setenv("SAU_HEADLESS_CHROME_EXECUTABLE", str(tmp_path / "stale"))
     monkeypatch.delenv("SAU_HEADLESS_CHROME_PATH", raising=False)
-    monkeypatch.delenv("SAU_USE_HEADLESS_SHELL", raising=False)
+    monkeypatch.setenv("SAU_USE_HEADLESS_SHELL", "0")
 
     req_default = RunnerRequest(
         action="publish_video",
@@ -201,6 +225,31 @@ def test_browser_hook_uses_headless_override_only_when_headless(
     )
     assert kw_headed["executable_path"] == str(full_chrome)
     assert "channel" not in kw_headed
+
+
+def test_browser_hook_merge_persistent_kwargs_injects_desktop_ua(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SAU_UPSTREAM_DATA_DIR", str(tmp_path / "engine-runtime"))
+    if str(VENDORED_SAU_DIR) not in sys.path:
+        sys.path.insert(0, str(VENDORED_SAU_DIR))
+    if "conf" in sys.modules:
+        importlib.reload(sys.modules["conf"])
+    from utils import browser_hook
+
+    merged_headless, _seed = browser_hook._merge_persistent_kwargs({"headless": True}, {})
+    assert "user_agent" in merged_headless
+    assert "HeadlessChrome" not in merged_headless["user_agent"]
+    assert "Chrome/" in merged_headless["user_agent"]
+
+    merged_custom, _seed = browser_hook._merge_persistent_kwargs(
+        {"headless": True},
+        {"user_agent": "CustomAgent/1.0"},
+    )
+    assert merged_custom["user_agent"] == "CustomAgent/1.0"
+
+    merged_headed, _seed = browser_hook._merge_persistent_kwargs({"headless": False}, {})
+    assert "user_agent" not in merged_headed
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX non-PGID-leader termination test")
@@ -440,3 +489,101 @@ def test_app_media_thumbnail_and_probe_pass_no_window_flags_on_windows(
     assert len(ffmpeg_calls) == 2
     for call in ffprobe_calls + ffmpeg_calls:
         assert call["kwargs"]["creationflags"] == 0x08000000
+
+
+def test_browser_hook_isolates_headless_shell_profile_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full_chrome = _make_exec_file(tmp_path / "full-chrome")
+    headless_shell = _make_exec_file(tmp_path / "headless-shell")
+    base_profile = tmp_path / "browser_profile"
+
+    monkeypatch.setenv("SAU_UPSTREAM_DATA_DIR", str(tmp_path / "engine-runtime"))
+    monkeypatch.setenv("SAU_CHROME_EXECUTABLE", str(full_chrome))
+    monkeypatch.setenv("SAU_HEADLESS_CHROME_EXECUTABLE", str(headless_shell))
+    monkeypatch.setenv("SAU_BROWSER_USER_DATA_DIR", str(base_profile))
+    monkeypatch.delenv("SAU_DISABLE_PERSISTENT_PROFILE", raising=False)
+    if str(VENDORED_SAU_DIR) not in sys.path:
+        sys.path.insert(0, str(VENDORED_SAU_DIR))
+    if "conf" in sys.modules:
+        importlib.reload(sys.modules["conf"])
+    from utils import browser_hook
+
+    # Headless shell MUST use sibling _headless dir so Google Chrome's v11 Cookies DB is untouched
+    assert (
+        browser_hook._resolve_effective_user_data_dir(
+            {"headless": True, "executable_path": str(headless_shell)}
+        )
+        == f"{base_profile}_headless"
+    )
+    # Full Chrome (headed or headless) stays on base_profile
+    assert (
+        browser_hook._resolve_effective_user_data_dir(
+            {"headless": False, "executable_path": str(full_chrome)}
+        )
+        == str(base_profile)
+    )
+    assert (
+        browser_hook._resolve_effective_user_data_dir(
+            {"headless": True, "executable_path": str(full_chrome)}
+        )
+        == str(base_profile)
+    )
+
+
+def test_seed_profile_cookies_never_uses_headless_shell_and_detects_v10(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    import json
+    import sqlite3
+    from sadou.browser_sessions import ManualBrowserSessionManager, _profile_has_v10_cookies
+
+    bp = tmp_path / "browser_profile"
+    db_path = bp / "Default" / "Cookies"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE cookies (name TEXT, encrypted_value BLOB)")
+    conn.execute("INSERT INTO cookies (name, encrypted_value) VALUES (?, ?)", ("P00001", b"v10secret"))
+    conn.commit()
+    conn.close()
+
+    with monkeypatch.context() as mp:
+        mp.setattr("sadou.browser_sessions.sys.platform", "darwin")
+        assert _profile_has_v10_cookies(bp) is True
+
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("UPDATE cookies SET encrypted_value = ?", (b"v11secret",))
+    conn.commit()
+    conn.close()
+    with monkeypatch.context() as mp:
+        mp.setattr("sadou.browser_sessions.sys.platform", "darwin")
+        assert _profile_has_v10_cookies(bp) is False
+
+    # Capture RunnerRequest sent by ManualBrowserSessionManager._seed_profile_cookies
+    captured_payloads: list[dict] = []
+
+    class _FakeProc:
+        returncode = 0
+
+        async def communicate(self, payload: bytes):
+            captured_payloads.append(json.loads(payload.decode("utf-8")))
+            return b"", b""
+
+    async def _fake_exec(*_args, **_kwargs):
+        return _FakeProc()
+
+    monkeypatch.setattr("sadou.browser_sessions.asyncio.create_subprocess_exec", _fake_exec)
+    mgr = ManualBrowserSessionManager(service=None, account_locks=None, event_bus=None)  # type: ignore[arg-type]
+    ok = asyncio.run(
+        mgr._seed_profile_cookies(
+            platform="tiktok",
+            profile_dir=str(tmp_path),
+            chrome_executable="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            proxy_url=None,
+        )
+    )
+    assert ok is True
+    assert len(captured_payloads) == 1
+    assert captured_payloads[0]["headless_chrome_executable"] is None
+    assert captured_payloads[0]["chrome_executable"].endswith("Google Chrome")

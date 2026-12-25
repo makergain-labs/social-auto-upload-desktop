@@ -53,7 +53,7 @@ HTTP_GET_TIMEOUT_SECONDS = 5.0
 HTTP_POST_TIMEOUT_SECONDS = 3.0
 
 _VALID_WINDOWS = ("24h", "7d", "30d")
-_VALID_CONTENT_TYPES = {"video", "image_note", "article"}
+_VALID_CONTENT_TYPES = {"video", "image_note", "article", "audio"}
 _VALID_OUTCOMES = {"success", "failed", "unknown"}
 _VALID_ERROR_CODES = {"user_input", "auth_required", "platform_risk", "engine_bug", "network"}
 _VALID_CRASH_SOURCES = {"daemon", "runner", "frontend", "scheduler"}

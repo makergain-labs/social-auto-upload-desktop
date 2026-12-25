@@ -9,7 +9,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from sadou.client import DaemonClient, DaemonClientError
+from sadou.client import (
+    DaemonClient,
+    DaemonClientError,
+    build_cover_map,
+    resolve_publish_targets,
+)
 from sadou.config import configure_utf8_stdio
 
 
@@ -86,6 +91,19 @@ def _build_parser() -> argparse.ArgumentParser:
     plan_p.add_argument("--desc", default="")
     plan_p.add_argument("--tags", default="", help="Comma-separated tags")
     plan_p.add_argument("--cover", default=None, help="Optional default cover path")
+    plan_p.add_argument(
+        "--cover-dir",
+        default=None,
+        dest="cover_dir",
+        help="Directory with ratio-named covers (16x9, 4x3, 3x4, 1x1, 9x16)",
+    )
+    plan_p.add_argument(
+        "--cover-ratio",
+        action="append",
+        default=[],
+        dest="cover_ratios",
+        help="Explicit cover mapping KEY=PATH (repeatable, e.g. 16:9=/a.jpg or douyin=/b.jpg)",
+    )
     plan_p.add_argument("--ai-declaration", action="store_true")
     plan_p.add_argument("--save-draft", action="store_true", dest="save_draft", help="Plan as platform draft (only supported platforms)")
     plan_p.add_argument("--scheduled-at", default=None, help="ISO-8601 UTC scheduled publish time")
@@ -105,6 +123,19 @@ def _build_parser() -> argparse.ArgumentParser:
     pub_p.add_argument("--desc", default="")
     pub_p.add_argument("--tags", default="", help="Comma-separated tags")
     pub_p.add_argument("--cover", default=None, help="Optional default cover path")
+    pub_p.add_argument(
+        "--cover-dir",
+        default=None,
+        dest="cover_dir",
+        help="Directory with ratio-named covers (16x9, 4x3, 3x4, 1x1, 9x16)",
+    )
+    pub_p.add_argument(
+        "--cover-ratio",
+        action="append",
+        default=[],
+        dest="cover_ratios",
+        help="Explicit cover mapping KEY=PATH (repeatable, e.g. 16:9=/a.jpg or douyin=/b.jpg)",
+    )
     pub_p.add_argument("--ai-declaration", action="store_true")
     pub_p.add_argument("--save-draft", action="store_true", dest="save_draft", help="Save to platform draft box (only supported platforms)")
     pub_p.add_argument("--scheduled-at", default=None, help="ISO-8601 UTC scheduled publish time")
@@ -115,6 +146,35 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="allow_high_risk",
         help="Explicitly unlock auto-publish for high-risk platforms (e.g. xiaohongshu)",
     )
+
+    pf_p = sub.add_parser(
+        "preflight-page",
+        help="Run real-page upload/fill/cover/declaration verification and STOP BEFORE clicking publish",
+    )
+    pf_p.add_argument("--video", required=True, help="Path to video file")
+    pf_p.add_argument("--account", action="append", default=[], dest="accounts", help="Target account ID (repeatable)")
+    pf_p.add_argument("--group", default=None, help="Select all accounts in a named group (honors excluded_platforms)")
+    pf_p.add_argument("--title", default="")
+    pf_p.add_argument("--desc", default="")
+    pf_p.add_argument("--tags", default="", help="Comma-separated tags")
+    pf_p.add_argument("--cover", default=None, help="Optional default cover path")
+    pf_p.add_argument(
+        "--cover-dir",
+        default=None,
+        dest="cover_dir",
+        help="Directory with ratio-named covers (16x9, 4x3, 3x4, 1x1, 9x16)",
+    )
+    pf_p.add_argument(
+        "--cover-ratio",
+        action="append",
+        default=[],
+        dest="cover_ratios",
+        help="Explicit cover mapping KEY=PATH (repeatable, e.g. 16:9=/a.jpg or douyin=/b.jpg)",
+    )
+    pf_p.add_argument("--ai-declaration", action="store_true")
+    pf_p.add_argument("--output-dir", default=None, dest="output_dir", help="Directory for preflight screenshots and JSON reports")
+    pf_p.add_argument("--headed", action="store_true", help="Run with visible browser UI instead of headless")
+    pf_p.add_argument("--timeout", type=int, default=180, help="Per-account timeout in seconds (default 180)")
 
     bat_p = sub.add_parser("batches", help="Inspect or retry publish batches")
     bat_sub = bat_p.add_subparsers(dest="batches_cmd", required=True)
@@ -179,6 +239,206 @@ def _split_tags(raw: str) -> list[str]:
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
+def _run_preflight_page(client: DaemonClient, args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    """Run real-page stop-before-commit verification using isolated temporary credential copies."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    from sadou.browser import detect_preferred_browser, resolve_headless_browser_executable
+    from sadou.policies import resolve_cover_bundle_for_platform
+    from sadou.upstream_bridge import VENDORED_SAU_CLI, VENDORED_SAU_DIR, account_credential_path
+
+    video_path = Path(args.video).expanduser().resolve()
+    if not video_path.is_file():
+        raise DaemonClientError(f"Video file not found: {video_path}")
+    cover_map = build_cover_map(
+        cover=args.cover,
+        cover_dir=args.cover_dir,
+        cover_ratios=args.cover_ratios,
+    )
+    target_account_ids, tags = resolve_publish_targets(
+        client,
+        account_ids=args.accounts,
+        group=args.group,
+        tags=_split_tags(args.tags),
+    )
+    all_accounts = {str(a["id"]): a for a in client.list_accounts()}
+
+    if args.output_dir:
+        output_dir = Path(args.output_dir).expanduser().resolve()
+    else:
+        output_dir = (client.home_dir / "logs" / "preflight").resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    failures_dir = output_dir / "failures"
+    failures_dir.mkdir(parents=True, exist_ok=True)
+
+    preferred = detect_preferred_browser()
+    chrome_exe = str(preferred.executable_path) if preferred is not None else ""
+    headless_exe = resolve_headless_browser_executable(chrome_exe or None) or ""
+
+    results: list[dict[str, Any]] = []
+    all_ok = True
+
+    with tempfile.TemporaryDirectory(prefix="sadou_preflight_") as tmp_root_raw:
+        tmp_root = Path(tmp_root_raw)
+        for acc_id in target_account_ids:
+            acc = all_accounts.get(acc_id)
+            if acc is None:
+                results.append({"account_id": acc_id, "ok": False, "clicked_publish": False, "error": "Account not found"})
+                all_ok = False
+                continue
+            platform = str(acc["platform"]).strip().lower()
+            src_cred = account_credential_path(platform, acc["profile_dir"])
+            if not src_cred.is_file():
+                results.append({
+                    "account_id": acc_id,
+                    "platform": platform,
+                    "display_name": acc.get("display_name"),
+                    "ok": False,
+                    "clicked_publish": False,
+                    "error": f"Credential file missing: {src_cred}",
+                })
+                all_ok = False
+                continue
+
+            acc_tmp = tmp_root / acc_id
+            acc_tmp.mkdir(parents=True, exist_ok=True)
+            dst_cred = acc_tmp / src_cred.name
+            shutil.copy2(src_cred, dst_cred)
+            res_json_path = output_dir / f"{platform}_{acc_id}_result.json"
+
+            cover_bundle = resolve_cover_bundle_for_platform(platform, cover_map)
+            cover_path = cover_bundle.get("path")
+
+            cmd = [
+                sys.executable,
+                str(VENDORED_SAU_CLI),
+                platform,
+                "upload-video",
+                "--account",
+                acc_id,
+                "--file",
+                str(video_path),
+                "--title",
+                args.title,
+                "--stop-before-commit",
+                "--preflight-dir",
+                str(output_dir),
+                "--headed" if args.headed else "--headless",
+            ]
+            if args.desc:
+                cmd.extend(["--desc", args.desc])
+            if tags:
+                cmd.extend(["--tags", ",".join(tags)])
+            if cover_path:
+                cmd.extend(["--thumbnail", str(cover_path)])
+            if platform in {"iqiyi", "tiktok"}:
+                cmd.extend(["--result", str(res_json_path)])
+            if platform == "iqiyi" and args.ai_declaration:
+                cmd.append("--ai-declaration")
+            if acc.get("proxy_url") and platform in {"iqiyi", "tiktok"}:
+                cmd.extend(["--proxy", str(acc["proxy_url"])])
+
+            env = os.environ.copy()
+            prev_pp = env.get("PYTHONPATH", "")
+            env["PYTHONPATH"] = f"{VENDORED_SAU_DIR}{os.pathsep}{prev_pp}" if prev_pp else str(VENDORED_SAU_DIR)
+            env["SAU_UPSTREAM_DATA_DIR"] = str(acc_tmp / "engine-runtime")
+            env["SAU_STORAGE_STATE"] = str(dst_cred)
+            env["SAU_DISABLE_PERSISTENT_PROFILE"] = "1"
+            env["SAU_STOP_BEFORE_COMMIT"] = "1"
+            env["SAU_PREFLIGHT_DIR"] = str(output_dir)
+            env["SAU_FAILURE_DIR"] = str(failures_dir)
+            env["SAU_LOG_PLATFORM"] = platform
+            env["SAU_LOG_ACTION"] = "preflight_page"
+            env["SAU_LOG_JOB_ID"] = ""
+            env["SAU_LOG_ACCOUNT_ID"] = acc_id
+            env["SAU_HEADLESS"] = "0" if args.headed else "1"
+            env["SAU_AI_DECLARATION"] = "1" if args.ai_declaration else "0"
+            if chrome_exe:
+                env["SAU_CHROME_EXECUTABLE"] = chrome_exe
+            if headless_exe and headless_exe != chrome_exe:
+                env["SAU_HEADLESS_CHROME_EXECUTABLE"] = headless_exe
+            else:
+                env.pop("SAU_HEADLESS_CHROME_EXECUTABLE", None)
+            if acc.get("proxy_url"):
+                env["SAU_PROXY_URL"] = str(acc["proxy_url"])
+
+            before_json = set(output_dir.glob(f"*_{platform}_preflight.json"))
+            before_fail = set(failures_dir.glob(f"*_{platform}_preflight_page*.json"))
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=max(30, int(args.timeout)),
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                results.append({
+                    "account_id": acc_id,
+                    "platform": platform,
+                    "display_name": acc.get("display_name"),
+                    "ok": False,
+                    "ready_to_publish": False,
+                    "clicked_publish": False,
+                    "error": f"Timeout after {args.timeout}s",
+                })
+                all_ok = False
+                continue
+
+            new_reports = sorted(set(output_dir.glob(f"*_{platform}_preflight.json")) - before_json)
+            new_fails = sorted(set(failures_dir.glob(f"*_{platform}_preflight_page*.json")) - before_fail)
+            report_path = new_reports[-1] if new_reports else None
+            report_data: dict[str, Any] = {}
+            if report_path and report_path.is_file():
+                try:
+                    report_data = json.loads(report_path.read_text(encoding="utf-8"))
+                except Exception:
+                    report_data = {}
+            audit = report_data.get("audit") or {}
+            ready = bool(proc.returncode == 0 and audit.get("ready_to_publish", False))
+            if not ready:
+                all_ok = False
+            tail_lines = [
+                ln.strip()
+                for ln in ((proc.stdout or "") + "\n" + (proc.stderr or "")).splitlines()
+                if ln.strip() and not ln.strip().startswith("@@SAU_EVENT@@")
+            ][-8:]
+            entry: dict[str, Any] = {
+                "account_id": acc_id,
+                "platform": platform,
+                "display_name": acc.get("display_name"),
+                "ok": ready,
+                "exit_code": proc.returncode,
+                "ready_to_publish": bool(audit.get("ready_to_publish", False)),
+                "clicked_publish": False,
+                "publish_button_visible": audit.get("publish_button_visible"),
+                "publish_button_enabled": audit.get("publish_button_enabled"),
+                "visible_errors": audit.get("visible_errors") or [],
+                "blocking_overlays": audit.get("blocking_overlays") or [],
+                "screenshot": report_data.get("screenshot"),
+                "report_json": str(report_path) if report_path else None,
+                "failure_json": str(new_fails[-1]) if new_fails else None,
+                "cover_used": str(cover_path) if cover_path else None,
+                "log_tail": tail_lines,
+            }
+            results.append(entry)
+
+    payload = {
+        "mode": "stop_before_commit",
+        "clicked_publish": False,
+        "output_dir": str(output_dir),
+        "all_ready": all_ok,
+        "results": results,
+    }
+    return payload, (0 if all_ok else 1)
+
+
 def main(argv: list[str] | None = None) -> None:
     configure_utf8_stdio()
     parser = _build_parser()
@@ -240,26 +500,17 @@ def main(argv: list[str] | None = None) -> None:
             video_path = Path(args.video).expanduser().resolve()
             if not video_path.is_file():
                 raise DaemonClientError(f"Video file not found: {video_path}")
-            tags = _split_tags(args.tags)
-            cover_map = {"default": str(Path(args.cover).expanduser().resolve())} if args.cover else {}
-            target_account_ids = list(args.accounts or [])
-            if args.group:
-                groups = client.list_groups()
-                matched = next((g for g in groups if g["name"] == args.group or g["id"] == args.group), None)
-                if matched is None:
-                    raise DaemonClientError(f"Group not found: {args.group}")
-                excluded = set(matched.get("excluded_platforms") or [])
-                has_member_list = "account_ids" in matched
-                member_ids = set(matched.get("account_ids") or [])
-                for acc in client.list_accounts():
-                    in_group = acc["id"] in member_ids if has_member_list else acc.get("group_id") == matched["id"]
-                    if in_group and acc["platform"] not in excluded:
-                        if acc["id"] not in target_account_ids:
-                            target_account_ids.append(acc["id"])
-                if not tags and matched.get("default_tags"):
-                    tags = list(matched["default_tags"])
-            if not target_account_ids:
-                raise DaemonClientError("Specify at least one --account or a --group with eligible accounts")
+            cover_map = build_cover_map(
+                cover=args.cover,
+                cover_dir=args.cover_dir,
+                cover_ratios=args.cover_ratios,
+            )
+            target_account_ids, tags = resolve_publish_targets(
+                client,
+                account_ids=args.accounts,
+                group=args.group,
+                tags=_split_tags(args.tags),
+            )
             result = client.validate_batch(
                 {
                     "content_type": "video",
@@ -283,26 +534,17 @@ def main(argv: list[str] | None = None) -> None:
             if not video_path.is_file():
                 raise DaemonClientError(f"Video file not found: {video_path}")
             video_sha = _compute_file_sha256(video_path)
-            tags = _split_tags(args.tags)
-            cover_map = {"default": str(Path(args.cover).expanduser().resolve())} if args.cover else {}
-            target_account_ids = list(args.accounts or [])
-            if args.group:
-                groups = client.list_groups()
-                matched = next((g for g in groups if g["name"] == args.group or g["id"] == args.group), None)
-                if matched is None:
-                    raise DaemonClientError(f"Group not found: {args.group}")
-                excluded = set(matched.get("excluded_platforms") or [])
-                has_member_list = "account_ids" in matched
-                member_ids = set(matched.get("account_ids") or [])
-                for acc in client.list_accounts():
-                    in_group = acc["id"] in member_ids if has_member_list else acc.get("group_id") == matched["id"]
-                    if in_group and acc["platform"] not in excluded:
-                        if acc["id"] not in target_account_ids:
-                            target_account_ids.append(acc["id"])
-                if not tags and matched.get("default_tags"):
-                    tags = list(matched["default_tags"])
-            if not target_account_ids:
-                raise DaemonClientError("Specify at least one --account or a --group with eligible accounts")
+            cover_map = build_cover_map(
+                cover=args.cover,
+                cover_dir=args.cover_dir,
+                cover_ratios=args.cover_ratios,
+            )
+            target_account_ids, tags = resolve_publish_targets(
+                client,
+                account_ids=args.accounts,
+                group=args.group,
+                tags=_split_tags(args.tags),
+            )
             jobs = [
                 {
                     "account_id": acc_id,
@@ -330,6 +572,12 @@ def main(argv: list[str] | None = None) -> None:
                     "jobs": jobs,
                 }
             )
+        elif args.command == "preflight-page":
+            result, rc = _run_preflight_page(client, args)
+            _emit(result, as_json=args.as_json)
+            if rc != 0:
+                raise SystemExit(rc)
+            return
         elif args.command == "batches":
             if args.batches_cmd == "list":
                 result = client.list_batches()

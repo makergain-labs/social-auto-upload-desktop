@@ -496,6 +496,7 @@ def _build_optimization_prompt(
         "video": "视频",
         "image_note": "图文",
         "article": "文章",
+        "audio": "音频",
     }.get(content_type, content_type)
 
     return (

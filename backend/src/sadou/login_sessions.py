@@ -893,13 +893,22 @@ class LoginSessionManager:
             session.status = "waiting_human"
             session.can_focus = sys.platform == "darwin"
             session.can_complete = os.name != "nt"
-            session.message = (
-                "已以纯净无 CDP 模式打开本机原生浏览器，请完成账号登录；"
-                "完成后请手动关闭浏览器窗口，窗口关闭后将自动核验登录态"
-                if os.name == "nt"
-                else "已以纯净无 CDP 模式打开本机原生浏览器，请完成账号登录；"
-                "完成后关闭浏览器窗口，或点击「我已完成登录，立即核验」"
-            )
+            if session.platform == "youtube":
+                session.message = (
+                    "已以纯净无 CDP 模式打开本机原生浏览器，请完成 Google 登录并进入具体 YouTube Studio 频道页面（studio.youtube.com/channel/...）；"
+                    "完成后请手动关闭浏览器窗口，窗口关闭后将自动核验登录态"
+                    if os.name == "nt"
+                    else "已以纯净无 CDP 模式打开本机原生浏览器，请完成 Google 登录并进入具体 YouTube Studio 频道页面（studio.youtube.com/channel/...）；"
+                    "完成后关闭浏览器窗口，或点击「我已完成登录，立即核验」"
+                )
+            else:
+                session.message = (
+                    "已以纯净无 CDP 模式打开本机原生浏览器，请完成账号登录；"
+                    "完成后请手动关闭浏览器窗口，窗口关闭后将自动核验登录态"
+                    if os.name == "nt"
+                    else "已以纯净无 CDP 模式打开本机原生浏览器，请完成账号登录；"
+                    "完成后关闭浏览器窗口，或点击「我已完成登录，立即核验」"
+                )
             self._publish(session)
 
             proc_exited = False
@@ -1325,6 +1334,24 @@ class LoginSessionManager:
                         )
                         for rjob in resumed_jobs:
                             self._event_bus.publish("job_updated", rjob)
+                    elapsed_s: float | None = None
+                    try:
+                        started_dt = datetime.fromisoformat(session.started_at)
+                        elapsed_s = max(0.0, (_utc_now() - started_dt).total_seconds())
+                    except Exception:
+                        elapsed_s = None
+                    has_uid = bool(str(updated.get("platform_uid") or "").strip())
+                    has_nick = bool(str(updated.get("platform_nickname") or "").strip())
+                    has_avatar = bool(str(updated.get("platform_avatar_url") or "").strip())
+                    dur_txt = f"{elapsed_s:.1f}s" if elapsed_s is not None else "unknown"
+                    summary_line = (
+                        f"[IDENTITY] uid={'yes' if has_uid else 'no'} "
+                        f"nickname={'yes' if has_nick else 'no'} "
+                        f"avatar={'yes' if has_avatar else 'no'} "
+                        f"duration={dur_txt}"
+                    )
+                    transcript = _format_transcript(events, exit_code=exit_code, stderr_tail=stderr_tail)
+                    transcript = f"{transcript}\n{summary_line}" if transcript else summary_line
                     session.status = "succeeded"
                     session.health_status = "ok"
                     session.error_code = None
@@ -1336,8 +1363,23 @@ class LoginSessionManager:
                         platform=session.platform,
                         account_id=session.account_id,
                         message=session.message,
-                        detail=_format_transcript(events, exit_code=exit_code, stderr_tail=stderr_tail),
+                        detail=transcript,
                     )
+                    if not has_nick or not has_avatar:
+                        missing = [
+                            label
+                            for flag, label in ((has_nick, "昵称"), (has_avatar, "头像"))
+                            if not flag
+                        ]
+                        self._safe_log(
+                            level="warning",
+                            category="account_login",
+                            action="login_account",
+                            platform=session.platform,
+                            account_id=session.account_id,
+                            message=f"登录成功，但暂未解析出账号{'与'.join(missing)}（可稍后点击「在线检测登录态」重试）",
+                            detail=summary_line,
+                        )
                     self._publish(session)
             else:
                 if session._profile_dir is not None:

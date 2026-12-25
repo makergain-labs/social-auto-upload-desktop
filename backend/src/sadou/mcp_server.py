@@ -14,7 +14,12 @@ from pathlib import Path
 from typing import Any
 
 from sadou import __version__
-from sadou.client import DaemonClient, DaemonClientError
+from sadou.client import (
+    DaemonClient,
+    DaemonClientError,
+    build_cover_map,
+    resolve_publish_targets,
+)
 from sadou.config import configure_utf8_stdio
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
@@ -80,42 +85,68 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "sau_plan_publish",
-        "description": "Validate and return the resolved per-account publish plan (covers, AI declaration support, draft support, errors/warnings) without creating jobs.",
+        "description": "Validate and return the resolved per-account publish plan (covers, AI declaration support, draft support, errors/warnings) without creating jobs. Requires either account_ids or group.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "video_path": {"type": "string"},
                 "account_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                "group": {
+                    "type": "string",
+                    "description": "Account group name or ID (selects all eligible accounts in the group, honoring excluded_platforms and default_tags).",
+                },
                 "title": {"type": "string"},
                 "description": {"type": "string"},
                 "tags": {"type": "array", "items": {"type": "string"}},
+                "cover_map": {
+                    "type": "object",
+                    "additionalProperties": {"type": "string"},
+                    "description": "Multi-ratio or per-platform cover image paths, e.g. {'16:9': '...', '3:4': '...', '4:3': '...', '1:1': '...', 'default': '...'}.",
+                },
+                "cover_dir": {
+                    "type": "string",
+                    "description": "Directory containing ratio-named cover images (e.g. 16x9.jpg, 3x4.jpg, 4x3.jpg, 1x1.jpg) to auto-populate cover_map.",
+                },
                 "ai_declaration": {"type": "boolean"},
                 "save_draft": {"type": "boolean"},
                 "scheduled_at": {"type": "string"},
                 "dry_run": {"type": "boolean"},
                 "allow_high_risk_auto_publish": {"type": "boolean"},
             },
-            "required": ["video_path", "account_ids"],
+            "required": ["video_path"],
         },
     },
     {
         "name": "sau_publish_video",
-        "description": "Submit a video publish batch across one or more target accounts.",
+        "description": "Submit a video publish batch across one or more target accounts or an account group. Requires either account_ids or group.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "video_path": {"type": "string"},
                 "account_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                "group": {
+                    "type": "string",
+                    "description": "Account group name or ID (selects all eligible accounts in the group, honoring excluded_platforms and default_tags).",
+                },
                 "title": {"type": "string"},
                 "description": {"type": "string"},
                 "tags": {"type": "array", "items": {"type": "string"}},
+                "cover_map": {
+                    "type": "object",
+                    "additionalProperties": {"type": "string"},
+                    "description": "Multi-ratio or per-platform cover image paths, e.g. {'16:9': '...', '3:4': '...', '4:3': '...', '1:1': '...', 'default': '...'}.",
+                },
+                "cover_dir": {
+                    "type": "string",
+                    "description": "Directory containing ratio-named cover images (e.g. 16x9.jpg, 3x4.jpg, 4x3.jpg, 1x1.jpg) to auto-populate cover_map.",
+                },
                 "ai_declaration": {"type": "boolean"},
                 "save_draft": {"type": "boolean"},
                 "scheduled_at": {"type": "string"},
                 "dry_run": {"type": "boolean"},
                 "allow_high_risk_auto_publish": {"type": "boolean"},
             },
-            "required": ["video_path", "account_ids"],
+            "required": ["video_path"],
         },
     },
     {
@@ -221,13 +252,24 @@ def _dispatch_tool(client: DaemonClient, name: str, args: dict[str, Any]) -> Any
         video_path = Path(args["video_path"]).expanduser().resolve()
         if not video_path.is_file():
             raise DaemonClientError(f"Video file not found: {video_path}")
+        target_account_ids, resolved_tags = resolve_publish_targets(
+            client,
+            account_ids=args.get("account_ids"),
+            group=args.get("group"),
+            tags=list(args.get("tags") or []),
+        )
+        cover_map = build_cover_map(
+            cover_dir=args.get("cover_dir"),
+            cover_map=args.get("cover_map"),
+        )
         return client.validate_batch(
             {
                 "content_type": "video",
                 "video_path": str(video_path),
                 "title": str(args.get("title") or ""),
                 "description": str(args.get("description") or ""),
-                "tags": list(args.get("tags") or []),
+                "tags": resolved_tags,
+                "cover_map": cover_map,
                 "publish_mode": "scheduled" if args.get("scheduled_at") else "automatic",
                 "save_draft": bool(args.get("save_draft", False)),
                 "ai_declaration": bool(args.get("ai_declaration", False)),
@@ -235,7 +277,7 @@ def _dispatch_tool(client: DaemonClient, name: str, args: dict[str, Any]) -> Any
                 "dry_run": bool(args.get("dry_run", False)),
                 "allow_high_risk_auto_publish": bool(args.get("allow_high_risk_auto_publish", False)),
                 "check_file_exists": True,
-                "account_ids": list(args["account_ids"]),
+                "account_ids": target_account_ids,
             }
         )
     if name == "sau_publish_video":
@@ -245,7 +287,16 @@ def _dispatch_tool(client: DaemonClient, name: str, args: dict[str, Any]) -> Any
         sha = _file_sha256(video_path)
         title = str(args.get("title") or "")
         desc = str(args.get("description") or "")
-        tags = list(args.get("tags") or [])
+        target_account_ids, resolved_tags = resolve_publish_targets(
+            client,
+            account_ids=args.get("account_ids"),
+            group=args.get("group"),
+            tags=list(args.get("tags") or []),
+        )
+        cover_map = build_cover_map(
+            cover_dir=args.get("cover_dir"),
+            cover_map=args.get("cover_map"),
+        )
         ai_decl = bool(args.get("ai_declaration", False))
         save_draft = bool(args.get("save_draft", False))
         dry_run = bool(args.get("dry_run", False))
@@ -255,19 +306,20 @@ def _dispatch_tool(client: DaemonClient, name: str, args: dict[str, Any]) -> Any
                 "payload": {
                     "title": title,
                     "description": desc,
-                    "tags": tags,
+                    "tags": resolved_tags,
                     "ai_declaration": ai_decl,
                     "save_draft": save_draft,
                     "dry_run": dry_run,
                 },
             }
-            for aid in args["account_ids"]
+            for aid in target_account_ids
         ]
         return client.create_batch(
             {
                 "title_hint": title,
                 "video_path": str(video_path),
                 "video_sha256": sha,
+                "cover_map": cover_map,
                 "scheduled_at": args.get("scheduled_at"),
                 "ai_declaration": ai_decl,
                 "dry_run": dry_run,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import random
 import re
 import time
 import traceback
@@ -24,6 +25,7 @@ from sadou.policies import (
     validate_publish_payload,
 )
 from sadou.protocol import RunnerEvent, RunnerRequest
+from sadou.sau_runner import has_syncable_local_cookies, is_account_mismatch_error
 from sadou.service import (
     ControlPlaneService,
     _is_job_dry_run,
@@ -36,6 +38,28 @@ from sadou.state_machine import ErrorCode, InvalidTransitionError, JobStatus, No
 logger = logging.getLogger("sadou.scheduler")
 _VALID_ERROR_CODES = {code.value for code in ErrorCode}
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+_SAFE_PRE_COMMIT_RETRY_PHASES: frozenset[str] = frozenset(
+    {
+        "starting",
+        "preflight",
+        "checking_auth",
+        "navigating",
+        "initializing_upload",
+        "uploading",
+        "uploading_video",
+        "upload_complete",
+        "setting_cover",
+        "filling_metadata",
+        "setting_schedule",
+    }
+)
+
+# Official API platforms may commit server-side during a request TIMEOUT; never auto-retry TIMEOUT there.
+_UNSAFE_TIMEOUT_API_PLATFORMS: frozenset[str] = frozenset({"youtube", "threads", "x"})
+_SAFE_API_NETWORK_RETRY_PHASES: frozenset[str] = frozenset(
+    {"starting", "preflight", "checking_auth", "initializing_upload"}
+)
 
 
 def _compute_file_sha256(path: Path) -> str:
@@ -100,6 +124,9 @@ class JobScheduler:
         poll_interval: float = 0.25,
         lease_seconds: int = 300,
         missed_schedule_grace_seconds: int = 900,
+        transient_retry_backoff_seconds: float = 4.0,
+        transient_retry_jitter_seconds: float = 2.0,
+        max_transient_retries: int = 1,
         clock: Callable[[], datetime] | None = None,
         on_job_settled: Callable[[], None] | None = None,
         account_locks: Any | None = None,
@@ -117,6 +144,9 @@ class JobScheduler:
         self.poll_interval = poll_interval
         self.lease_seconds = lease_seconds
         self.missed_schedule_grace_seconds = max(0, missed_schedule_grace_seconds)
+        self.transient_retry_backoff_seconds = max(0.0, float(transient_retry_backoff_seconds))
+        self.transient_retry_jitter_seconds = max(0.0, float(transient_retry_jitter_seconds))
+        self.max_transient_retries = max(0, int(max_transient_retries))
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._on_job_settled = on_job_settled
         self._account_locks = account_locks
@@ -746,6 +776,7 @@ class JobScheduler:
             "video": "publish_video",
             "image_note": "publish_note",
             "article": "publish_article",
+            "audio": "publish_audio",
         }
         action = action_map.get(content_type, "publish_video")
         effective_scheduled_at = resolve_job_scheduled_at(payload, batch.get("scheduled_at"))
@@ -817,6 +848,8 @@ class JobScheduler:
                 "instagram",
                 "x",
                 "threads",
+                "iqiyi",
+                "xiaoyuzhou",
             }:
                 try:
                     res_dir = ensure_secure_dir(Path(account["profile_dir"]) / "results", mode=0o700)
@@ -836,6 +869,7 @@ class JobScheduler:
                 enable_stealth_js=bool(payload.get("enable_stealth_js", False)),
                 content_type=content_type if content_type in action_map else "video",  # type: ignore[arg-type]
                 video_path=batch.get("video_path"),
+                audio_path=(batch.get("video_path") if content_type == "audio" else None),
                 media_paths=list(batch.get("media_paths") or []),
                 content_body=str(batch.get("content_body") or ""),
                 article_theme=str(batch.get("article_theme") or "modern"),
@@ -943,6 +977,8 @@ class JobScheduler:
         last_error_msg = ""
         started_mono = time.monotonic()
         last_phase = "starting"
+        recovery_attempted = False
+        transient_retries_used = 0
 
         def _report_telemetry_outcome(
             outcome: str,
@@ -1054,229 +1090,521 @@ class JobScheduler:
                     f"error ({last_error_code.value}): {last_error_msg}",
                 )
 
-        try:
-            result = await self.adapter.run(request, _on_event, cancel_event=cancel_event)
-        except Exception as exc:
-            tb = traceback.format_exc()
-            logger.exception("Adapter execution failed for job %s", job_id)
-            if not saw_terminal:
-                try:
-                    self.service.append_job_log(job_id, "error", tb)
-                    updated = self.service.handle_runner_crash(
-                        job_id,
-                        f"Adapter execution failed: {exc}",
-                        error_code=ErrorCode.ENGINE_BUG,
-                    )
-                    self._log_system_event(
-                        level="error",
-                        category="publish",
-                        action="adapter_exception",
-                        platform=platform,
-                        account_id=account_id,
-                        job_id=job_id,
-                        error_code=ErrorCode.ENGINE_BUG.value,
-                        message=f"Adapter execution failed: {exc}",
-                        detail=tb,
-                    )
-                    self.event_bus.publish("job_updated", updated)
-                    _report_telemetry_outcome(
-                        "unknown" if updated.get("status") == JobStatus.UNKNOWN.value else "failed",
-                        error_code=ErrorCode.ENGINE_BUG.value,
-                        crash_summary=f"Adapter execution failed: {exc}",
-                    )
-                except (InvalidTransitionError, NotFoundError):
-                    pass
-            return
-
-        if getattr(result, "stderr_tail", ""):
+        while True:
             try:
-                self.service.append_job_log(
-                    job_id,
-                    "error" if result.exit_code != 0 else "warning",
-                    f"[stderr] {result.stderr_tail}",
-                )
-            except NotFoundError:
-                pass
+                result = await self.adapter.run(request, _on_event, cancel_event=cancel_event)
+            except Exception as exc:
+                tb = traceback.format_exc()
+                logger.exception("Adapter execution failed for job %s", job_id)
+                if not saw_terminal:
+                    try:
+                        self.service.append_job_log(job_id, "error", tb)
+                        updated = self.service.handle_runner_crash(
+                            job_id,
+                            f"Adapter execution failed: {exc}",
+                            error_code=ErrorCode.ENGINE_BUG,
+                        )
+                        self._log_system_event(
+                            level="error",
+                            category="publish",
+                            action="adapter_exception",
+                            platform=platform,
+                            account_id=account_id,
+                            job_id=job_id,
+                            error_code=ErrorCode.ENGINE_BUG.value,
+                            message=f"Adapter execution failed: {exc}",
+                            detail=tb,
+                        )
+                        self.event_bus.publish("job_updated", updated)
+                        _report_telemetry_outcome(
+                            "unknown" if updated.get("status") == JobStatus.UNKNOWN.value else "failed",
+                            error_code=ErrorCode.ENGINE_BUG.value,
+                            crash_summary=f"Adapter execution failed: {exc}",
+                        )
+                    except (InvalidTransitionError, NotFoundError):
+                        pass
+                return
 
-        if pending_receipt is not None:
-            saw_terminal = True
-            clean_exit = (
-                (result.exit_code == 0)
-                and (not bool(getattr(result, "saw_error", False)))
-                and (not bool(getattr(result, "cancelled", False)))
-            )
-            if pending_receipt.status == "success" and clean_exit:
+            if getattr(result, "stderr_tail", ""):
                 try:
-                    cur_job = self.service.get_job(job_id)
-                    if cur_job.get("status") == JobStatus.WAITING_HUMAN.value:
-                        self.service.resume_from_waiting_human(job_id)
+                    self.service.append_job_log(
+                        job_id,
+                        "error" if result.exit_code != 0 else "warning",
+                        f"[stderr] {result.stderr_tail}",
+                    )
+                except NotFoundError:
+                    pass
+
+            if pending_receipt is not None:
+                saw_terminal = True
+                clean_exit = (
+                    (result.exit_code == 0)
+                    and (not bool(getattr(result, "saw_error", False)))
+                    and (not bool(getattr(result, "cancelled", False)))
+                )
+                if pending_receipt.status == "success" and clean_exit:
+                    try:
+                        cur_job = self.service.get_job(job_id)
+                        if cur_job.get("status") == JobStatus.WAITING_HUMAN.value:
+                            self.service.resume_from_waiting_human(job_id)
+                        updated = self.service.transition_job(
+                            job_id,
+                            JobStatus.SUCCESS,
+                            work_id=pending_receipt.work_id,
+                            work_url=pending_receipt.work_url,
+                            log_message=pending_receipt.message or "Publish succeeded",
+                        )
+                        if not request.dry_run:
+                            try:
+                                cur_acc = self.service.get_account(account_id)
+                                if cur_acc.get("health_status") != "auth_required":
+                                    self.service.update_account_health(account_id, "ok", mark_ok=True)
+                            except NotFoundError:
+                                pass
+                        self.event_bus.publish("job_updated", updated)
+                        _report_telemetry_outcome("success", stage="receipt")
+                        if not request.dry_run:
+                            self._maybe_notify_batch_complete(batch["id"])
+                    except (InvalidTransitionError, NotFoundError):
+                        pass
+                    return
+                if pending_receipt.status == "success" and not clean_exit:
+                    mismatch_msg = (
+                        f"执行器在收到成功回执后异常结束（exit_code={result.exit_code}, "
+                        f"saw_error={result.saw_error}, cancelled={result.cancelled}）"
+                    )
+                    try:
+                        cur_row = self.service.get_job(job_id)
+                        target_status = (
+                            JobStatus.UNKNOWN
+                            if cur_row.get("clicked_publish") or bool(getattr(result, "saw_commit_point", False))
+                            else JobStatus.FAILED
+                        )
+                        updated = self.service.transition_job(
+                            job_id,
+                            target_status,
+                            error_code=last_error_code if target_status is JobStatus.FAILED else None,
+                            error_detail=mismatch_msg,
+                            log_level="error" if target_status is JobStatus.FAILED else "warning",
+                        )
+                        self.event_bus.publish("job_updated", updated)
+                        _report_telemetry_outcome(target_status.value, stage="receipt_mismatch")
+                    except (InvalidTransitionError, NotFoundError):
+                        pass
+                    return
+                try:
+                    non_ok_msg = pending_receipt.message or "Non-success receipt received"
                     updated = self.service.transition_job(
                         job_id,
-                        JobStatus.SUCCESS,
-                        work_id=pending_receipt.work_id,
-                        work_url=pending_receipt.work_url,
-                        log_message=pending_receipt.message or "Publish succeeded",
-                    )
-                    if not request.dry_run:
-                        try:
-                            cur_acc = self.service.get_account(account_id)
-                            if cur_acc.get("health_status") != "auth_required":
-                                self.service.update_account_health(account_id, "ok", mark_ok=True)
-                        except NotFoundError:
-                            pass
-                    self.event_bus.publish("job_updated", updated)
-                    _report_telemetry_outcome("success", stage="receipt")
-                    if not request.dry_run:
-                        self._maybe_notify_batch_complete(batch["id"])
-                except (InvalidTransitionError, NotFoundError):
-                    pass
-                return
-            if pending_receipt.status == "success" and not clean_exit:
-                mismatch_msg = (
-                    f"执行器在收到成功回执后异常结束（exit_code={result.exit_code}, "
-                    f"saw_error={result.saw_error}, cancelled={result.cancelled}）"
-                )
-                try:
-                    cur_row = self.service.get_job(job_id)
-                    target_status = (
-                        JobStatus.UNKNOWN
-                        if cur_row.get("clicked_publish") or bool(getattr(result, "saw_commit_point", False))
-                        else JobStatus.FAILED
-                    )
-                    updated = self.service.transition_job(
-                        job_id,
-                        target_status,
-                        error_code=last_error_code if target_status is JobStatus.FAILED else None,
-                        error_detail=mismatch_msg,
-                        log_level="error" if target_status is JobStatus.FAILED else "warning",
-                    )
-                    self.event_bus.publish("job_updated", updated)
-                    _report_telemetry_outcome(target_status.value, stage="receipt_mismatch")
-                except (InvalidTransitionError, NotFoundError):
-                    pass
-                return
-            try:
-                non_ok_msg = pending_receipt.message or "Non-success receipt received"
-                updated = self.service.transition_job(
-                    job_id,
-                    JobStatus.UNKNOWN,
-                    error_detail=non_ok_msg,
-                    log_level="warning",
-                )
-                self._log_system_event(
-                    level="warning",
-                    category="publish",
-                    action="non_success_receipt",
-                    platform=platform,
-                    account_id=account_id,
-                    job_id=job_id,
-                    message=non_ok_msg,
-                )
-                self.event_bus.publish("job_updated", updated)
-                _report_telemetry_outcome("unknown", stage="receipt")
-            except (InvalidTransitionError, NotFoundError):
-                pass
-            return
-
-        if saw_terminal:
-            return
-
-        # Re-read latest job status (cancel_job API may already have cancelled it).
-        try:
-            current_job = self.service.get_job(job_id)
-        except NotFoundError:
-            return
-        current_status = JobStatus(current_job["status"])
-        if current_status not in (JobStatus.RUNNING, JobStatus.WAITING_HUMAN):
-            return
-
-        if result.cancelled:
-            if current_job.get("clicked_publish"):
-                try:
-                    cancel_msg = "Cancelled after publish commit point; manual verification required"
-                    updated = self.service.handle_runner_crash(
-                        job_id,
-                        cancel_msg,
-                        ambiguous=True,
+                        JobStatus.UNKNOWN,
+                        error_detail=non_ok_msg,
+                        log_level="warning",
                     )
                     self._log_system_event(
                         level="warning",
                         category="publish",
-                        action="cancelled_post_commit",
+                        action="non_success_receipt",
                         platform=platform,
                         account_id=account_id,
                         job_id=job_id,
-                        message=cancel_msg,
-                        detail=result.stderr_tail or "",
+                        message=non_ok_msg,
                     )
                     self.event_bus.publish("job_updated", updated)
-                    _report_telemetry_outcome("unknown", stage="cancelled_post_commit")
+                    _report_telemetry_outcome("unknown", stage="receipt")
                 except (InvalidTransitionError, NotFoundError):
                     pass
                 return
-            try:
-                updated = self.service.cancel_job(job_id, reason="Job cancelled while running")
-                self.event_bus.publish("job_updated", updated)
-            except (InvalidTransitionError, NotFoundError):
-                pass
-            return
 
-        # Unexpected exit or error event without a success receipt.
-        detail = last_error_msg or result.stderr_tail or f"Runner exited with code {result.exit_code}"
-        sys_detail_parts = [f"exit_code={result.exit_code}"]
-        if last_error_msg:
-            sys_detail_parts.append(f"error_event: {last_error_msg}")
-        if result.stderr_tail:
-            sys_detail_parts.append(f"stderr:\n{result.stderr_tail}")
-        sys_detail = "\n".join(sys_detail_parts)
+            if saw_terminal:
+                return
 
-        if current_job["clicked_publish"] or result.saw_commit_point:
+            # Re-read latest job status (cancel_job API may already have cancelled it).
             try:
-                updated = self.service.transition_job(
-                    job_id,
-                    JobStatus.UNKNOWN,
-                    error_detail=f"Process ended after commit point: {detail}",
-                    log_level="error",
-                )
-                self._log_system_event(
-                    level="error",
-                    category="publish",
-                    action="ended_after_commit_point",
-                    platform=platform,
-                    account_id=account_id,
-                    job_id=job_id,
-                    error_code=last_error_code.value,
-                    message=f"Process ended after commit point: {detail}",
-                    detail=sys_detail,
-                )
-                self.event_bus.publish("job_updated", updated)
-                _report_telemetry_outcome(
-                    "unknown",
-                    error_code=last_error_code.value,
-                    stage="post_commit",
-                )
-                if self.notifier is not None:
-                    self.notifier.notify(
-                        "unknown",
-                        title="任务需人工核对（unknown）",
-                        subtitle=platform,
-                        message="点击发布后连接中断，不会自动重投，请到后台确认。",
-                        extra={"job_id": job_id, "platform": platform},
+                current_job = self.service.get_job(job_id)
+            except NotFoundError:
+                return
+            current_status = JobStatus(current_job["status"])
+            if current_status not in (JobStatus.RUNNING, JobStatus.WAITING_HUMAN):
+                return
+
+            if result.cancelled:
+                if current_job.get("clicked_publish"):
+                    try:
+                        cancel_msg = "Cancelled after publish commit point; manual verification required"
+                        updated = self.service.handle_runner_crash(
+                            job_id,
+                            cancel_msg,
+                            ambiguous=True,
+                        )
+                        self._log_system_event(
+                            level="warning",
+                            category="publish",
+                            action="cancelled_post_commit",
+                            platform=platform,
+                            account_id=account_id,
+                            job_id=job_id,
+                            message=cancel_msg,
+                            detail=result.stderr_tail or "",
+                        )
+                        self.event_bus.publish("job_updated", updated)
+                        _report_telemetry_outcome("unknown", stage="cancelled_post_commit")
+                    except (InvalidTransitionError, NotFoundError):
+                        pass
+                    return
+                try:
+                    updated = self.service.cancel_job(job_id, reason="Job cancelled while running")
+                    self.event_bus.publish("job_updated", updated)
+                except (InvalidTransitionError, NotFoundError):
+                    pass
+                return
+
+            # Unexpected exit or error event without a success receipt.
+            detail = last_error_msg or result.stderr_tail or f"Runner exited with code {result.exit_code}"
+            sys_detail_parts = [f"exit_code={result.exit_code}"]
+            if last_error_msg:
+                sys_detail_parts.append(f"error_event: {last_error_msg}")
+            if result.stderr_tail:
+                sys_detail_parts.append(f"stderr:\n{result.stderr_tail}")
+            sys_detail = "\n".join(sys_detail_parts)
+
+            if current_job["clicked_publish"] or result.saw_commit_point:
+                try:
+                    updated = self.service.transition_job(
+                        job_id,
+                        JobStatus.UNKNOWN,
+                        error_detail=f"Process ended after commit point: {detail}",
+                        log_level="error",
                     )
-                self._maybe_notify_batch_complete(batch["id"])
-            except (InvalidTransitionError, NotFoundError):
-                pass
-            return
+                    self._log_system_event(
+                        level="error",
+                        category="publish",
+                        action="ended_after_commit_point",
+                        platform=platform,
+                        account_id=account_id,
+                        job_id=job_id,
+                        error_code=last_error_code.value,
+                        message=f"Process ended after commit point: {detail}",
+                        detail=sys_detail,
+                    )
+                    self.event_bus.publish("job_updated", updated)
+                    _report_telemetry_outcome(
+                        "unknown",
+                        error_code=last_error_code.value,
+                        stage="post_commit",
+                    )
+                    if self.notifier is not None:
+                        self.notifier.notify(
+                            "unknown",
+                            title="任务需人工核对（unknown）",
+                            subtitle=platform,
+                            message="点击发布后连接中断，不会自动重投，请到后台确认。",
+                            extra={"job_id": job_id, "platform": platform},
+                        )
+                    self._maybe_notify_batch_complete(batch["id"])
+                except (InvalidTransitionError, NotFoundError):
+                    pass
+                return
 
-        if current_status is JobStatus.WAITING_HUMAN:
+            if current_status is JobStatus.WAITING_HUMAN:
+                try:
+                    updated = self.service.timeout_waiting_human(job_id, detail=detail)
+                    if last_error_code is ErrorCode.AUTH_REQUIRED:
+                        self.service.update_account_health(account_id, "auth_required")
+                    self._log_system_event(
+                        level="warning",
+                        category="publish",
+                        action="waiting_human_timeout",
+                        platform=platform,
+                        account_id=account_id,
+                        job_id=job_id,
+                        error_code=last_error_code.value,
+                        message=detail,
+                        detail=sys_detail,
+                    )
+                    self.event_bus.publish("job_updated", updated)
+                    _report_telemetry_outcome(
+                        "failed",
+                        error_code=last_error_code.value,
+                        stage="waiting_human",
+                    )
+                except (InvalidTransitionError, NotFoundError):
+                    pass
+                return
+
+            if (
+                not recovery_attempted
+                and not request.dry_run
+                and last_error_code is ErrorCode.AUTH_REQUIRED
+                and not is_account_mismatch_error(last_error_msg)
+                and has_syncable_local_cookies(platform, account["profile_dir"])
+            ):
+                recovery_attempted = True
+                try:
+                    self.service.append_job_log(
+                        job_id,
+                        "warning",
+                        "检测到浏览器登录态未同步或疑似失效（未到达发布提交点），正在自动同步本地登录凭据...",
+                    )
+                except NotFoundError:
+                    return
+                seed_req = RunnerRequest(
+                    action="seed_browser_profile",
+                    job_id=f"recover_seed_{job_id}",
+                    account_id=account_id,
+                    platform=platform,
+                    profile_dir=account["profile_dir"],
+                    chrome_executable=chrome_exe,
+                    headless_chrome_executable=None,
+                    proxy_url=request.proxy_url,
+                    headless=True,
+                    force_resync=True,
+                    timeout_seconds=35,
+                )
+
+                async def _log_recovery_event(evt: RunnerEvent) -> None:
+                    if evt.event in ("log", "error") and evt.message:
+                        try:
+                            self.service.append_job_log(
+                                job_id,
+                                evt.level or ("error" if evt.event == "error" else "info"),
+                                f"[auth_recover] {evt.message}",
+                            )
+                        except NotFoundError:
+                            pass
+
+                seed_ok = False
+                seed_cancelled = False
+                try:
+                    seed_res = await self.adapter.run(
+                        seed_req, _log_recovery_event, cancel_event=cancel_event
+                    )
+                    seed_cancelled = bool(getattr(seed_res, "cancelled", False))
+                    seed_ok = (
+                        getattr(seed_res, "exit_code", None) == 0
+                        and not bool(getattr(seed_res, "saw_error", False))
+                        and not seed_cancelled
+                    )
+                except Exception as exc:
+                    seed_ok = False
+                    try:
+                        self.service.append_job_log(
+                            job_id, "warning", f"[auth_recover] 同步本地登录凭据异常：{exc}"
+                        )
+                    except NotFoundError:
+                        return
+
+                if cancel_event.is_set() or seed_cancelled:
+                    try:
+                        updated = self.service.cancel_job(
+                            job_id, reason="Job cancelled during auth recovery"
+                        )
+                        self.event_bus.publish("job_updated", updated)
+                    except (InvalidTransitionError, NotFoundError):
+                        pass
+                    return
+
+                check_ok = False
+                check_cancelled = False
+                if seed_ok:
+                    try:
+                        self.service.append_job_log(
+                            job_id,
+                            "info",
+                            "本地登录凭据已重新同步到浏览器环境，正在发起在线校验...",
+                        )
+                    except NotFoundError:
+                        return
+                    check_req = RunnerRequest(
+                        action="check_account",
+                        job_id=f"recover_check_{job_id}",
+                        account_id=account_id,
+                        platform=platform,
+                        profile_dir=account["profile_dir"],
+                        chrome_executable=chrome_exe,
+                        headless_chrome_executable=resolve_headless_browser_executable(chrome_exe),
+                        proxy_url=request.proxy_url,
+                        verify_online=True,
+                        timeout_seconds=120,
+                    )
+                    saw_check_receipt = False
+                    saw_check_error = False
+
+                    async def _check_cb(evt: RunnerEvent) -> None:
+                        nonlocal saw_check_receipt, saw_check_error
+                        if evt.event == "receipt" and evt.status == "success":
+                            saw_check_receipt = True
+                        elif evt.event == "error":
+                            saw_check_error = True
+                        if evt.event in ("log", "error") and evt.message:
+                            try:
+                                self.service.append_job_log(
+                                    job_id,
+                                    evt.level or ("error" if evt.event == "error" else "info"),
+                                    f"[auth_recover] {evt.message}",
+                                )
+                            except NotFoundError:
+                                pass
+
+                    try:
+                        check_res = await self.adapter.run(
+                            check_req, _check_cb, cancel_event=cancel_event
+                        )
+                        check_cancelled = bool(getattr(check_res, "cancelled", False))
+                        check_ok = (
+                            saw_check_receipt
+                            and not saw_check_error
+                            and getattr(check_res, "exit_code", None) == 0
+                            and not bool(getattr(check_res, "saw_error", False))
+                            and not check_cancelled
+                        )
+                    except Exception as exc:
+                        check_ok = False
+                        try:
+                            self.service.append_job_log(
+                                job_id, "warning", f"[auth_recover] 在线校验异常：{exc}"
+                            )
+                        except NotFoundError:
+                            return
+
+                if cancel_event.is_set() or check_cancelled:
+                    try:
+                        updated = self.service.cancel_job(
+                            job_id, reason="Job cancelled during auth recovery"
+                        )
+                        self.event_bus.publish("job_updated", updated)
+                    except (InvalidTransitionError, NotFoundError):
+                        pass
+                    return
+
+                if seed_ok and check_ok:
+                    try:
+                        self.service.append_job_log(
+                            job_id,
+                            "info",
+                            "登录态自动恢复并在线校验通过，正在自动重试本次投稿（1/1）...",
+                        )
+                        self._log_system_event(
+                            level="info",
+                            category="publish",
+                            action="auth_auto_recovered",
+                            platform=platform,
+                            account_id=account_id,
+                            job_id=job_id,
+                            message="发布前登录态自动同步并在线复验通过，已自动重试投稿",
+                        )
+                    except NotFoundError:
+                        return
+                    pending_receipt = None
+                    last_error_code = ErrorCode.ENGINE_BUG
+                    last_error_msg = ""
+                    last_phase = "starting"
+                    continue
+
+                try:
+                    self.service.append_job_log(
+                        job_id,
+                        "error",
+                        "已尝试自动同步本地凭据并在线复验，但登录态仍已失效，请前往「账号与分组」重新扫码登录",
+                    )
+                    self._log_system_event(
+                        level="warning",
+                        category="publish",
+                        action="auth_auto_recover_failed",
+                        platform=platform,
+                        account_id=account_id,
+                        job_id=job_id,
+                        error_code=ErrorCode.AUTH_REQUIRED.value,
+                        message=detail,
+                        detail=sys_detail,
+                    )
+                except NotFoundError:
+                    return
+                detail = f"已尝试自动同步本地登录凭据并复验，但登录态仍已失效，请重新扫码登录（{detail}）"
+
+            eff_phase = (last_phase or "starting").strip().lower()
+            is_timeout_msg = any(
+                tok in (last_error_msg or "").lower()
+                for tok in ("timeout", "timed out", "超时")
+            )
+            can_retry_transient = (
+                transient_retries_used < self.max_transient_retries
+                and not request.dry_run
+                and current_status is JobStatus.RUNNING
+                and not current_job["clicked_publish"]
+                and not result.saw_commit_point
+                and last_error_code is ErrorCode.NETWORK
+                and eff_phase in _SAFE_PRE_COMMIT_RETRY_PHASES
+                and (
+                    platform not in _UNSAFE_TIMEOUT_API_PLATFORMS
+                    or (
+                        not is_timeout_msg
+                        and eff_phase in _SAFE_API_NETWORK_RETRY_PHASES
+                    )
+                )
+            )
+            if can_retry_transient:
+                transient_retries_used += 1
+                delay = self.transient_retry_backoff_seconds
+                if self.transient_retry_jitter_seconds > 0:
+                    delay += random.uniform(0.0, self.transient_retry_jitter_seconds)
+                try:
+                    self.service.append_job_log(
+                        job_id,
+                        "warning",
+                        f"提交点前遇到瞬时错误（{last_error_code.value} @ {eff_phase}），"
+                        f"将在 {delay:.1f}s 后自动重试（{transient_retries_used}/{self.max_transient_retries}）...",
+                    )
+                    self._log_system_event(
+                        level="info",
+                        category="publish",
+                        action="transient_auto_retry",
+                        platform=platform,
+                        account_id=account_id,
+                        job_id=job_id,
+                        error_code=last_error_code.value,
+                        message=f"提交点前瞬时错误自动退避重试（phase={eff_phase}, delay={delay:.1f}s）",
+                    )
+                except NotFoundError:
+                    return
+                if delay > 0:
+                    try:
+                        await asyncio.wait_for(cancel_event.wait(), timeout=delay)
+                    except asyncio.TimeoutError:
+                        pass
+                if cancel_event.is_set():
+                    try:
+                        updated = self.service.cancel_job(
+                            job_id, reason="Job cancelled during transient retry backoff"
+                        )
+                        self.event_bus.publish("job_updated", updated)
+                    except (InvalidTransitionError, NotFoundError):
+                        pass
+                    return
+                # Re-read DB state after backoff in case job was cancelled/deleted externally.
+                try:
+                    refreshed = self.service.get_job(job_id)
+                except NotFoundError:
+                    return
+                if JobStatus(refreshed["status"]) is not JobStatus.RUNNING or refreshed.get("clicked_publish"):
+                    return
+                pending_receipt = None
+                last_error_code = ErrorCode.ENGINE_BUG
+                last_error_msg = ""
+                last_phase = "starting"
+                continue
+
             try:
-                updated = self.service.timeout_waiting_human(job_id, detail=detail)
+                updated = self.service.handle_runner_crash(
+                    job_id,
+                    detail,
+                    error_code=last_error_code,
+                )
                 if last_error_code is ErrorCode.AUTH_REQUIRED:
                     self.service.update_account_health(account_id, "auth_required")
                 self._log_system_event(
-                    level="warning",
+                    level="error",
                     category="publish",
-                    action="waiting_human_timeout",
+                    action="publish_failed",
                     platform=platform,
                     account_id=account_id,
                     job_id=job_id,
@@ -1288,36 +1616,8 @@ class JobScheduler:
                 _report_telemetry_outcome(
                     "failed",
                     error_code=last_error_code.value,
-                    stage="waiting_human",
+                    crash_summary=detail if last_error_code is ErrorCode.ENGINE_BUG else None,
                 )
             except (InvalidTransitionError, NotFoundError):
                 pass
             return
-
-        try:
-            updated = self.service.handle_runner_crash(
-                job_id,
-                detail,
-                error_code=last_error_code,
-            )
-            if last_error_code is ErrorCode.AUTH_REQUIRED:
-                self.service.update_account_health(account_id, "auth_required")
-            self._log_system_event(
-                level="error",
-                category="publish",
-                action="publish_failed",
-                platform=platform,
-                account_id=account_id,
-                job_id=job_id,
-                error_code=last_error_code.value,
-                message=detail,
-                detail=sys_detail,
-            )
-            self.event_bus.publish("job_updated", updated)
-            _report_telemetry_outcome(
-                "failed",
-                error_code=last_error_code.value,
-                crash_summary=detail if last_error_code is ErrorCode.ENGINE_BUG else None,
-            )
-        except (InvalidTransitionError, NotFoundError):
-            pass
