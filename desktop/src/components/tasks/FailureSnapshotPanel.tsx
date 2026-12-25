@@ -5,7 +5,7 @@ import {
   type FailureSnapshotItem,
   type JobStatus,
 } from "@/lib/api";
-import { formatBeijingTime } from "@/components/tasks/taskStatus";
+import { formatBeijingTimestamp } from "@/components/tasks/taskStatus";
 
 const SNAPSHOT_ELIGIBLE_STATUSES = new Set<JobStatus>([
   "failed",
@@ -156,7 +156,7 @@ export function FailureSnapshotPanel({
               </div>
               {snap.ts && (
                 <span className="text-[10px] text-muted-foreground tabular-nums">
-                  {formatBeijingTime(snap.ts)}
+                  {formatBeijingTimestamp(snap.ts)}
                 </span>
               )}
             </div>

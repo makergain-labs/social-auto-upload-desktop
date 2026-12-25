@@ -43,7 +43,7 @@ const SAMPLE_PROMPTS = [
 
 const MCP_TOOLS_CATALOG = [
   { name: "sau_health", desc: "检查本地守护进程健康状态（未启动时自动拉起）" },
-  { name: "sau_platform_status", desc: "查询 21 个平台聚合健康状态（只读，不上报数据）" },
+  { name: "sau_platform_status", desc: "查询 23 个平台聚合健康状态（只读，不上报数据）" },
   { name: "sau_detect_browsers", desc: "检测本机已安装的 Chrome / Edge / Brave" },
   { name: "sau_list_account_groups", desc: "列出所有账号分组" },
   { name: "sau_create_account_group", desc: "创建账号分组（支持默认标签与 AI 声明）" },

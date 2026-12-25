@@ -2,6 +2,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { Calendar, ChevronDown, ChevronLeft, ChevronRight, Clock } from "lucide-react";
+import { popoverMotionProps } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 const WEEKDAY_HEADERS = ["一", "二", "三", "四", "五", "六", "日"];
@@ -469,7 +470,7 @@ export function DateTimePicker({
         </div>
         <ChevronDown
           className={cn(
-            "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+            "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-[var(--ease-apple)]",
             open && "rotate-180",
           )}
         />
@@ -483,20 +484,17 @@ export function DateTimePicker({
                 ref={popoverRef}
                 role="dialog"
                 aria-label={ariaLabel}
-                initial={{
-                  opacity: 0,
-                  y: position.placement === "bottom" ? -4 : 4,
-                  scale: 0.98,
-                }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.98 }}
-                transition={{ duration: 0.12 }}
+                initial={popoverMotionProps(position.placement).initial}
+                animate={popoverMotionProps(position.placement).animate}
+                exit={popoverMotionProps(position.placement).exit}
+                transition={popoverMotionProps(position.placement).transition}
                 style={{
                   position: "fixed",
                   left: position.left,
                   top: position.top,
                   bottom: position.bottom,
                   width: 344,
+                  transformOrigin: popoverMotionProps(position.placement).transformOrigin,
                 }}
                 className="z-[70] rounded-xl border border-border bg-popover text-popover-foreground shadow-xl ring-1 ring-black/5 dark:ring-white/10"
               >
@@ -645,7 +643,7 @@ export function DatePicker({
         </div>
         <ChevronDown
           className={cn(
-            "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+            "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-[var(--ease-apple)]",
             open && "rotate-180",
           )}
         />
@@ -659,20 +657,17 @@ export function DatePicker({
                 ref={popoverRef}
                 role="dialog"
                 aria-label={ariaLabel}
-                initial={{
-                  opacity: 0,
-                  y: position.placement === "bottom" ? -4 : 4,
-                  scale: 0.98,
-                }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.98 }}
-                transition={{ duration: 0.12 }}
+                initial={popoverMotionProps(position.placement).initial}
+                animate={popoverMotionProps(position.placement).animate}
+                exit={popoverMotionProps(position.placement).exit}
+                transition={popoverMotionProps(position.placement).transition}
                 style={{
                   position: "fixed",
                   left: position.left,
                   top: position.top,
                   bottom: position.bottom,
                   width: 252,
+                  transformOrigin: popoverMotionProps(position.placement).transformOrigin,
                 }}
                 className="z-[70] rounded-xl border border-border bg-popover text-popover-foreground shadow-xl ring-1 ring-black/5 dark:ring-white/10"
               >
@@ -771,7 +766,7 @@ export function TimePicker({
         </div>
         <ChevronDown
           className={cn(
-            "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+            "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-[var(--ease-apple)]",
             open && "rotate-180",
           )}
         />
@@ -785,20 +780,17 @@ export function TimePicker({
                 ref={popoverRef}
                 role="dialog"
                 aria-label={ariaLabel}
-                initial={{
-                  opacity: 0,
-                  y: position.placement === "bottom" ? -4 : 4,
-                  scale: 0.98,
-                }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.98 }}
-                transition={{ duration: 0.12 }}
+                initial={popoverMotionProps(position.placement).initial}
+                animate={popoverMotionProps(position.placement).animate}
+                exit={popoverMotionProps(position.placement).exit}
+                transition={popoverMotionProps(position.placement).transition}
                 style={{
                   position: "fixed",
                   left: position.left,
                   top: position.top,
                   bottom: position.bottom,
                   width: 148,
+                  transformOrigin: popoverMotionProps(position.placement).transformOrigin,
                 }}
                 className="z-[70] rounded-xl border border-border bg-popover text-popover-foreground shadow-xl ring-1 ring-black/5 dark:ring-white/10"
               >

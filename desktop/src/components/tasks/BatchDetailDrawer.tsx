@@ -8,6 +8,8 @@ import {
   BellOff,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   ExternalLink,
@@ -26,11 +28,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { OpenBackendButton } from "@/components/OpenBackendButton";
 import { AccountIdentity } from "@/components/PlatformIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FailureSnapshotPanel } from "@/components/tasks/FailureSnapshotPanel";
-import { formatLogMessage, stripAnsi } from "@/lib/logFormat";
+import { formatLogMessage } from "@/lib/logFormat";
+import { MOTION_SPRINGS, MOTION_TRANSITIONS } from "@/lib/motion";
 import {
   CONTENT_TYPE_LABELS,
   PLATFORM_LABELS,
@@ -44,10 +48,9 @@ import {
   type TelemetryStateResponse,
 } from "@/lib/api";
 import {
-  effectivePublishMode,
-  effectiveScheduleStrategy,
-  explainJobError,
+  describeJobDetailText,
   formatBeijingTime,
+  formatBeijingTimestamp,
   formatProgressPhase,
   humanStatusBadge,
   isJobAttention,
@@ -55,10 +58,11 @@ import {
   isJobDismissibleAttention,
   isJobDraftSaved,
   isJobDryRun,
-  scheduleStrategyLabel,
   summarizeBatch,
   type BatchSummary,
 } from "@/components/tasks/taskStatus";
+
+const DRAWER_JOBS_PAGE_SIZE = 20;
 
 export type DrawerFilterTab = "all" | "attention" | "running" | "success";
 
@@ -200,10 +204,16 @@ export function BatchDetailDrawer({
   onDismissBatchAttention?: (batch: PublishBatch) => void;
 }) {
   const [filterTab, setFilterTab] = useState<DrawerFilterTab>(initialFilterTab);
+  const [jobsPage, setJobsPage] = useState(1);
 
   useEffect(() => {
     setFilterTab(initialFilterTab);
+    setJobsPage(1);
   }, [batch?.id, initialFilterTab]);
+
+  useEffect(() => {
+    setJobsPage(1);
+  }, [filterTab]);
 
   useEffect(() => {
     if (!batch || disabledShortcuts) return;
@@ -258,6 +268,14 @@ export function BatchDetailDrawer({
     return [...list].sort((a, b) => jobSortRank(a) - jobSortRank(b));
   }, [batch, filterTab]);
 
+  const jobsTotalPages = Math.max(1, Math.ceil(sortedFilteredJobs.length / DRAWER_JOBS_PAGE_SIZE));
+  const safeJobsPage = Math.min(jobsPage, jobsTotalPages);
+  const pagedFilteredJobs = useMemo(() => {
+    if (sortedFilteredJobs.length <= DRAWER_JOBS_PAGE_SIZE) return sortedFilteredJobs;
+    const start = (safeJobsPage - 1) * DRAWER_JOBS_PAGE_SIZE;
+    return sortedFilteredJobs.slice(start, start + DRAWER_JOBS_PAGE_SIZE);
+  }, [safeJobsPage, sortedFilteredJobs]);
+
   const selectedJob = useMemo(() => {
     if (!batch) return null;
     return batch.jobs.find((j) => j.id === selectedJobId) ?? batch.jobs[0] ?? null;
@@ -280,8 +298,8 @@ export function BatchDetailDrawer({
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
+            exit={{ opacity: 0, transition: MOTION_TRANSITIONS.exit }}
+            transition={MOTION_TRANSITIONS.backdrop}
             onClick={onClose}
             className="absolute inset-0 bg-foreground/20 backdrop-blur-[1px]"
             aria-hidden="true"
@@ -292,8 +310,8 @@ export function BatchDetailDrawer({
             aria-label="批次详情"
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
-            exit={{ x: "100%" }}
-            transition={{ type: "spring", stiffness: 360, damping: 36 }}
+            exit={{ x: "100%", transition: MOTION_TRANSITIONS.exit }}
+            transition={MOTION_SPRINGS.drawer}
             className="relative z-10 flex h-full w-[min(68vw,1120px)] min-w-[min(100vw,640px)] max-w-full flex-col border-l border-border bg-card shadow-2xl max-md:w-full max-md:min-w-0"
           >
             {/* Sticky Header */}
@@ -351,9 +369,9 @@ export function BatchDetailDrawer({
             </div>
 
             {/* Scrollable Body */}
-            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4">
               {/* Summary Card */}
-              <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-border bg-surface-subtle/50 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-border bg-surface-subtle/50 p-3.5">
                 <div className="flex min-w-0 flex-1 items-start gap-3.5">
                   {(() => {
                     const ct = (batch.content_type || "video") as ContentType;
@@ -398,7 +416,7 @@ export function BatchDetailDrawer({
                           </>
                         )}
                         <span>·</span>
-                        <span className="tabular-nums">共 {summary.total} 个账号任务</span>
+                        <span className="tabular-nums">{summary.total} 个账号</span>
                       </div>
                     </div>
 
@@ -550,470 +568,409 @@ export function BatchDetailDrawer({
                 </span>
               </div>
 
-              {/* Spacious Per-Account Detail Table */}
-              <div className="overflow-x-auto rounded-xl border border-border">
-                <table className="w-full min-w-[720px] text-left text-xs">
-                  <thead className="border-b border-border bg-surface-subtle text-[11px] text-muted-foreground">
-                    <tr>
-                      <th className="min-w-[180px] px-3.5 py-2.5 font-medium">账号 / 平台</th>
-                      <th className="min-w-[120px] px-3.5 py-2.5 font-medium">状态</th>
-                      <th className="min-w-[240px] px-3.5 py-2.5 font-medium">进度 / 详细说明</th>
-                      <th className="min-w-[210px] px-3.5 py-2.5 font-medium">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/70">
-                    {sortedFilteredJobs.length === 0 ? (
+              {/* Compact Per-Account Detail Table */}
+              <div className="overflow-hidden rounded-xl border border-border">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[580px] text-left text-xs">
+                    <thead className="border-b border-border bg-surface-subtle text-[11px] text-muted-foreground">
                       <tr>
-                        <td colSpan={4} className="py-10 text-center text-xs text-muted-foreground">
-                          当前筛选条件下暂无账号任务
-                        </td>
+                        <th className="min-w-[160px] px-3 py-2 font-medium">账号 / 平台</th>
+                        <th className="w-[104px] whitespace-nowrap px-3 py-2 font-medium">状态</th>
+                        <th className="min-w-[150px] px-3 py-2 font-medium">进度 / 说明</th>
+                        <th className="w-[1%] whitespace-nowrap px-3 py-2 font-medium">操作</th>
                       </tr>
-                    ) : (
-                      sortedFilteredJobs.map((job) => {
-                        const schedStrategy = effectiveScheduleStrategy(job, batch, policies);
-                        const badge = humanStatusBadge(
-                          job,
-                          batch.scheduled_at,
-                          policies,
-                          batch.content_type,
-                        );
-                        const isMissingFile =
-                          job.status === "failed" &&
-                          Boolean(job.error_detail) &&
-                          /not found|不存在|找不到/i.test(job.error_detail || "");
-                        const creatorUrl = manifest?.platforms?.[job.platform]?.creator_url;
-                        const hasAccount = accounts.some((a) => a.id === job.account_id);
-                        const isPendingDraftPublish =
-                          isJobDraftSaved(job) &&
-                          !Boolean(job.payload?.draft_publish_uncertain) &&
-                          !Boolean(job.payload?.draft_publishing_in_progress);
-                        const hasPrimaryBackendBtn =
-                          hasAccount &&
-                          (job.status === "unknown" ||
-                            (job.status === "success" && !isJobDryRun(job)) ||
-                            isPendingDraftPublish);
-                        const activeRow = selectedJob?.id === job.id;
-                        const isQueuedSched =
-                          job.status === "queued" &&
-                          effectivePublishMode(job, batch.scheduled_at) === "scheduled";
+                    </thead>
+                    <tbody className="divide-y divide-border/70">
+                      {pagedFilteredJobs.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="py-10 text-center text-xs text-muted-foreground">
+                            当前筛选条件下暂无账号任务
+                          </td>
+                        </tr>
+                      ) : (
+                        pagedFilteredJobs.map((job) => {
+                          const badge = humanStatusBadge(
+                            job,
+                            batch.scheduled_at,
+                            policies,
+                            batch.content_type,
+                          );
+                          const isMissingFile =
+                            job.status === "failed" &&
+                            Boolean(job.error_detail) &&
+                            /not found|不存在|找不到/i.test(job.error_detail || "");
+                          const creatorUrl = manifest?.platforms?.[job.platform]?.creator_url;
+                          const hasAccount = accounts.some((a) => a.id === job.account_id);
+                          const isPendingDraftPublish =
+                            isJobDraftSaved(job) &&
+                            !Boolean(job.payload?.draft_publish_uncertain) &&
+                            !Boolean(job.payload?.draft_publishing_in_progress);
+                          const hasPrimaryBackendBtn =
+                            hasAccount &&
+                            (job.status === "unknown" ||
+                              (job.status === "success" && !isJobDryRun(job)) ||
+                              isPendingDraftPublish);
+                          const activeRow = selectedJob?.id === job.id;
 
-                        return (
-                          <tr
-                            key={job.id}
-                            onClick={() => onSelectJobId(job.id)}
-                            className={`cursor-pointer transition-colors ${
-                              activeRow
-                                ? "bg-primary/5 shadow-[inset_3px_0_0_var(--color-primary)]"
-                                : "hover:bg-surface-subtle/50"
-                            }`}
-                          >
-                            <td className="px-3.5 py-3 align-middle">
-                              <AccountIdentity
-                                account={accountById[job.account_id]}
-                                accountId={job.account_id}
-                                platform={job.platform}
-                                displayName={accountNameMap[job.account_id] ?? job.account_id}
-                                size="md"
-                              />
-                            </td>
-                            <td className="px-3.5 py-3 align-middle">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge variant={badge.variant}>{badge.label}</Badge>
-                                {schedStrategy !== null && (
-                                  <span
-                                    title={
-                                      schedStrategy === "platform"
-                                        ? "平台定时：提交后立即上传至平台原生定时排期，平台确认后可关机"
-                                        : "本机定时：保存在本机队列，到点后由本机自动上传（需保持软件运行）"
-                                    }
-                                    className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium leading-none ${
-                                      schedStrategy === "platform"
-                                        ? "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300"
-                                        : "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                                    }`}
-                                  >
-                                    {scheduleStrategyLabel(schedStrategy)}
+                          return (
+                            <tr
+                              key={job.id}
+                              onClick={() => onSelectJobId(job.id)}
+                              className={`group cursor-pointer transition-colors ${
+                                activeRow
+                                  ? "bg-primary/5 shadow-[inset_3px_0_0_var(--color-primary)]"
+                                  : "hover:bg-surface-subtle/50"
+                              }`}
+                            >
+                              <td className="px-3 py-2 align-middle">
+                                <AccountIdentity
+                                  account={accountById[job.account_id]}
+                                  accountId={job.account_id}
+                                  platform={job.platform}
+                                  displayName={accountNameMap[job.account_id] ?? job.account_id}
+                                  size="sm"
+                                />
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2 align-middle">
+                                <Badge variant={badge.variant} title={badge.title}>
+                                  {badge.label}
+                                </Badge>
+                              </td>
+                              <td className="px-3 py-2 align-middle text-xs text-muted-foreground">
+                                {job.status === "running" || job.status === "validating" ? (
+                                  (() => {
+                                    const prog = progressMap?.[job.id];
+                                    const pct = Math.max(
+                                      5,
+                                      Math.min(100, Math.round(prog?.percent ?? 10)),
+                                    );
+                                    const phaseLabel = prog
+                                      ? formatProgressPhase(prog.phase, prog.message)
+                                      : job.status === "validating"
+                                        ? "正在校验发布参数..."
+                                        : "正在启动发布流程...";
+                                    const rawLiveLine = latestJobLogMap?.[job.id];
+                                    const liveLine = rawLiveLine ? formatLogMessage(rawLiveLine) : "";
+                                    return (
+                                      <div className="space-y-1.5">
+                                        <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-foreground">
+                                          <span className="truncate">{phaseLabel}</span>
+                                          <span className="shrink-0 tabular-nums text-emerald-600 dark:text-emerald-400">
+                                            {pct}%
+                                          </span>
+                                        </div>
+                                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                                          <div
+                                            className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                                            style={{ width: `${pct}%` }}
+                                          />
+                                        </div>
+                                        {liveLine && (
+                                          <div
+                                            className="truncate text-[11px] text-muted-foreground"
+                                            title={liveLine}
+                                          >
+                                            {liveLine}
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })()
+                                ) : (
+                                  <span className="tabular-nums">
+                                    {describeJobDetailText(job, batch, policies)}
                                   </span>
                                 )}
-                              </div>
-                            </td>
-                            <td className="px-3.5 py-3 align-middle text-xs text-muted-foreground">
-                              {job.status === "unknown" ? (
-                                "平台可能已收到该稿件，请先查作品列表后再决定是否重发。"
-                              ) : job.status === "waiting_human" ? (
-                                stripAnsi(job.error_detail || "等待扫码或人工安全验证完成...")
-                              ) : job.status === "failed" ? (
-                                explainJobError(job)
-                              ) : job.status === "running" || job.status === "validating" ? (
-                                (() => {
-                                  const prog = progressMap?.[job.id];
-                                  const pct = Math.max(
-                                    5,
-                                    Math.min(100, Math.round(prog?.percent ?? 10)),
-                                  );
-                                  const phaseLabel = prog
-                                    ? formatProgressPhase(prog.phase, prog.message)
-                                    : job.status === "validating"
-                                      ? "正在校验发布参数..."
-                                      : "正在启动发布流程...";
-                                  const rawLiveLine = latestJobLogMap?.[job.id];
-                                  const liveLine = rawLiveLine ? formatLogMessage(rawLiveLine) : "";
-                                  return (
-                                    <div className="space-y-1.5">
-                                      <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-foreground">
-                                        <span className="truncate">{phaseLabel}</span>
-                                        <span className="shrink-0 tabular-nums text-emerald-600 dark:text-emerald-400">
-                                          {pct}%
-                                        </span>
-                                      </div>
-                                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                                        <div
-                                          className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-                                          style={{ width: `${pct}%` }}
-                                        />
-                                      </div>
-                                      {liveLine && (
-                                        <div
-                                          className="truncate text-[11px] text-muted-foreground"
-                                          title={liveLine}
-                                        >
-                                          {liveLine}
-                                        </div>
-                                      )}
-                                    </div>
-                                  );
-                                })()
-                              ) : job.status === "queued" ? (
-                                (() => {
-                                  const dueRaw = String(
-                                    job.payload?.scheduled_at ?? batch.scheduled_at ?? "",
-                                  ).trim();
-                                  if (job.paused) {
-                                    return dueRaw
-                                      ? `已暂停 · 原定 ${formatBeijingTime(dueRaw)}`
-                                      : "已暂停等待手动恢复";
-                                  }
-                                  if (!isQueuedSched) return "排队等待执行...";
-                                  if (schedStrategy === "platform") {
-                                    return dueRaw
-                                      ? `待上传至平台排期 · 计划 ${formatBeijingTime(dueRaw)}`
-                                      : "待上传至平台排期";
-                                  }
-                                  if (schedStrategy === "local") {
-                                    return dueRaw
-                                      ? `本机排队中 · 到点执行 ${formatBeijingTime(dueRaw)}`
-                                      : "本机排队中 · 等待定时发布时间";
-                                  }
-                                  return dueRaw
-                                    ? `排队中 · 定时于 ${formatBeijingTime(dueRaw)}`
-                                    : "排队中 · 等待定时发布时间";
-                                })()
-                              ) : job.error_detail ? (
-                                stripAnsi(job.error_detail)
-                              ) : isJobDryRun(job) ? (
-                                "仅模拟流程，未联网发布"
-                              ) : job.status === "success" &&
-                                effectivePublishMode(job, batch.scheduled_at) === "scheduled" ? (
-                                (() => {
-                                  const dueRaw = String(
-                                    job.payload?.scheduled_at ?? batch.scheduled_at ?? "",
-                                  ).trim();
-                                  if (!dueRaw) {
-                                    return `更新于 ${formatBeijingTime(job.updated_at)}`;
-                                  }
-                                  if (schedStrategy === "platform") {
-                                    return `平台定时于 ${formatBeijingTime(dueRaw)}`;
-                                  }
-                                  if (schedStrategy === "local") {
-                                    return `已按本机计划（${formatBeijingTime(dueRaw)}）执行发布`;
-                                  }
-                                  return `定时于 ${formatBeijingTime(dueRaw)}`;
-                                })()
-                              ) : (
-                                `更新于 ${formatBeijingTime(job.updated_at)}`
-                              )}
-                            </td>
-                            <td
-                              className="px-3.5 py-3 align-middle"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {isMissingFile && (
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={actionBusy}
-                                    onClick={() =>
-                                      onRelinkPick({
-                                        batchId: batch.id,
-                                        jobId: job.id,
-                                        origSha: batch.video_sha256 || "",
-                                        title: String(
-                                          job.payload?.title || batch.title_hint || "未命名稿件",
-                                        ),
-                                      })
-                                    }
-                                  >
-                                    <FolderOpen className="h-3.5 w-3.5" />
-                                    重新选择文件
-                                  </Button>
-                                )}
-                                {job.status === "failed" && job.error_code === "auth_required" && (
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={actionBusy}
-                                    onClick={() => onReloginAndRetry(job)}
-                                  >
-                                    <QrCode className="h-3.5 w-3.5" />
-                                    重新登录并继续
-                                  </Button>
-                                )}
-                                {job.status === "failed" &&
-                                  job.error_code === "user_input" &&
-                                  (job.payload?.publish_mode === "scheduled" ||
-                                    /定时发布/.test(String(job.error_detail || ""))) && (
+                              </td>
+                              <td
+                                className="whitespace-nowrap px-3 py-2 align-middle"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  {isMissingFile && (
                                     <Button
                                       size="sm"
+                                      variant="outline"
+                                      className="h-7 whitespace-nowrap px-2 text-[11px]"
                                       disabled={actionBusy}
                                       onClick={() =>
-                                        onRetryJob(job, { switch_to_immediate: true })
+                                        onRelinkPick({
+                                          batchId: batch.id,
+                                          jobId: job.id,
+                                          origSha: batch.video_sha256 || "",
+                                          title: String(
+                                            job.payload?.title || batch.title_hint || "未命名稿件",
+                                          ),
+                                        })
                                       }
                                     >
-                                      <RefreshCw className="h-3.5 w-3.5" />
-                                      改为立即发布并重投
+                                      <FolderOpen className="h-3.5 w-3.5" />
+                                      重新选择文件
                                     </Button>
                                   )}
-                                {job.status === "failed" &&
-                                  !isMissingFile &&
-                                  job.error_code !== "auth_required" && (
+                                  {job.status === "failed" && job.error_code === "auth_required" && (
                                     <Button
                                       size="sm"
                                       variant="outline"
+                                      className="h-7 whitespace-nowrap px-2 text-[11px]"
                                       disabled={actionBusy}
-                                      onClick={() => onRetryJob(job)}
+                                      onClick={() => onReloginAndRetry(job)}
                                     >
-                                      <RefreshCw className="h-3.5 w-3.5" />
-                                      重新投稿
+                                      <QrCode className="h-3.5 w-3.5" />
+                                      重新登录并继续
                                     </Button>
                                   )}
-                                {job.status === "failed" &&
-                                  job.error_code === "engine_bug" &&
-                                  !isJobDryRun(job) &&
-                                  telemetryState &&
-                                  !telemetryState.settings.share_anonymous_telemetry && (
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={actionBusy}
-                                      onClick={() => onReportTelemetry(job)}
-                                    >
-                                      <Sparkles className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                                      开启共建并上报
-                                    </Button>
-                                  )}
-                                {job.status === "unknown" && (
-                                  <>
-                                    {hasAccount ? (
+                                  {job.status === "failed" &&
+                                    job.error_code === "user_input" &&
+                                    (job.payload?.publish_mode === "scheduled" ||
+                                      /定时发布/.test(String(job.error_detail || ""))) && (
+                                      <Button
+                                        size="sm"
+                                        className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                        disabled={actionBusy}
+                                        onClick={() =>
+                                          onRetryJob(job, { switch_to_immediate: true })
+                                        }
+                                      >
+                                        <RefreshCw className="h-3.5 w-3.5" />
+                                        改为立即发布并重投
+                                      </Button>
+                                    )}
+                                  {job.status === "failed" &&
+                                    !isMissingFile &&
+                                    job.error_code !== "auth_required" && (
                                       <Button
                                         size="sm"
                                         variant="outline"
-                                        disabled={openingBrowserJobId === job.id}
-                                        title="以当前账号登录态打开平台创作后台"
-                                        onClick={() => onOpenAccountBackend(job)}
+                                        className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                        disabled={actionBusy}
+                                        onClick={() => onRetryJob(job)}
                                       >
-                                        打开后台
-                                        {openingBrowserJobId === job.id ? (
-                                          <Loader2 className="h-3 w-3 animate-spin" />
-                                        ) : (
-                                          <ExternalLink className="h-3 w-3" />
-                                        )}
+                                        <RefreshCw className="h-3.5 w-3.5" />
+                                        重新投稿
                                       </Button>
-                                    ) : (
-                                      creatorUrl && (
-                                        <a
-                                          href={creatorUrl}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted"
-                                        >
-                                          打开后台
-                                          <ExternalLink className="h-3 w-3" />
-                                        </a>
-                                      )
                                     )}
-                                  </>
-                                )}
-                                {job.status === "queued" && !isJobDryRun(job) && (
-                                  job.paused ? (
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={actionBusy}
-                                      onClick={() => onResumeJob(job)}
-                                    >
-                                      <Play className="h-3 w-3" />
-                                      继续
-                                    </Button>
-                                  ) : (
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={actionBusy}
-                                      onClick={() => onPauseJob(job)}
-                                    >
-                                      <Pause className="h-3 w-3" />
-                                      暂停
-                                    </Button>
-                                  )
-                                )}
-                                {["queued", "running", "waiting_human"].includes(job.status) &&
-                                  !job.clicked_publish && (
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={actionBusy}
-                                      onClick={() => onCancelJob(job)}
-                                    >
-                                      取消任务
-                                    </Button>
-                                  )}
-                                {job.status === "success" && !isJobDryRun(job) && (
-                                  <>
-                                    {!isPendingDraftPublish &&
-                                      (hasAccount ? (
-                                        <Button
-                                          size="sm"
-                                          variant="outline"
-                                          disabled={openingBrowserJobId === job.id}
-                                          title="以当前账号登录态打开平台创作后台"
+                                  {job.status === "failed" &&
+                                    job.error_code === "engine_bug" &&
+                                    !isJobDryRun(job) &&
+                                    telemetryState &&
+                                    !telemetryState.settings.share_anonymous_telemetry && (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                        disabled={actionBusy}
+                                        onClick={() => onReportTelemetry(job)}
+                                      >
+                                        <Sparkles className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                                        开启共建并上报
+                                      </Button>
+                                    )}
+                                  {job.status === "unknown" && (
+                                    <>
+                                      {hasAccount ? (
+                                        <OpenBackendButton
+                                          loading={openingBrowserJobId === job.id}
+                                          tooltip="打开创作后台"
                                           onClick={() => onOpenAccountBackend(job)}
-                                        >
-                                          打开后台
-                                          {openingBrowserJobId === job.id ? (
-                                            <Loader2 className="h-3 w-3 animate-spin" />
-                                          ) : (
-                                            <ExternalLink className="h-3 w-3" />
-                                          )}
-                                        </Button>
+                                        />
                                       ) : (
                                         creatorUrl && (
-                                          <a
+                                          <OpenBackendButton
                                             href={creatorUrl}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted"
-                                          >
-                                            打开后台
-                                            <ExternalLink className="h-3 w-3" />
-                                          </a>
+                                            tooltip="打开创作后台"
+                                          />
                                         )
-                                      ))}
-                                    {isPendingDraftPublish && (
-                                      <>
-                                        {hasAccount ? (
+                                      )}
+                                    </>
+                                  )}
+                                  {job.status === "queued" && !isJobDryRun(job) && (
+                                    job.paused ? (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                        disabled={actionBusy}
+                                        onClick={() => onResumeJob(job)}
+                                      >
+                                        <Play className="h-3 w-3" />
+                                        继续
+                                      </Button>
+                                    ) : (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                        disabled={actionBusy}
+                                        onClick={() => onPauseJob(job)}
+                                      >
+                                        <Pause className="h-3 w-3" />
+                                        暂停
+                                      </Button>
+                                    )
+                                  )}
+                                  {["queued", "running", "waiting_human"].includes(job.status) &&
+                                    !job.clicked_publish && (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                        disabled={actionBusy}
+                                        onClick={() => onCancelJob(job)}
+                                      >
+                                        取消
+                                      </Button>
+                                    )}
+                                  {job.status === "success" && !isJobDryRun(job) && (
+                                    <>
+                                      {!isPendingDraftPublish &&
+                                        (hasAccount ? (
+                                          <OpenBackendButton
+                                            loading={openingBrowserJobId === job.id}
+                                            tooltip="打开创作后台"
+                                            onClick={() => onOpenAccountBackend(job)}
+                                          />
+                                        ) : (
+                                          creatorUrl && (
+                                            <OpenBackendButton
+                                              href={creatorUrl}
+                                              tooltip="打开创作后台"
+                                            />
+                                          )
+                                        ))}
+                                      {isPendingDraftPublish && (
+                                        <>
+                                          {hasAccount ? (
+                                            <Button
+                                              size="sm"
+                                              variant="outline"
+                                              className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                              disabled={openingBrowserJobId === job.id}
+                                              title="以当前账号登录态打开平台创作后台发布草稿"
+                                              onClick={() => onOpenAccountBackend(job)}
+                                            >
+                                              前往后台发布
+                                              {openingBrowserJobId === job.id ? (
+                                                <Loader2 className="h-3 w-3 animate-spin" />
+                                              ) : (
+                                                <ExternalLink className="h-3 w-3" />
+                                              )}
+                                            </Button>
+                                          ) : (
+                                            creatorUrl && (
+                                              <a
+                                                href={creatorUrl}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-card px-2 text-[11px] font-medium hover:bg-muted"
+                                              >
+                                                前往后台发布
+                                                <ExternalLink className="h-3 w-3" />
+                                              </a>
+                                            )
+                                          )}
                                           <Button
                                             size="sm"
                                             variant="outline"
-                                            disabled={openingBrowserJobId === job.id}
-                                            title="以当前账号登录态打开平台创作后台发布草稿"
-                                            onClick={() => onOpenAccountBackend(job)}
+                                            className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                            disabled={actionBusy}
+                                            onClick={() => onOpenMarkDraft(job)}
                                           >
-                                            前往后台发布
-                                            {openingBrowserJobId === job.id ? (
-                                              <Loader2 className="h-3 w-3 animate-spin" />
-                                            ) : (
-                                              <ExternalLink className="h-3 w-3" />
-                                            )}
+                                            标记已发布
                                           </Button>
-                                        ) : (
-                                          creatorUrl && (
-                                            <a
-                                              href={creatorUrl}
-                                              target="_blank"
-                                              rel="noreferrer"
-                                              className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted"
-                                            >
-                                              前往后台发布
-                                              <ExternalLink className="h-3 w-3" />
-                                            </a>
-                                          )
-                                        )}
-                                        <Button
-                                          size="sm"
-                                          variant="outline"
-                                          disabled={actionBusy}
-                                          onClick={() => onOpenMarkDraft(job)}
-                                        >
-                                          标记已发布
-                                        </Button>
-                                      </>
-                                    )}
-                                    {(job.work_url || job.work_id) &&
-                                      policies?.[job.platform]?.supports_delete && (
-                                        <Button
-                                          size="sm"
-                                          variant="ghost"
-                                          aria-label="删除线上作品"
-                                          className="text-muted-foreground hover:text-rose-600"
-                                          onClick={() => onOpenDeleteWork(job)}
-                                        >
-                                          <Trash2 className="h-3.5 w-3.5" />
-                                        </Button>
+                                        </>
                                       )}
-                                  </>
-                                )}
-                                {isJobDismissibleAttention(job) && onDismissJobAttention && (
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={actionBusy}
-                                    title="忽略此异常提醒，不再计入任务中心角标"
-                                    onClick={() => onDismissJobAttention(job)}
-                                  >
-                                    <BellOff className="h-3.5 w-3.5" />
-                                    忽略
-                                  </Button>
-                                )}
-                                {isJobAttentionDismissed(job) && onRestoreJobAttention && (
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={actionBusy}
-                                    title="恢复异常提醒并重新计入待处理"
-                                    onClick={() => onRestoreJobAttention(job)}
-                                  >
-                                    <Bell className="h-3.5 w-3.5" />
-                                    恢复提醒
-                                  </Button>
-                                )}
-                                {job.status !== "running" &&
-                                  job.status !== "validating" &&
-                                  hasAccount &&
-                                  !hasPrimaryBackendBtn && (
+                                      {(job.work_url || job.work_id) &&
+                                        policies?.[job.platform]?.supports_delete && (
+                                          <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            aria-label="删除线上作品"
+                                            className="h-7 px-2 text-muted-foreground hover:text-rose-600"
+                                            onClick={() => onOpenDeleteWork(job)}
+                                          >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                          </Button>
+                                        )}
+                                    </>
+                                  )}
+                                  {isJobDismissibleAttention(job) && onDismissJobAttention && (
                                     <Button
                                       size="sm"
-                                      variant="outline"
-                                      disabled={openingBrowserJobId === job.id}
-                                      title="以当前账号登录态打开平台创作后台"
-                                      onClick={() => onOpenAccountBackend(job)}
+                                      variant="ghost"
+                                      className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                      disabled={actionBusy}
+                                      title="忽略此异常提醒，不再计入任务中心角标"
+                                      onClick={() => onDismissJobAttention(job)}
                                     >
-                                      打开后台
-                                      {openingBrowserJobId === job.id ? (
-                                        <Loader2 className="h-3 w-3 animate-spin" />
-                                      ) : (
-                                        <ExternalLink className="h-3 w-3" />
-                                      )}
+                                      <BellOff className="h-3.5 w-3.5" />
+                                      忽略
                                     </Button>
                                   )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
+                                  {isJobAttentionDismissed(job) && onRestoreJobAttention && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                      disabled={actionBusy}
+                                      title="恢复异常提醒并重新计入待处理"
+                                      onClick={() => onRestoreJobAttention(job)}
+                                    >
+                                      <Bell className="h-3.5 w-3.5" />
+                                      恢复提醒
+                                    </Button>
+                                  )}
+                                  {job.status !== "running" &&
+                                    job.status !== "validating" &&
+                                    hasAccount &&
+                                    !hasPrimaryBackendBtn && (
+                                      <OpenBackendButton
+                                        loading={openingBrowserJobId === job.id}
+                                        tooltip="打开创作后台"
+                                        onClick={() => onOpenAccountBackend(job)}
+                                      />
+                                    )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                {sortedFilteredJobs.length > DRAWER_JOBS_PAGE_SIZE && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/40 px-3 py-2 text-xs text-muted-foreground">
+                    <span className="tabular-nums">
+                      共 {sortedFilteredJobs.length} 个账号，每页 {DRAWER_JOBS_PAGE_SIZE} 条
+                    </span>
+                    <div className="flex items-center gap-1.5 tabular-nums">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2"
+                        disabled={safeJobsPage <= 1}
+                        onClick={() => setJobsPage((p) => Math.max(1, p - 1))}
+                        aria-label="上一页"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </Button>
+                      <span className="min-w-[56px] text-center text-foreground">
+                        {safeJobsPage} / {jobsTotalPages}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2"
+                        disabled={safeJobsPage >= jobsTotalPages}
+                        onClick={() => setJobsPage((p) => Math.min(jobsTotalPages, p + 1))}
+                        aria-label="下一页"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Collapsible Technical Details */}
@@ -1108,7 +1065,7 @@ export function BatchDetailDrawer({
                               className="rounded border border-border/60 bg-card px-2.5 py-1.5"
                             >
                               <div className="flex justify-between text-[10px] text-muted-foreground">
-                                <span>{formatBeijingTime(entry.ts)}</span>
+                                <span>{formatBeijingTimestamp(entry.ts)}</span>
                                 <span className={`uppercase ${levelClass}`}>{entry.level}</span>
                               </div>
                               <div className="mt-0.5 whitespace-pre-wrap break-words">

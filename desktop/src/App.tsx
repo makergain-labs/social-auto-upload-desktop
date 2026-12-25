@@ -27,29 +27,15 @@ import type { BrandLogoMood } from "@/components/BrandLogo";
 import { SettingsView } from "@/components/SettingsView";
 import { Sidebar, type NavKey } from "@/components/Sidebar";
 import type { UiFontScalePreset } from "@/components/FontScalePopover";
-import { formatLogMessage } from "@/lib/logFormat";
+import { useDaemonSync } from "@/hooks/useDaemonSync";
+import { MOTION_TRANSITIONS } from "@/lib/motion";
+import { getDesktopHost } from "@/lib/runtime";
 import { getVersionStage } from "@/lib/version";
-import { getDesktopBridge, isElectronRuntime, type EmbeddedBrowserTab } from "@/lib/desktopBridge";
 import {
-  mergeLoginSession,
   sauApi,
-  subscribeEvents,
-  type Account,
-  type AccountGroup,
-  type AIProvider,
-  type BrowserListResponse,
-  type EngineManifest,
-  type HealthInfo,
   type LocalDraft,
-  type LoginSessionInfo,
   type MediaFileInfo,
-  type OpenBrowserItem,
-  type PlatformLiveStatusResponse,
-  type PlatformPolicyItem,
   type PublishBatch,
-  type PublishTemplate,
-  type TelemetryStateResponse,
-  type UpdateStateResponse,
 } from "@/lib/api";
 
 const UI_FONT_SCALE_STORAGE_KEY = "sau.uiFontScale";
@@ -76,31 +62,43 @@ export default function App() {
   const [dark, setDark] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [fontScalePreset, setFontScalePreset] = useState<UiFontScalePreset>(readInitialFontScale);
-  const [health, setHealth] = useState<HealthInfo | null>(null);
-  const [browsers, setBrowsers] = useState<BrowserListResponse | null>(null);
-  const [manifest, setManifest] = useState<EngineManifest | null>(null);
-  const [policies, setPolicies] = useState<Record<string, PlatformPolicyItem>>({});
-  const [groups, setGroups] = useState<AccountGroup[]>([]);
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [loginSessions, setLoginSessions] = useState<Record<string, LoginSessionInfo>>({});
-  const [openBrowsers, setOpenBrowsers] = useState<OpenBrowserItem[]>([]);
-  const [embeddedTabs, setEmbeddedTabs] = useState<EmbeddedBrowserTab[]>([]);
-  const [activeEmbeddedTabId, setActiveEmbeddedTabId] = useState<string | null>(null);
-  const [pickerOverlayOpen, setPickerOverlayOpen] = useState(false);
-  const browserHostRef = useRef<HTMLDivElement | null>(null);
-  const electronMode = useMemo(() => isElectronRuntime(), []);
-  const [batches, setBatches] = useState<PublishBatch[]>([]);
-  const [providers, setProviders] = useState<AIProvider[]>([]);
-  const [templates, setTemplates] = useState<PublishTemplate[]>([]);
-  const [drafts, setDrafts] = useState<LocalDraft[]>([]);
-  const [updateState, setUpdateState] = useState<UpdateStateResponse | null>(null);
-  const [telemetryState, setTelemetryState] = useState<TelemetryStateResponse | null>(null);
-  const [platformStatus, setPlatformStatus] = useState<PlatformLiveStatusResponse | null>(null);
-  const [sseConnected, setSseConnected] = useState(false);
-  const [progressMap, setProgressMap] = useState<
-    Record<string, { percent: number; phase: string; message?: string }>
-  >({});
-  const [latestJobLogMap, setLatestJobLogMap] = useState<Record<string, string>>({});
+  const {
+    health,
+    browsers,
+    setBrowsers,
+    manifest,
+    policies,
+    groups,
+    accounts,
+    loginSessions,
+    openBrowsers,
+    batches,
+    providers,
+    templates,
+    drafts,
+    updateState,
+    setUpdateState,
+    telemetryState,
+    setTelemetryState,
+    platformStatus,
+    setPlatformStatus,
+    sseConnected,
+    progressMap,
+    latestJobLogMap,
+    bootError,
+    hydratedRef,
+    seenSuccessIdsRef,
+    pendingRetryJobsRef,
+    refreshAll,
+    refreshTemplates,
+    refreshDrafts,
+    refreshOpenBrowsers,
+    upsertLoginSession,
+    upsertLoginSessions,
+  } = useDaemonSync();
+  const [disclaimerOpen, setDisclaimerOpen] = useState(false);
+  const [disclaimerRequired, setDisclaimerRequired] = useState(false);
+  const [updatePromptOpen, setUpdatePromptOpen] = useState(false);
   const [focusedLogBatchId, setFocusedLogBatchId] = useState<string | null>(null);
   const [focusedLogJobId, setFocusedLogJobId] = useState<string | null>(null);
   const [focusedLogOnlyAttention, setFocusedLogOnlyAttention] = useState(false);
@@ -108,25 +106,14 @@ export default function App() {
   const [composerLaunch, setComposerLaunch] = useState<ComposerLaunch | null>(null);
   const [pendingBatchVideos, setPendingBatchVideos] = useState<MediaFileInfo[] | null>(null);
   const launchSeqRef = useRef(0);
-  const refreshTimerRef = useRef<number | null>(null);
-  const activeEpochRef = useRef<string | null>(null);
-  const retiredEpochsRef = useRef<Set<string>>(new Set());
-  const listReqGenRef = useRef<number>(0);
-  const hydratedRef = useRef(false);
-  const seenSuccessIdsRef = useRef<Set<string>>(new Set());
   const harvestTimerRef = useRef<number | null>(null);
   const [publishBurstKey, setPublishBurstKey] = useState(0);
   const [harvestActive, setHarvestActive] = useState(false);
-  const [bootError, setBootError] = useState<string | null>(null);
-  const [disclaimerOpen, setDisclaimerOpen] = useState(false);
-  const [disclaimerRequired, setDisclaimerRequired] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined);
   const [settingsInitialLogAccountId, setSettingsInitialLogAccountId] = useState<string | null>(null);
   const devDryRunEnabled = useMemo(() => readDevDryRunEnabled(), []);
-  const [updatePromptOpen, setUpdatePromptOpen] = useState(false);
   const [updatePromptBusy, setUpdatePromptBusy] = useState(false);
   const promptedUpdateVersionRef = useRef<string | null>(null);
-  const pendingRetryJobsRef = useRef<Map<string, string>>(new Map());
 
   const openComposer = useCallback((intent: ComposerLaunchInput) => {
     launchSeqRef.current += 1;
@@ -215,7 +202,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    if (getDesktopHost().runtime !== "tauri") return;
     const onDocumentClick = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0) return;
       const target = event.target as Element | null;
@@ -290,65 +277,6 @@ export default function App() {
     setDisclaimerOpen(false);
   };
 
-  const refreshTemplates = useCallback(async () => {
-    try {
-      setTemplates(await sauApi.listTemplates());
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const refreshDrafts = useCallback(async () => {
-    try {
-      setDrafts(await sauApi.listDrafts());
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const refreshOpenBrowsers = useCallback(async () => {
-    const items = await sauApi.listOpenBrowsers();
-    setOpenBrowsers(Array.isArray(items) ? items : []);
-  }, []);
-
-  const upsertLoginSession = useCallback((session: LoginSessionInfo) => {
-    const incomingEpoch = session.daemon_epoch;
-    let epochReplaced = false;
-    if (incomingEpoch) {
-      if (retiredEpochsRef.current.has(incomingEpoch)) {
-        return;
-      }
-      if (activeEpochRef.current && activeEpochRef.current !== incomingEpoch) {
-        retiredEpochsRef.current.add(activeEpochRef.current);
-        epochReplaced = true;
-      }
-      activeEpochRef.current = incomingEpoch;
-    }
-    setLoginSessions((prev) => {
-      const base = epochReplaced ? {} : prev;
-      return {
-        ...base,
-        [session.account_id]: mergeLoginSession(base[session.account_id], session),
-      };
-    });
-    const pendingJobId = pendingRetryJobsRef.current.get(session.account_id);
-    if (pendingJobId) {
-      if (session.status === "succeeded") {
-        pendingRetryJobsRef.current.delete(session.account_id);
-        void sauApi
-          .retryJob(pendingJobId)
-          .catch(() => {})
-          .finally(() => {
-            void refreshAllRef.current?.();
-          });
-      } else if (session.status === "failed" || session.status === "cancelled") {
-        pendingRetryJobsRef.current.delete(session.account_id);
-      }
-    }
-  }, []);
-
-  const refreshAllRef = useRef<(() => Promise<void>) | null>(null);
-
   const handleReloginAndRetry = useCallback(
     async (accountId: string, jobId?: string) => {
       if (jobId) {
@@ -367,215 +295,8 @@ export default function App() {
         }
       }
     },
-    [upsertLoginSession],
+    [pendingRetryJobsRef, upsertLoginSession],
   );
-
-  const upsertLoginSessions = useCallback((list: LoginSessionInfo[], reqGen?: number) => {
-    if (reqGen !== undefined && reqGen < listReqGenRef.current) {
-      return;
-    }
-    const epoch = list.find((item) => Boolean(item.daemon_epoch))?.daemon_epoch;
-    if (epoch) {
-      if (retiredEpochsRef.current.has(epoch)) {
-        return;
-      }
-      if (activeEpochRef.current && activeEpochRef.current !== epoch) {
-        retiredEpochsRef.current.add(activeEpochRef.current);
-      }
-      activeEpochRef.current = epoch;
-    }
-    setLoginSessions((prev) => {
-      // Ignore delayed epoch-less empty lists when we already track an active daemon epoch.
-      if (list.length === 0 && reqGen !== undefined && reqGen < listReqGenRef.current) {
-        return prev;
-      }
-      const next: Record<string, LoginSessionInfo> = {};
-      for (const item of list) {
-        if (item.daemon_epoch && retiredEpochsRef.current.has(item.daemon_epoch)) continue;
-        next[item.account_id] = mergeLoginSession(prev[item.account_id], item);
-      }
-      return next;
-    });
-  }, []);
-
-  const statusReqGenRef = useRef(0);
-  const refreshPlatformStatus = useCallback(async () => {
-    const reqGen = ++statusReqGenRef.current;
-    try {
-      const pstat = await sauApi.getPlatformStatus({ window: "24h" });
-      if (reqGen === statusReqGenRef.current && pstat) {
-        setPlatformStatus(pstat);
-      }
-    } catch {
-      // Community status is strictly best-effort and must never stall local daemon refreshes.
-    }
-  }, []);
-
-  const refreshAll = useCallback(async () => {
-    const listGen = ++listReqGenRef.current;
-    try {
-      const [h, b, m, pol, g, a, bat, p, tpls, dfts, upd, tel, lss, obs] = await Promise.all([
-        sauApi.health(),
-        sauApi.browsers(),
-        sauApi.manifest(),
-        sauApi.getPolicies(),
-        sauApi.listGroups(),
-        sauApi.listAccounts(),
-        sauApi.listBatches(),
-        sauApi.listAIProviders(),
-        sauApi.listTemplates().catch(() => [] as PublishTemplate[]),
-        sauApi.listDrafts().catch(() => [] as LocalDraft[]),
-        sauApi.getUpdateState().catch(() => null),
-        sauApi.getTelemetryState().catch(() => null),
-        sauApi.listLoginSessions().catch(() => null),
-        sauApi.listOpenBrowsers().catch(() => null),
-      ]);
-      if (listGen !== listReqGenRef.current) {
-        return;
-      }
-      setHealth(h);
-      setBrowsers(b);
-      setManifest(m);
-      setPolicies(pol);
-      setGroups(g);
-      setAccounts(a);
-      if (lss !== null) {
-        upsertLoginSessions(lss, listGen);
-      }
-      if (obs !== null) {
-        setOpenBrowsers(Array.isArray(obs) ? obs : []);
-      }
-      setBatches(bat);
-      if (!hydratedRef.current) {
-        const seeded = seenSuccessIdsRef.current;
-        for (const b of bat) {
-          for (const j of b.jobs) {
-            const isDry = Boolean(j.payload?.dry_run) || Boolean(j.work_id?.startsWith("dryrun_"));
-            if (!isDry && j.status === "success") seeded.add(j.id);
-          }
-        }
-        hydratedRef.current = true;
-      }
-      setProviders(p);
-      setTemplates(tpls);
-      setDrafts(dfts);
-      if (upd) setUpdateState(upd);
-      if (tel) setTelemetryState(tel);
-      setBootError(null);
-    } catch (err) {
-      if (listGen === listReqGenRef.current) {
-        setBootError(err instanceof Error ? err.message : String(err));
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    refreshAllRef.current = refreshAll;
-  }, [refreshAll]);
-
-  const scheduleRefreshAll = useCallback(() => {
-    if (refreshTimerRef.current !== null) return;
-    refreshTimerRef.current = window.setTimeout(() => {
-      refreshTimerRef.current = null;
-      void refreshAll();
-    }, 400);
-  }, [refreshAll]);
-
-  useEffect(() => {
-    void refreshAll();
-    void refreshPlatformStatus();
-    const controller = new AbortController();
-    void subscribeEvents(
-      (eventName, data) => {
-        if (eventName === "update_status") {
-          setUpdateState(data as unknown as UpdateStateResponse);
-          return;
-        }
-        if (eventName === "telemetry_settings_updated") {
-          setTelemetryState(data as unknown as TelemetryStateResponse);
-          return;
-        }
-        if (eventName === "platform_status_updated") {
-          setPlatformStatus(data as unknown as PlatformLiveStatusResponse);
-          return;
-        }
-        if (eventName === "account_deleted" && typeof data.id === "string") {
-          const deletedId = data.id;
-          setLoginSessions((prev) => {
-            if (!(deletedId in prev)) return prev;
-            const next = { ...prev };
-            delete next[deletedId];
-            return next;
-          });
-          scheduleRefreshAll();
-          return;
-        }
-        if (eventName === "open_browsers_updated") {
-          setOpenBrowsers(Array.isArray(data.items) ? (data.items as OpenBrowserItem[]) : []);
-          return;
-        }
-        if (eventName === "login_session_updated" && typeof data.account_id === "string") {
-          const session = data as unknown as LoginSessionInfo;
-          upsertLoginSession(session);
-          if (session.status === "succeeded" || session.status === "failed") {
-            scheduleRefreshAll();
-          }
-          return;
-        }
-        if (eventName === "job_progress" && typeof data.job_id === "string") {
-          setProgressMap((prev) => ({
-            ...prev,
-            [data.job_id as string]: {
-              percent: Number(data.percent ?? 0),
-              phase: String(data.phase ?? "running"),
-              message: data.message ? String(data.message) : undefined,
-            },
-          }));
-          return;
-        }
-        if (eventName === "job_log" && typeof data.job_id === "string") {
-          const cleanMsg = formatLogMessage(String(data.message ?? ""));
-          if (cleanMsg && !cleanMsg.startsWith("调用执行引擎：")) {
-            setLatestJobLogMap((prev) => ({
-              ...prev,
-              [data.job_id as string]: cleanMsg,
-            }));
-          }
-          return;
-        }
-        if (eventName === "job_updated" && typeof data.id === "string" && typeof data.batch_id === "string") {
-          const updatedJob = data as unknown as PublishBatch["jobs"][number];
-          if (["success", "failed", "cancelled", "unknown"].includes(updatedJob.status)) {
-            setProgressMap((prev) => {
-              if (!(updatedJob.id in prev)) return prev;
-              const next = { ...prev };
-              delete next[updatedJob.id];
-              return next;
-            });
-          }
-          setBatches((prev) =>
-            prev.map((b) =>
-              b.id === updatedJob.batch_id
-                ? { ...b, jobs: b.jobs.map((j) => (j.id === updatedJob.id ? { ...j, ...updatedJob } : j)) }
-                : b,
-            ),
-          );
-          scheduleRefreshAll();
-          return;
-        }
-        scheduleRefreshAll();
-      },
-      setSseConnected,
-      controller.signal,
-    );
-    return () => {
-      controller.abort();
-      if (refreshTimerRef.current !== null) {
-        window.clearTimeout(refreshTimerRef.current);
-        refreshTimerRef.current = null;
-      }
-    };
-  }, [refreshAll, refreshPlatformStatus, scheduleRefreshAll]);
 
   const attentionCount = useMemo(() => {
     let cnt = 0;
@@ -675,9 +396,6 @@ export default function App() {
 
   const handleSelectNav = useCallback(
     (next: NavKey) => {
-      if (electronMode) {
-        void getDesktopBridge()?.browserTabs.hideAll();
-      }
       if (next === "publish") {
         openComposer({ kind: "new_blank" });
         return;
@@ -687,65 +405,8 @@ export default function App() {
       }
       setNav(next);
     },
-    [electronMode, openComposer, refreshDrafts],
+    [openComposer, refreshDrafts],
   );
-
-  // Sync Electron embedded WebContentsView tab list & active tab
-  useEffect(() => {
-    const bridge = getDesktopBridge();
-    if (!bridge) return;
-    let disposed = false;
-    void bridge.browserTabs
-      .list()
-      .then((state) => {
-        if (disposed || !state) return;
-        setEmbeddedTabs(Array.isArray(state.tabs) ? state.tabs : []);
-        setActiveEmbeddedTabId(state.activeAccountId ?? null);
-      })
-      .catch(() => {});
-    const unsubscribe = bridge.browserTabs.onUpdate((state) => {
-      if (disposed || !state) return;
-      setEmbeddedTabs(Array.isArray(state.tabs) ? state.tabs : []);
-      setActiveEmbeddedTabId(state.activeAccountId ?? null);
-    });
-    return () => {
-      disposed = true;
-      unsubscribe();
-    };
-  }, []);
-
-  // Measure host container and sync exact bounds to native WebContentsView
-  useEffect(() => {
-    const bridge = getDesktopBridge();
-    if (!bridge || !activeEmbeddedTabId) return;
-    const hostEl = browserHostRef.current;
-    if (!hostEl) return;
-    const syncBounds = () => {
-      const rect = hostEl.getBoundingClientRect();
-      void bridge.browserTabs.setBounds({
-        x: Math.round(rect.left),
-        y: Math.round(rect.top),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height),
-      });
-    };
-    syncBounds();
-    const ro = new ResizeObserver(syncBounds);
-    ro.observe(hostEl);
-    window.addEventListener("resize", syncBounds);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", syncBounds);
-    };
-  }, [activeEmbeddedTabId, sidebarCollapsed]);
-
-  // Hide native WebContentsView whenever any React popover/dialog overlay is open
-  useEffect(() => {
-    const bridge = getDesktopBridge();
-    if (!bridge) return;
-    const hidden = pickerOverlayOpen || disclaimerOpen || updatePromptOpen;
-    void bridge.browserTabs.setOverlayHidden(hidden);
-  }, [disclaimerOpen, pickerOverlayOpen, updatePromptOpen]);
 
   return (
     <div className="flex h-screen overflow-hidden bg-background text-foreground">
@@ -786,40 +447,40 @@ export default function App() {
           accounts={accounts}
           onSyncList={refreshOpenBrowsers}
           onNavigateAccounts={() => handleSelectNav("accounts")}
-          embeddedMode={electronMode}
-          embeddedTabs={embeddedTabs}
-          activeEmbeddedTabId={activeEmbeddedTabId}
-          onSelectWorkspace={() => void getDesktopBridge()?.browserTabs.hideAll()}
-          onOverlayChange={setPickerOverlayOpen}
         />
-        {electronMode && activeEmbeddedTabId ? (
-          <div ref={browserHostRef} className="relative flex-1 bg-background" />
-        ) : null}
-        <main
-          className={
-            electronMode && activeEmbeddedTabId
-              ? "hidden"
-              : "bg-studio-canvas relative flex-1 overflow-y-auto px-5 py-5 sm:px-7"
-          }
-        >
+        <main className="bg-studio-canvas relative flex-1 overflow-y-auto px-5 py-5 sm:px-7">
           <div className={nav === "logs" || nav === "accounts" ? "mx-auto max-w-[1440px]" : "mx-auto max-w-6xl"}>
-          {bootError && (
-            <div className="mb-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>连接本机服务失败：{bootError}</span>
-            </div>
-          )}
+          <AnimatePresence initial={false}>
+            {bootError && (
+              <motion.div
+                key="boot-error"
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4, transition: MOTION_TRANSITIONS.exit }}
+                transition={MOTION_TRANSITIONS.disclosure}
+                className="mb-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>连接本机服务失败：{bootError}</span>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-          <BrowserBanner info={browsers} />
+          <BrowserBanner
+            info={browsers}
+            onConfigureBrowser={() => {
+              setSettingsInitialTab("general");
+              setNav("settings");
+            }}
+            onRecheck={refreshAll}
+          />
 
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={nav}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.16, ease: "easeOut" }}
-            >
+          <motion.div
+            key={nav}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={MOTION_TRANSITIONS.page}
+          >
               {nav === "dashboard" && (
                 <DashboardView
                   batches={batches}
@@ -957,6 +618,8 @@ export default function App() {
                   accounts={accounts}
                   batches={batches}
                   providers={providers}
+                  browsers={browsers}
+                  onBrowsersChange={setBrowsers}
                   onRefresh={() => void refreshAll()}
                   updateState={updateState}
                   onUpdateStateChange={setUpdateState}
@@ -971,7 +634,6 @@ export default function App() {
                 />
               )}
             </motion.div>
-          </AnimatePresence>
         </div>
         </main>
       </div>

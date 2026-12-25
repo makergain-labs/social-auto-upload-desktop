@@ -2,6 +2,7 @@ import * as React from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { APPLE_EXIT_EASE, MOTION_SPRINGS, MOTION_TRANSITIONS } from "@/lib/motion";
 
 export function Dialog({
   open,
@@ -101,8 +102,8 @@ export function Dialog({
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
+            exit={{ opacity: 0, transition: MOTION_TRANSITIONS.exit }}
+            transition={MOTION_TRANSITIONS.backdrop}
             onClick={hideCloseButton ? undefined : onClose}
             className="absolute inset-0 bg-foreground/25 backdrop-blur-[2px]"
           />
@@ -111,8 +112,13 @@ export function Dialog({
             tabIndex={-1}
             initial={{ opacity: 0, scale: 0.96, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, y: 6 }}
-            transition={{ type: "spring", stiffness: 420, damping: 32 }}
+            exit={{
+              opacity: 0,
+              scale: 0.97,
+              y: 6,
+              transition: { duration: 0.14, ease: APPLE_EXIT_EASE },
+            }}
+            transition={MOTION_SPRINGS.modal}
             className={`relative z-10 max-h-[90vh] w-full ${maxWidthClass} overflow-y-auto rounded-xl border border-border bg-card p-6 shadow-xl outline-none`}
           >
             <div className="mb-4 flex items-start justify-between gap-4">

@@ -2,6 +2,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { Info } from "lucide-react";
+import { popoverMotionProps } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 interface TooltipPosition {
@@ -55,6 +56,11 @@ export function InfoTooltip({
   const show = React.useCallback(() => {
     clearCloseTimer();
     setOpen(true);
+  }, [clearCloseTimer]);
+
+  const close = React.useCallback(() => {
+    clearCloseTimer();
+    setOpen(false);
   }, [clearCloseTimer]);
 
   const scheduleClose = React.useCallback(() => {
@@ -195,13 +201,15 @@ export function InfoTooltip({
         onClick={(e) => {
           e.stopPropagation();
           e.preventDefault();
-          show();
+          if (open) close();
+          else show();
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.stopPropagation();
             e.preventDefault();
-            show();
+            if (open) close();
+            else show();
           }
         }}
         className={cn(
@@ -215,39 +223,39 @@ export function InfoTooltip({
       {typeof document !== "undefined" &&
         createPortal(
           <AnimatePresence>
-            {open && position && (
-              <motion.div
-                ref={tooltipRef}
-                id={tooltipId}
-                role="tooltip"
-                initial={{
-                  opacity: 0,
-                  y: position.placement === "bottom" ? -4 : 4,
-                  scale: 0.98,
-                }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.98 }}
-                transition={{ duration: 0.12 }}
-                onMouseEnter={show}
-                onMouseLeave={scheduleClose}
-                onClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => e.stopPropagation()}
-                style={{
-                  position: "fixed",
-                  left: position.left,
-                  top: position.top,
-                  bottom: position.bottom,
-                }}
-                className={cn(
-                  "z-[70] rounded-xl border border-border bg-popover p-3.5 text-left text-xs leading-relaxed text-popover-foreground shadow-lg ring-1 ring-black/5 dark:ring-white/10",
-                  widthClassName,
-                  contentClassName,
-                )}
-              >
-                {title && <div className="mb-1.5 font-semibold text-foreground">{title}</div>}
-                {children}
-              </motion.div>
-            )}
+            {open && position && (() => {
+              const pop = popoverMotionProps(position.placement);
+              return (
+                <motion.div
+                  ref={tooltipRef}
+                  id={tooltipId}
+                  role="tooltip"
+                  initial={pop.initial}
+                  animate={pop.animate}
+                  exit={pop.exit}
+                  transition={pop.transition}
+                  onMouseEnter={show}
+                  onMouseLeave={scheduleClose}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  style={{
+                    position: "fixed",
+                    left: position.left,
+                    top: position.top,
+                    bottom: position.bottom,
+                    transformOrigin: pop.transformOrigin,
+                  }}
+                  className={cn(
+                    "z-[70] rounded-xl border border-border bg-popover p-3.5 text-left text-xs leading-relaxed text-popover-foreground shadow-lg ring-1 ring-black/5 dark:ring-white/10",
+                    widthClassName,
+                    contentClassName,
+                  )}
+                >
+                  {title && <div className="mb-1.5 font-semibold text-foreground">{title}</div>}
+                  {children}
+                </motion.div>
+              );
+            })()}
           </AnimatePresence>,
           document.body,
         )}

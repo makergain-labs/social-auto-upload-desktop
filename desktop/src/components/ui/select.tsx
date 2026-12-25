@@ -2,6 +2,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, ChevronDown } from "lucide-react";
+import { MOTION_SPRINGS, popoverMotionProps } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 export interface SelectOption {
@@ -221,7 +222,7 @@ export function Select({
           }
         }}
         className={cn(
-          "inline-flex items-center justify-between gap-2 rounded-md border border-input bg-background text-left text-foreground shadow-2xs transition-colors hover:border-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50",
+          "inline-flex items-center justify-between gap-2 rounded-md border border-input bg-background text-left text-foreground shadow-2xs transition-[border-color,box-shadow,transform] duration-150 ease-[var(--ease-apple)] hover:border-foreground/25 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50",
           SIZE_CLASSES[size],
           open && "border-ring/60 ring-2 ring-ring/20",
           className,
@@ -232,7 +233,7 @@ export function Select({
         </span>
         <ChevronDown
           className={cn(
-            "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+            "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-[var(--ease-apple)]",
             open && "rotate-180",
           )}
         />
@@ -241,70 +242,79 @@ export function Select({
       {typeof document !== "undefined" &&
         createPortal(
           <AnimatePresence>
-            {open && position && (
-              <motion.div
-                ref={menuRef}
-                id={listboxId}
-                role="listbox"
-                aria-label={ariaLabel}
-                initial={{
-                  opacity: 0,
-                  y: position.placement === "bottom" ? -4 : 4,
-                  scale: 0.98,
-                }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.98 }}
-                transition={{ duration: 0.12 }}
-                style={{
-                  position: "fixed",
-                  left: position.left,
-                  minWidth: position.minWidth,
-                  top: position.top,
-                  bottom: position.bottom,
-                  maxHeight: position.maxHeight,
-                }}
-                className={cn(
-                  "z-[70] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-black/5 dark:ring-white/10",
-                  menuClassName,
-                )}
-              >
-                {options.length === 0 ? (
-                  <div className="px-2.5 py-2 text-center text-xs text-muted-foreground">
-                    暂无可选项
-                  </div>
-                ) : (
-                  options.map((opt, idx) => {
-                    const isSelected = opt.value === value;
-                    const isActive = idx === activeIndex;
-                    return (
-                      <button
-                        key={opt.value}
-                        ref={(el) => {
-                          optionRefs.current[idx] = el;
-                        }}
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        disabled={opt.disabled}
-                        onMouseEnter={() => {
-                          if (!opt.disabled) setActiveIndex(idx);
-                        }}
-                        onClick={() => handleSelect(opt)}
-                        className={cn(
-                          "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors",
-                          isActive && !opt.disabled && "bg-accent text-accent-foreground",
-                          isSelected ? "font-medium text-foreground" : "text-popover-foreground",
-                          opt.disabled && "pointer-events-none opacity-45",
-                        )}
-                      >
-                        <span className="truncate">{opt.label}</span>
-                        {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
-                      </button>
-                    );
-                  })
-                )}
-              </motion.div>
-            )}
+            {open && position && (() => {
+              const pop = popoverMotionProps(position.placement);
+              return (
+                <motion.div
+                  ref={menuRef}
+                  id={listboxId}
+                  role="listbox"
+                  aria-label={ariaLabel}
+                  initial={pop.initial}
+                  animate={pop.animate}
+                  exit={pop.exit}
+                  transition={pop.transition}
+                  style={{
+                    position: "fixed",
+                    left: position.left,
+                    minWidth: position.minWidth,
+                    top: position.top,
+                    bottom: position.bottom,
+                    maxHeight: position.maxHeight,
+                    transformOrigin: pop.transformOrigin,
+                  }}
+                  className={cn(
+                    "z-[70] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-black/5 dark:ring-white/10",
+                    menuClassName,
+                  )}
+                >
+                  {options.length === 0 ? (
+                    <div className="px-2.5 py-2 text-center text-xs text-muted-foreground">
+                      暂无可选项
+                    </div>
+                  ) : (
+                    options.map((opt, idx) => {
+                      const isSelected = opt.value === value;
+                      const isActive = idx === activeIndex;
+                      return (
+                        <button
+                          key={opt.value}
+                          ref={(el) => {
+                            optionRefs.current[idx] = el;
+                          }}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          disabled={opt.disabled}
+                          onMouseEnter={() => {
+                            if (!opt.disabled) setActiveIndex(idx);
+                          }}
+                          onClick={() => handleSelect(opt)}
+                          className={cn(
+                            "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors",
+                            isActive && !opt.disabled && "bg-accent text-accent-foreground",
+                            isSelected ? "font-medium text-foreground" : "text-popover-foreground",
+                            opt.disabled && "pointer-events-none opacity-45",
+                          )}
+                        >
+                          <span className="truncate">{opt.label}</span>
+                          {isSelected && (
+                            <motion.span
+                              initial={{ scale: 0.6, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              transition={MOTION_SPRINGS.iconSwap}
+                              className="inline-flex shrink-0"
+                            >
+                              <Check className="h-3.5 w-3.5 text-primary" />
+                            </motion.span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </motion.div>
+              );
+            })()}
           </AnimatePresence>,
           document.body,
         )}

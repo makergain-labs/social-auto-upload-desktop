@@ -148,10 +148,10 @@ export function PlatformHealthOverview({
 
   return (
     <div className="space-y-4">
-      {/* Community 21-Platform Live Health Strip (CodexBar-inspired, read-only) */}
+      {/* Community 23-Platform Live Health Strip (CodexBar-inspired, read-only) */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="font-medium text-foreground">21 平台社区健康度</span>
+          <span className="font-medium text-foreground">23 平台社区健康度</span>
           {platformStatus.offline ? (
             <Badge variant="outline" className="text-[10px]">
               暂未连上状态页

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { motion } from "framer-motion";
+import { MOTION_TRANSITIONS } from "@/lib/motion";
 import {
   ArrowRight,
   CalendarClock,
@@ -19,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { DateTimePicker } from "@/components/ui/date-time-picker";
+import { TabsBar } from "@/components/ui/tabs";
 import { fromLocalParts, toLocalParts } from "@/components/SchedulePicker";
 import {
   CONTENT_TYPE_LABELS,
@@ -67,7 +70,7 @@ function calendarJobBadge(j: AnalyticsCalendarItemJob): {
   ) {
     const dueMs = j.scheduled_at ? new Date(j.scheduled_at).getTime() : Number.NaN;
     if (!Number.isNaN(dueMs) && dueMs > Date.now()) {
-      return { label: "平台已排期", variant: "info" };
+      return { label: "平台已定时", variant: "success" };
     }
   }
   if (j.status === "queued" && j.publish_mode === "scheduled") {
@@ -337,28 +340,23 @@ export function CalendarView({
                 : "按日期汇总本月所有正式发布、排期与需处理异常。"}
             </CardDescription>
           </div>
-          <div className="flex items-center gap-1 rounded-lg border border-border bg-surface-subtle p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setViewMode("month")}
-              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                viewMode === "month" ? "bg-card text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              月历
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("agenda")}
-              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                viewMode === "agenda" ? "bg-card text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              日程列表
-            </button>
-          </div>
+          <TabsBar
+            layoutId="calendar-view-mode"
+            value={viewMode}
+            onChange={(v) => setViewMode(v as "month" | "agenda")}
+            options={[
+              { value: "month", label: "月历" },
+              { value: "agenda", label: "日程列表" },
+            ]}
+          />
         </CardHeader>
         <CardContent className="space-y-4">
+          <motion.div
+            key={viewMode}
+            initial={{ opacity: 0, y: 5 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={MOTION_TRANSITIONS.page}
+          >
           {viewMode === "agenda" ? (
             <div className="space-y-3">
               {calendarDays.filter((d) => d.items.length > 0).length === 0 ? (
@@ -529,12 +527,12 @@ export function CalendarView({
                         {item.jobs.map((j) => {
                           const meta = calendarJobBadge(j);
                           const hm = formatLocalHm(j.scheduled_at);
-                          const stratLabel =
+                          const schedTitle =
                             j.publish_mode === "scheduled"
                               ? j.schedule_strategy === "platform"
-                                ? "平台排期"
-                                : "本机排期，需保持开机"
-                              : "";
+                                ? "平台定时：到点由平台发布，可关闭软件"
+                                : "本机定时：到点自动上传，需保持软件运行"
+                              : undefined;
                           return (
                             <div
                               key={j.id}
@@ -552,10 +550,11 @@ export function CalendarView({
                                   {hm}
                                 </span>
                               )}
-                              {stratLabel && (
-                                <span className="text-[10px] text-muted-foreground">({stratLabel})</span>
-                              )}
-                              <Badge variant={meta.variant} className="px-1.5 py-0 text-[10px]">
+                              <Badge
+                                variant={meta.variant}
+                                title={schedTitle}
+                                className="px-1.5 py-0 text-[10px]"
+                              >
                                 {meta.label}
                               </Badge>
                               {j.status === "waiting_human" && (
@@ -638,6 +637,7 @@ export function CalendarView({
           </div>
             </>
           )}
+          </motion.div>
         </CardContent>
       </Card>
 

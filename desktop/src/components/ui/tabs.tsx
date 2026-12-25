@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { MOTION_SPRINGS } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 export interface TabOption {
@@ -36,15 +37,15 @@ export function TabsBar({
             type="button"
             onClick={() => onChange(opt.value)}
             className={cn(
-              "relative rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+              "relative rounded-md px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.98]",
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
             {active && (
               <motion.span
                 layoutId={layoutId}
-                transition={{ type: "spring", stiffness: 460, damping: 34 }}
-                className="absolute inset-0 rounded-md bg-background shadow-xs border border-border/60"
+                transition={MOTION_SPRINGS.indicator}
+                className="absolute inset-0 rounded-md border border-border/60 bg-background shadow-xs"
               />
             )}
             <span className="relative z-10 inline-flex items-center gap-1.5">

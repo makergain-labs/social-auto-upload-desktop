@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { MOTION_SPRINGS, MOTION_TRANSITIONS } from "@/lib/motion";
 import {
   AlertTriangle,
   ArrowRight,
@@ -145,10 +146,12 @@ export function DashboardView({
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [refreshFeedback, setRefreshFeedback] = useState<"idle" | "done" | "error">("idle");
   const mountedRef = useRef(true);
+  const kpiMountedRef = useRef(false);
   const feedbackTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
+    kpiMountedRef.current = true;
     return () => {
       mountedRef.current = false;
       if (feedbackTimerRef.current !== null) {
@@ -442,85 +445,102 @@ export function DashboardView({
             className="min-w-[82px]"
             onClick={() => void handleManualRefresh()}
           >
-            {refreshing ? (
-              <>
-                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                刷新中
-              </>
-            ) : refreshFeedback === "done" ? (
-              <>
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                已刷新
-              </>
-            ) : refreshFeedback === "error" ? (
-              <>
-                <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-                刷新失败
-              </>
-            ) : (
-              <>
-                <RefreshCw className="h-3.5 w-3.5" />
-                刷新
-              </>
-            )}
+            <motion.span
+              key={refreshing ? "spin" : refreshFeedback}
+              initial={{ opacity: 0.4, scale: 0.85 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={MOTION_SPRINGS.iconSwap}
+              className="inline-flex items-center gap-1.5"
+            >
+              {refreshing ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  刷新中
+                </>
+              ) : refreshFeedback === "done" ? (
+                <>
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                  已刷新
+                </>
+              ) : refreshFeedback === "error" ? (
+                <>
+                  <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                  刷新失败
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  刷新
+                </>
+              )}
+            </motion.span>
           </Button>
         </div>
       </div>
 
       {/* Golden Moment 1: First Real Publish Success Invitation */}
-      {hasRealSuccess &&
-        telemetryState &&
-        !telemetryState.settings.share_anonymous_telemetry &&
-        !inviteDismissed && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-100">
-            <div className="flex min-w-0 flex-1 items-start gap-2.5">
-              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <div className="leading-relaxed">
-                <strong className="font-semibold">恭喜完成正式投稿！</strong>
-                开启匿名成功率统计，帮助大家及时发现平台异常，同时解锁 3 套专属文章排版主题。
+      <AnimatePresence initial={false}>
+        {hasRealSuccess &&
+          telemetryState &&
+          !telemetryState.settings.share_anonymous_telemetry &&
+          !inviteDismissed && (
+            <motion.div
+              key="telemetry-invite"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6, transition: MOTION_TRANSITIONS.exit }}
+              transition={MOTION_TRANSITIONS.disclosure}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-100"
+            >
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <div className="leading-relaxed">
+                  <strong className="font-semibold">恭喜完成正式投稿！</strong>
+                  开启匿名成功率统计，帮助大家及时发现平台异常，同时解锁 3 套专属文章排版主题。
+                </div>
               </div>
-            </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                disabled={telemetryBusy}
-                onClick={async () => {
-                  setTelemetryBusy(true);
-                  try {
-                    const next = await sauApi.saveTelemetrySettings({
-                      share_anonymous_telemetry: true,
-                    });
-                    onTelemetryStateChange?.(next);
-                  } finally {
-                    setTelemetryBusy(false);
-                  }
-                }}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                立即开启共建
-              </Button>
-              {onOpenSettings && (
-                <Button variant="outline" size="sm" onClick={onOpenSettings}>
-                  前往设置
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  disabled={telemetryBusy}
+                  onClick={async () => {
+                    setTelemetryBusy(true);
+                    try {
+                      const next = await sauApi.saveTelemetrySettings({
+                        share_anonymous_telemetry: true,
+                      });
+                      onTelemetryStateChange?.(next);
+                    } finally {
+                      setTelemetryBusy(false);
+                    }
+                  }}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  立即开启共建
                 </Button>
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setInviteDismissed(true);
-                  try {
-                    localStorage.setItem(TELEMETRY_INVITE_DISMISSED_KEY, "1");
-                  } catch {
-                    // ignore
-                  }
-                }}
-              >
-                暂不提醒
-              </Button>
-            </div>
-          </div>
-        )}
+                {onOpenSettings && (
+                  <Button variant="outline" size="sm" onClick={onOpenSettings}>
+                    前往设置
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setInviteDismissed(true);
+                    try {
+                      localStorage.setItem(TELEMETRY_INVITE_DISMISSED_KEY, "1");
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                >
+                  暂不提醒
+                </Button>
+              </div>
+            </motion.div>
+          )}
+      </AnimatePresence>
 
       {/* Milestone Thank-You Strip */}
       {telemetryState?.settings.share_anonymous_telemetry && (() => {
@@ -534,7 +554,7 @@ export function DashboardView({
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <span>
-                感谢你累计匿名守护 21 平台 <strong className="tabular-nums">{totalContrib}</strong> 次！你的信号正在帮助社区第一时间发现平台改版。
+                感谢你累计匿名守护 23 平台 <strong className="tabular-nums">{totalContrib}</strong> 次！你的信号正在帮助社区第一时间发现平台改版。
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -770,10 +790,10 @@ export function DashboardView({
               <CardDescription>{metric.label}</CardDescription>
               <CardTitle className="text-2xl font-semibold tabular-nums tracking-tight sm:text-3xl">
                 <motion.span
-                  key={refreshSeq}
-                  initial={refreshSeq > 0 ? { opacity: 0.4, y: 4 } : false}
+                  key={`${metricMode}-${groupFilter}-${contentFilter}-${refreshSeq}-${metric.value}`}
+                  initial={kpiMountedRef.current ? { opacity: 0.45, y: 4 } : false}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.22, ease: "easeOut" }}
+                  transition={MOTION_TRANSITIONS.number}
                   className="inline-block"
                 >
                   {metric.value}
@@ -819,67 +839,79 @@ export function DashboardView({
               ]}
             />
             <div className="inline-flex rounded-lg border border-border bg-muted/60 p-0.5 text-xs">
-              {TREND_RANGES.map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => setTrendRange(opt.key)}
-                  className={`rounded-md px-2.5 py-1 transition-colors ${
-                    trendRange === opt.key
-                      ? "bg-background font-medium text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+              {TREND_RANGES.map((opt) => {
+                const active = trendRange === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setTrendRange(opt.key)}
+                    className={`relative rounded-md px-2.5 py-1 transition-colors active:scale-[0.97] ${
+                      active
+                        ? "font-medium text-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="dashboard-trend-range"
+                        transition={MOTION_SPRINGS.indicator}
+                        className="absolute inset-0 rounded-md bg-background shadow-2xs"
+                      />
+                    )}
+                    <span className="relative z-10">{opt.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </CardHeader>
 
         <CardContent className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setGroupFilter("all")}
-                className={`rounded-full border px-2.5 py-0.5 ${
-                  groupFilter === "all"
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border bg-card text-muted-foreground"
-                }`}
-              >
-                全部分组
-              </button>
-              {groups.map((g) => (
+            {groups.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
-                  key={g.id}
                   type="button"
-                  onClick={() => setGroupFilter(g.id)}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 ${
-                    groupFilter === g.id
+                  onClick={() => setGroupFilter("all")}
+                  className={`rounded-full border px-2.5 py-0.5 transition-colors active:scale-[0.97] ${
+                    groupFilter === "all"
                       ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-card text-muted-foreground"
+                      : "border-border bg-card text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: groupFilter === g.id ? "currentColor" : getGroupColor(g.id) }}
-                  />
-                  {g.name}
+                  全部分组
                 </button>
-              ))}
-            </div>
+                {groups.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setGroupFilter(g.id)}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 transition-colors active:scale-[0.97] ${
+                      groupFilter === g.id
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: groupFilter === g.id ? "currentColor" : getGroupColor(g.id) }}
+                    />
+                    {g.name}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-1">
               {(["all", "video", "image_note", "article", "audio"] as const).map((ct) => (
                 <button
                   key={ct}
                   type="button"
                   onClick={() => setContentFilter(ct)}
-                  className={`rounded border px-2 py-0.5 ${
+                  className={`rounded border px-2 py-0.5 transition-colors active:scale-[0.97] ${
                     contentFilter === ct
-                      ? "border-foreground/40 bg-secondary font-medium"
-                      : "border-border text-muted-foreground"
+                      ? "border-foreground/40 bg-secondary font-medium text-foreground"
+                      : "border-border text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   {ct === "all" ? "全部" : CONTENT_TYPE_LABELS[ct]}
@@ -936,9 +968,38 @@ export function DashboardView({
                   className={s.key === "total" ? "text-foreground" : undefined}
                   initial={{ pathLength: 0, opacity: 0.4 }}
                   animate={{ pathLength: 1, opacity: 1 }}
-                  transition={{ duration: 0.5, ease: "easeOut" }}
+                  transition={MOTION_TRANSITIONS.chartLine}
                 />
               ))}
+              {hoveredIdx !== null && trend[hoveredIdx] && (
+                <g className="pointer-events-none">
+                  <line
+                    x1={xPos(hoveredIdx)}
+                    y1={padT}
+                    x2={xPos(hoveredIdx)}
+                    y2={padT + innerH}
+                    stroke="currentColor"
+                    strokeOpacity="0.18"
+                    strokeDasharray="3 3"
+                  />
+                  {seriesList.map((s) => {
+                    const val = s.values[hoveredIdx];
+                    if (typeof val !== "number") return null;
+                    return (
+                      <circle
+                        key={`dot-${s.key}`}
+                        cx={xPos(hoveredIdx)}
+                        cy={yPos(val)}
+                        r={3.5}
+                        fill="var(--card)"
+                        stroke={s.key === "total" ? "currentColor" : s.color}
+                        strokeWidth={2}
+                        className={s.key === "total" ? "text-foreground" : undefined}
+                      />
+                    );
+                  })}
+                </g>
+              )}
               {trend.map((pt, i) => {
                 const step = trend.length <= 14 ? 1 : Math.ceil(trend.length / 8);
                 if (i !== 0 && i !== trend.length - 1 && i % step !== 0) return null;
@@ -963,60 +1024,76 @@ export function DashboardView({
                 );
               })}
             </svg>
-            {hoveredPoint && hoveredIdx !== null && (
-              <div
-                className="pointer-events-none absolute top-2 z-20 min-w-[160px] rounded-lg border border-border bg-card/95 px-3 py-2 text-[11px] shadow-md backdrop-blur-sm"
-                style={{
-                  left: hoveredIdx > trend.length * 0.65 ? undefined : `${Math.min(82, ((hoveredIdx + 0.5) / Math.max(1, trend.length)) * 100)}%`,
-                  right: hoveredIdx > trend.length * 0.65 ? "16px" : undefined,
-                }}
-              >
-                <div className="font-medium text-foreground">{hoveredPoint.range_label ?? hoveredPoint.date}</div>
-                <div className="mt-1 flex justify-between gap-4 text-muted-foreground">
-                  <span>正式作品</span>
-                  <span className="font-medium tabular-nums text-foreground">{hoveredPoint.total_works}</span>
-                </div>
-                <div className="flex justify-between gap-4 text-muted-foreground">
-                  <span>平台分发</span>
-                  <span className="font-medium tabular-nums text-foreground">{hoveredPoint.total_jobs}</span>
-                </div>
-              </div>
-            )}
+            <AnimatePresence>
+              {hoveredPoint && hoveredIdx !== null && (
+                <motion.div
+                  key="chart-tooltip"
+                  initial={{ opacity: 0, scale: 0.96, y: 2 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.96, transition: MOTION_TRANSITIONS.exit }}
+                  transition={MOTION_TRANSITIONS.popover}
+                  className="pointer-events-none absolute top-2 z-20 min-w-[160px] rounded-lg border border-border bg-card/95 px-3 py-2 text-[11px] shadow-md backdrop-blur-sm"
+                  style={{
+                    left: hoveredIdx > trend.length * 0.65 ? undefined : `${Math.min(82, ((hoveredIdx + 0.5) / Math.max(1, trend.length)) * 100)}%`,
+                    right: hoveredIdx > trend.length * 0.65 ? "16px" : undefined,
+                  }}
+                >
+                  <div className="font-medium text-foreground">{hoveredPoint.range_label ?? hoveredPoint.date}</div>
+                  <div className="mt-1 flex justify-between gap-4 text-muted-foreground">
+                    <span>正式作品</span>
+                    <span className="font-medium tabular-nums text-foreground">{hoveredPoint.total_works}</span>
+                  </div>
+                  <div className="flex justify-between gap-4 text-muted-foreground">
+                    <span>平台分发</span>
+                    <span className="font-medium tabular-nums text-foreground">{hoveredPoint.total_jobs}</span>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </CardContent>
       </Card>
       {/* Lightweight dismissible AI connect tip */}
-      {onOpenAiSettings && !aiGuideDismissed && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/80 px-4 py-2.5 text-xs text-muted-foreground">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" />
-            <span>
-              支持通过 <strong className="font-medium text-foreground">MCP / CLI</strong> 接入 Codex、Claude Code、Cursor 等外部 AI 助手，用自然语言批量发片。
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Button variant="outline" size="sm" onClick={onOpenAiSettings}>
-              查看接入指南
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Button>
-            <button
-              type="button"
-              aria-label="关闭 AI 接入提示"
-              onClick={() => {
-                setAiGuideDismissed(true);
-                try {
-                  localStorage.setItem(AI_CONNECT_GUIDE_DISMISSED_KEY, "1");
-                } catch {
-                  // ignore
-                }
-              }}
-              className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {onOpenAiSettings && !aiGuideDismissed && (
+          <motion.div
+            key="ai-connect-guide"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 4, transition: MOTION_TRANSITIONS.exit }}
+            transition={MOTION_TRANSITIONS.disclosure}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/80 px-4 py-2.5 text-xs text-muted-foreground"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" />
+              <span>
+                支持通过 <strong className="font-medium text-foreground">MCP / CLI</strong> 接入 Codex、Claude Code、Cursor 等外部 AI 助手，用自然语言批量发片。
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button variant="outline" size="sm" onClick={onOpenAiSettings}>
+                查看接入指南
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+              <button
+                type="button"
+                aria-label="关闭 AI 接入提示"
+                onClick={() => {
+                  setAiGuideDismissed(true);
+                  try {
+                    localStorage.setItem(AI_CONNECT_GUIDE_DISMISSED_KEY, "1");
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
       </div>
     </div>
   );

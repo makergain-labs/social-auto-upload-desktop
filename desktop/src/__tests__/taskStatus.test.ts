@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  describeJobDetailText,
+  formatBeijingTime,
+  formatBeijingTimestamp,
+  humanStatusBadge,
+} from "@/components/tasks/taskStatus";
+import type { PublishJob } from "@/lib/api";
+
+function makeJob(overrides: Partial<PublishJob> = {}): PublishJob {
+  return {
+    id: "job_test_1",
+    batch_id: "batch_test_1",
+    account_id: "acc_1",
+    platform: "douyin",
+    status: "queued",
+    idempotency_key: "idem_1",
+    payload: {},
+    error_code: null,
+    error_detail: null,
+    clicked_publish: false,
+    paused: false,
+    work_id: null,
+    work_url: null,
+    lease_until: null,
+    created_at: "2026-12-26T01:00:00Z",
+    updated_at: "2026-12-26T02:05:33Z",
+    ...overrides,
+  };
+}
+
+test("formatBeijingTime omits seconds and formats midnight as 00:00", () => {
+  assert.equal(formatBeijingTime("2026-12-28T01:00:45Z"), "2026/12/28 09:00");
+  assert.equal(formatBeijingTime("2026-12-27T16:00:00Z"), "2026/12/28 00:00");
+  assert.equal(formatBeijingTime(""), "");
+  assert.equal(formatBeijingTime("not-a-date"), "not-a-date");
+});
+
+test("formatBeijingTimestamp preserves seconds for technical logs", () => {
+  assert.equal(formatBeijingTimestamp("2026-12-28T01:00:45Z"), "2026/12/28 09:00:45");
+  assert.equal(formatBeijingTimestamp("2026-12-27T16:00:09Z"), "2026/12/28 00:00:09");
+  assert.equal(formatBeijingTimestamp(null), "");
+});
+
+test("humanStatusBadge and describeJobDetailText avoid redundant scheduled copy", () => {
+  const scheduledAt = "2026-12-28T01:00:00Z"; // 2026/12/28 09:00 CST
+
+  const platformDone = makeJob({
+    status: "success",
+    payload: {
+      publish_mode: "scheduled",
+      schedule_strategy: "platform",
+      scheduled_at: scheduledAt,
+      verification_status: "scheduled",
+    },
+  });
+  assert.equal(humanStatusBadge(platformDone, scheduledAt).label, "平台已定时");
+  assert.equal(
+    describeJobDetailText(platformDone, { scheduled_at: scheduledAt, content_type: "video" }),
+    "2026/12/28 09:00 发布",
+  );
+
+  const localQueued = makeJob({
+    status: "queued",
+    payload: {
+      publish_mode: "scheduled",
+      schedule_strategy: "local",
+      scheduled_at: scheduledAt,
+    },
+  });
+  assert.equal(humanStatusBadge(localQueued, scheduledAt).label, "本机待执行");
+  assert.equal(
+    describeJobDetailText(localQueued, { scheduled_at: scheduledAt, content_type: "video" }),
+    "2026/12/28 09:00 自动发布",
+  );
+
+  const platformQueued = makeJob({
+    status: "queued",
+    payload: {
+      publish_mode: "scheduled",
+      schedule_strategy: "platform",
+      scheduled_at: scheduledAt,
+    },
+  });
+  assert.equal(humanStatusBadge(platformQueued, scheduledAt).label, "待上传排期");
+  assert.equal(
+    describeJobDetailText(platformQueued, { scheduled_at: scheduledAt, content_type: "video" }),
+    "计划 2026/12/28 09:00",
+  );
+
+  const pausedSched = makeJob({
+    status: "queued",
+    paused: true,
+    payload: {
+      publish_mode: "scheduled",
+      schedule_strategy: "local",
+      scheduled_at: scheduledAt,
+    },
+  });
+  assert.equal(humanStatusBadge(pausedSched, scheduledAt).label, "已暂停");
+  assert.equal(
+    describeJobDetailText(pausedSched, { scheduled_at: scheduledAt, content_type: "video" }),
+    "原定 2026/12/28 09:00",
+  );
+
+  const immediateQueued = makeJob({
+    status: "queued",
+    payload: { publish_mode: "automatic" },
+  });
+  assert.equal(humanStatusBadge(immediateQueued).label, "排队中");
+  assert.equal(describeJobDetailText(immediateQueued), "等待执行");
+
+  const immediateSuccess = makeJob({
+    status: "success",
+    payload: { publish_mode: "automatic" },
+    updated_at: "2026-12-26T02:05:33Z", // 2026/12/26 10:05 CST
+  });
+  assert.equal(humanStatusBadge(immediateSuccess).label, "投稿成功");
+  assert.equal(describeJobDetailText(immediateSuccess), "完成于 2026/12/26 10:05");
+
+  const localSuccess = makeJob({
+    status: "success",
+    payload: {
+      publish_mode: "scheduled",
+      schedule_strategy: "local",
+      scheduled_at: scheduledAt,
+    },
+  });
+  assert.equal(humanStatusBadge(localSuccess, scheduledAt).label, "投稿成功");
+  assert.equal(
+    describeJobDetailText(localSuccess, { scheduled_at: scheduledAt, content_type: "video" }),
+    "2026/12/28 09:00 本机定时发布",
+  );
+});

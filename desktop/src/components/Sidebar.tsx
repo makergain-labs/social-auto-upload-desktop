@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { MOTION_SPRINGS } from "@/lib/motion";
 import {
   FileEdit,
   Home,
@@ -122,7 +123,7 @@ export function Sidebar({
           {isActive && (
             <motion.span
               layoutId="sidebar-active-pill"
-              transition={{ type: "spring", stiffness: 450, damping: 34 }}
+              transition={MOTION_SPRINGS.indicator}
               className="pointer-events-none absolute inset-0 rounded-lg border border-border bg-card shadow-2xs"
             />
           )}
@@ -147,9 +148,17 @@ export function Sidebar({
             }}
             title={`查看 ${attentionCount} 个待处理异常任务`}
             aria-label={`查看 ${attentionCount} 个待处理异常任务`}
-            className="relative z-10 shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums leading-none text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
+            className="relative z-10 shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums leading-none text-amber-700 transition-colors hover:bg-amber-500/25 active:scale-95 dark:text-amber-300"
           >
-            {attentionCount}
+            <motion.span
+              key={attentionCount}
+              initial={{ scale: 0.8, opacity: 0.6 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={MOTION_SPRINGS.iconSwap}
+              className="inline-block"
+            >
+              {attentionCount}
+            </motion.span>
           </button>
         </div>
       );
@@ -179,7 +188,7 @@ export function Sidebar({
         {isActive && (
           <motion.span
             layoutId="sidebar-active-pill"
-            transition={{ type: "spring", stiffness: 450, damping: 34 }}
+            transition={MOTION_SPRINGS.indicator}
             className="pointer-events-none absolute inset-0 rounded-lg border border-border bg-card shadow-2xs"
           />
         )}
@@ -227,7 +236,7 @@ export function Sidebar({
   return (
     <aside
       className={cn(
-        "sticky top-0 z-30 flex h-screen shrink-0 flex-col border-r border-border bg-surface-subtle/75 py-4 backdrop-blur-sm transition-all duration-200",
+        "sticky top-0 z-30 flex h-screen shrink-0 flex-col border-r border-border bg-surface-subtle/75 py-4 backdrop-blur-sm transition-[width,padding] duration-200 ease-[var(--ease-apple)]",
         collapsed ? "w-[68px] px-2" : "w-56 px-3",
       )}
     >
@@ -316,7 +325,7 @@ export function Sidebar({
           aria-label="新建投稿"
           aria-current={active === "publish" ? "page" : undefined}
           className={cn(
-            "flex h-9 items-center justify-center gap-2 rounded-lg bg-primary text-sm font-medium text-primary-foreground shadow-xs transition-all hover:bg-primary/90",
+            "flex h-9 items-center justify-center gap-2 rounded-lg bg-primary text-sm font-medium text-primary-foreground shadow-xs transition-[transform,background-color,box-shadow] duration-150 ease-[var(--ease-apple)] hover:bg-primary/90 active:scale-[0.98]",
             collapsed ? "w-9" : "w-full px-3",
             active === "publish" && "ring-2 ring-primary/30 ring-offset-1 ring-offset-background",
           )}
@@ -331,7 +340,7 @@ export function Sidebar({
           aria-label="批量投稿"
           aria-current={active === "batch" ? "page" : undefined}
           className={cn(
-            "flex h-9 items-center justify-center gap-2 rounded-lg border text-sm font-medium transition-colors",
+            "flex h-9 items-center justify-center gap-2 rounded-lg border text-sm font-medium transition-[transform,background-color,border-color,color] duration-150 ease-[var(--ease-apple)] active:scale-[0.98]",
             collapsed ? "w-9" : "w-full px-3",
             active === "batch"
               ? "border-primary/60 bg-primary/8 font-semibold text-foreground shadow-2xs"
@@ -377,7 +386,7 @@ export function Sidebar({
                   key={dark ? "sun" : "moon"}
                   initial={{ rotate: -45, opacity: 0, scale: 0.8 }}
                   animate={{ rotate: 0, opacity: 1, scale: 1 }}
-                  transition={{ type: "spring", stiffness: 400, damping: 22 }}
+                  transition={MOTION_SPRINGS.iconSwap}
                   className="flex items-center justify-center"
                 >
                   {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
@@ -431,7 +440,7 @@ export function Sidebar({
                 key={dark ? "sun" : "moon"}
                 initial={{ rotate: -45, opacity: 0, scale: 0.8 }}
                 animate={{ rotate: 0, opacity: 1, scale: 1 }}
-                transition={{ type: "spring", stiffness: 400, damping: 22 }}
+                transition={MOTION_SPRINGS.iconSwap}
                 className="flex items-center justify-center"
               >
                 {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}

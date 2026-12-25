@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { MOTION_TRANSITIONS } from "@/lib/motion";
 import { AlertTriangle, Check, ChevronDown, ExternalLink, KeyRound, Loader2, QrCode, X } from "lucide-react";
 import {
   OfficialApiGuideBody,
@@ -1260,15 +1261,16 @@ export function AddAccountDialog({
           >
             <span>高级设置（独立代理与备注）</span>
             <ChevronDown
-              className={`h-3.5 w-3.5 transition-transform ${showAdvanced ? "rotate-180" : ""}`}
+              className={`h-3.5 w-3.5 transition-transform duration-150 ease-[var(--ease-apple)] ${showAdvanced ? "rotate-180" : ""}`}
             />
           </button>
-          <AnimatePresence>
+          <AnimatePresence initial={false}>
             {showAdvanced && (
               <motion.div
                 initial={{ height: 0, opacity: 0 }}
                 animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
+                exit={{ height: 0, opacity: 0, transition: MOTION_TRANSITIONS.exit }}
+                transition={MOTION_TRANSITIONS.disclosure}
                 className="overflow-hidden"
               >
                 <div className="space-y-3 pb-1 pt-3">

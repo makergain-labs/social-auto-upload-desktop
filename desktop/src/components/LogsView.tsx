@@ -1,4 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { MOTION_SPRINGS, MOTION_TRANSITIONS } from "@/lib/motion";
 import {
   BellOff,
   CalendarClock,
@@ -25,6 +27,7 @@ import {
   DATE_BUCKET_LABELS,
   DATE_BUCKET_ORDER,
   formatBeijingTime,
+  formatBeijingTimestamp,
   formatCompactBeijingTime,
   formatProgressPhase,
   getDateBucket,
@@ -618,7 +621,7 @@ export function LogsView({
     const text = visibleLogs
       .map(
         (entry) =>
-          `[${formatBeijingTime(entry.ts)}] [${entry.level.toUpperCase()}] ${formatLogMessage(entry.message)}`,
+          `[${formatBeijingTimestamp(entry.ts)}] [${entry.level.toUpperCase()}] ${formatLogMessage(entry.message)}`,
       )
       .join("\n");
     await navigator.clipboard.writeText(text || "暂无日志");
@@ -1089,19 +1092,28 @@ export function LogsView({
         />
       ) : (
         <>
-          {notice && (
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-2.5 text-xs text-foreground">
-              <span>{notice}</span>
-              <button
-                type="button"
-                aria-label="关闭提示"
-                onClick={() => setNotice(null)}
-                className="text-muted-foreground hover:text-foreground"
+          <AnimatePresence initial={false}>
+            {notice && (
+              <motion.div
+                key="logs-notice"
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4, transition: MOTION_TRANSITIONS.exit }}
+                transition={MOTION_TRANSITIONS.disclosure}
+                className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-2.5 text-xs text-foreground"
               >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
+                <span>{notice}</span>
+                <button
+                  type="button"
+                  aria-label="关闭提示"
+                  onClick={() => setNotice(null)}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Top Single-Row Live Status Strip */}
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5">
@@ -1155,7 +1167,7 @@ export function LogsView({
                         key={pill.key}
                         type="button"
                         onClick={() => setLiveFilter((curr) => (curr === pill.key ? null : pill.key))}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums transition-all ${pill.tone} ${
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums transition-[opacity,box-shadow,transform] duration-150 ease-[var(--ease-apple)] active:scale-[0.97] ${pill.tone} ${
                           active ? "ring-2 ring-ring" : "hover:opacity-90"
                         }`}
                       >
@@ -1218,7 +1230,9 @@ export function LogsView({
                       </span>
                     )}
                     {active && (
-                      <span
+                      <motion.span
+                        layoutId="logs-phase-underline"
+                        transition={MOTION_SPRINGS.indicator}
                         className={`absolute bottom-0 left-2 right-2 h-0.5 rounded-full ${
                           isAtt ? "bg-amber-500" : "bg-primary"
                         }`}
@@ -1668,8 +1682,10 @@ export function LogsView({
                                       <>
                                         <div className="h-1.5 w-full max-w-[160px] overflow-hidden rounded-full bg-muted">
                                           <div
-                                            className="h-full rounded-full bg-sky-500 transition-all duration-300"
-                                            style={{ width: `${pct}%` }}
+                                            className="h-full w-full origin-left rounded-full bg-sky-500 transition-transform duration-300 ease-[var(--ease-apple)]"
+                                            style={{
+                                              transform: `scaleX(${Math.max(0, Math.min(100, pct)) / 100})`,
+                                            }}
                                           />
                                         </div>
                                         <div className="truncate text-[11px] tabular-nums text-muted-foreground">
@@ -1732,7 +1748,7 @@ export function LogsView({
                                 ) : s.ok > 0 && s.ok === s.total ? (
                                   <div className="space-y-0.5">
                                     <div className="flex items-center gap-1.5 text-xs font-medium tabular-nums text-emerald-700 dark:text-emerald-400">
-                                      <span>{s.scheduledDone === s.total ? "已定时提交" : "全部成功"}</span>
+                                      <span>{s.scheduledDone === s.total ? "已定时" : "全部成功"}</span>
                                       <span className="font-normal text-muted-foreground">
                                         {s.ok}/{s.total}
                                       </span>
@@ -1806,46 +1822,48 @@ export function LogsView({
               <span className="tabular-nums">
                 共 {filteredBatches.length} 个批次 · {totalFilteredJobs} 个子任务
               </span>
-              <div className="flex flex-wrap items-center gap-2 tabular-nums">
-                <div className="flex items-center gap-1.5">
-                  <span>每页</span>
-                  <Select
-                    size="xs"
-                    aria-label="每页条数"
-                    value={String(pageSize)}
-                    onChange={(v) => setPageSize(Number(v))}
-                    className="w-[74px]"
-                    options={[
-                      { value: "20", label: "20 条" },
-                      { value: "50", label: "50 条" },
-                      { value: "100", label: "100 条" },
-                    ]}
-                  />
+              {(filteredBatches.length > 20 || totalPages > 1) && (
+                <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                  <div className="flex items-center gap-1.5">
+                    <span>每页</span>
+                    <Select
+                      size="xs"
+                      aria-label="每页条数"
+                      value={String(pageSize)}
+                      onChange={(v) => setPageSize(Number(v))}
+                      className="w-[74px]"
+                      options={[
+                        { value: "20", label: "20 条" },
+                        { value: "50", label: "50 条" },
+                        { value: "100", label: "100 条" },
+                      ]}
+                    />
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2"
+                    disabled={safePage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    aria-label="上一页"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </Button>
+                  <span className="min-w-[64px] text-center text-foreground">
+                    {safePage} / {totalPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    aria-label="下一页"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Button>
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2"
-                  disabled={safePage <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  aria-label="上一页"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                </Button>
-                <span className="min-w-[64px] text-center text-foreground">
-                  {safePage} / {totalPages}
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2"
-                  disabled={safePage >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  aria-label="下一页"
-                >
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </Button>
-              </div>
+              )}
             </div>
           </div>
         </>

@@ -1,7 +1,9 @@
 import { useMemo, type ClipboardEvent } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, ChevronLeft, ChevronRight, Scissors, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { MOTION_TRANSITIONS } from "@/lib/motion";
 import {
   parseTagsInput,
   type TagOverflowPolicy,
@@ -142,45 +144,56 @@ export function TagQuickFillInput({
 
       {parsedTags.length > 0 && (
         <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {parsedTags.map((t, idx) => (
-            <Badge
-              key={t}
-              variant="secondary"
-              className="group inline-flex items-center gap-1 pr-1 font-normal"
-            >
-              <span>#{t}</span>
-              {parsedTags.length > 1 && (
-                <>
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={() => handleMoveTag(idx, -1)}
-                    aria-label={`将标签 ${t} 左移`}
-                    className="rounded p-0.5 text-muted-foreground opacity-60 hover:bg-background hover:text-foreground hover:opacity-100 disabled:pointer-events-none disabled:opacity-20"
-                  >
-                    <ChevronLeft className="h-2.5 w-2.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === parsedTags.length - 1}
-                    onClick={() => handleMoveTag(idx, 1)}
-                    aria-label={`将标签 ${t} 右移`}
-                    className="rounded p-0.5 text-muted-foreground opacity-60 hover:bg-background hover:text-foreground hover:opacity-100 disabled:pointer-events-none disabled:opacity-20"
-                  >
-                    <ChevronRight className="h-2.5 w-2.5" />
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={() => handleRemoveTag(idx)}
-                aria-label={`移除标签 ${t}`}
-                className="rounded p-0.5 text-muted-foreground opacity-70 hover:bg-background hover:text-rose-600 hover:opacity-100"
+          <AnimatePresence initial={false}>
+            {parsedTags.map((t, idx) => (
+              <motion.div
+                key={t}
+                layout="position"
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.88, transition: MOTION_TRANSITIONS.exit }}
+                transition={MOTION_TRANSITIONS.chip}
+                className="inline-flex"
               >
-                <X className="h-2.5 w-2.5" />
-              </button>
-            </Badge>
-          ))}
+                <Badge
+                  variant="secondary"
+                  className="group inline-flex items-center gap-1 pr-1 font-normal"
+                >
+                  <span>#{t}</span>
+                  {parsedTags.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => handleMoveTag(idx, -1)}
+                        aria-label={`将标签 ${t} 左移`}
+                        className="rounded p-0.5 text-muted-foreground opacity-60 hover:bg-background hover:text-foreground hover:opacity-100 disabled:pointer-events-none disabled:opacity-20"
+                      >
+                        <ChevronLeft className="h-2.5 w-2.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === parsedTags.length - 1}
+                        onClick={() => handleMoveTag(idx, 1)}
+                        aria-label={`将标签 ${t} 右移`}
+                        className="rounded p-0.5 text-muted-foreground opacity-60 hover:bg-background hover:text-foreground hover:opacity-100 disabled:pointer-events-none disabled:opacity-20"
+                      >
+                        <ChevronRight className="h-2.5 w-2.5" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveTag(idx)}
+                    aria-label={`移除标签 ${t}`}
+                    className="rounded p-0.5 text-muted-foreground opacity-70 hover:bg-background hover:text-rose-600 hover:opacity-100"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </Badge>
+              </motion.div>
+            ))}
+          </AnimatePresence>
         </div>
       )}
 

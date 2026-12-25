@@ -4,6 +4,7 @@ import { Download, ExternalLink, Loader2, Sparkles, Terminal, X } from "lucide-r
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatLogMessage } from "@/lib/logFormat";
+import { MOTION_SPRINGS, MOTION_TRANSITIONS } from "@/lib/motion";
 import {
   buildGithubIssueUrl,
   sauApi,
@@ -57,6 +58,18 @@ export function LogDrawer({
     };
   }, [job]);
 
+  useEffect(() => {
+    if (!job) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [job, onClose]);
+
   const handleExportDiagnostic = async () => {
     if (!job) return;
     const bundle = await sauApi.exportDiagnostic(job.id);
@@ -76,15 +89,19 @@ export function LogDrawer({
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+            exit={{ opacity: 0, transition: MOTION_TRANSITIONS.exit }}
+            transition={MOTION_TRANSITIONS.backdrop}
             onClick={onClose}
             className="absolute inset-0 bg-foreground/20 backdrop-blur-[2px]"
           />
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="任务日志"
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
-            exit={{ x: "100%" }}
-            transition={{ type: "spring", stiffness: 360, damping: 34 }}
+            exit={{ x: "100%", transition: MOTION_TRANSITIONS.exit }}
+            transition={MOTION_SPRINGS.drawer}
             className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border bg-card shadow-2xl"
           >
             <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-4">

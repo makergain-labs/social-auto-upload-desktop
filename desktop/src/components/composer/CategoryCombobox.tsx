@@ -2,6 +2,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, ChevronDown, Search, X } from "lucide-react";
+import { popoverMotionProps } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 export const BILIBILI_LEAF_CATEGORY_PRESETS: string[] = [
@@ -295,10 +296,10 @@ export function CategoryCombobox({
                 ref={popoverRef}
                 id={listboxId}
                 role="listbox"
-                initial={{ opacity: 0, y: position.placement === "bottom" ? -4 : 4, scale: 0.99 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: position.placement === "bottom" ? -4 : 4, scale: 0.99 }}
-                transition={{ duration: 0.12 }}
+                initial={popoverMotionProps(position.placement).initial}
+                animate={popoverMotionProps(position.placement).animate}
+                exit={popoverMotionProps(position.placement).exit}
+                transition={popoverMotionProps(position.placement).transition}
                 style={{
                   position: "fixed",
                   left: position.left,
@@ -306,6 +307,7 @@ export function CategoryCombobox({
                   top: position.top,
                   bottom: position.bottom,
                   zIndex: 120,
+                  transformOrigin: popoverMotionProps(position.placement).transformOrigin,
                 }}
                 className="rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-lg ring-1 ring-black/5 dark:ring-white/10"
               >

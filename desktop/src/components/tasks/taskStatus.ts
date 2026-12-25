@@ -63,10 +63,50 @@ export function getDateBucket(iso: string | null | undefined, now: Date = new Da
 export function formatBeijingTime(iso: string | null | undefined): string {
   if (!iso) return "";
   try {
-    return new Date(iso).toLocaleString("zh-CN", {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return iso;
+    const parts = new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Shanghai",
-      hour12: false,
-    });
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(dt);
+    const y = parts.find((p) => p.type === "year")?.value ?? "";
+    const m = parts.find((p) => p.type === "month")?.value ?? "";
+    const d = parts.find((p) => p.type === "day")?.value ?? "";
+    const hh = parts.find((p) => p.type === "hour")?.value ?? "";
+    const mm = parts.find((p) => p.type === "minute")?.value ?? "";
+    return `${y}/${m}/${d} ${hh}:${mm}`;
+  } catch {
+    return iso;
+  }
+}
+
+export function formatBeijingTimestamp(iso: string | null | undefined): string {
+  if (!iso) return "";
+  try {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return iso;
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(dt);
+    const y = parts.find((p) => p.type === "year")?.value ?? "";
+    const m = parts.find((p) => p.type === "month")?.value ?? "";
+    const d = parts.find((p) => p.type === "day")?.value ?? "";
+    const hh = parts.find((p) => p.type === "hour")?.value ?? "";
+    const mm = parts.find((p) => p.type === "minute")?.value ?? "";
+    const ss = parts.find((p) => p.type === "second")?.value ?? "";
+    return `${y}/${m}/${d} ${hh}:${mm}:${ss}`;
   } catch {
     return iso;
   }
@@ -85,7 +125,7 @@ export function formatCompactBeijingTime(
         timeZone: "Asia/Shanghai",
         hour: "2-digit",
         minute: "2-digit",
-        hour12: false,
+        hourCycle: "h23",
       });
     }
     const parts = new Intl.DateTimeFormat("en-CA", {
@@ -94,7 +134,7 @@ export function formatCompactBeijingTime(
       day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
-      hour12: false,
+      hourCycle: "h23",
     }).formatToParts(dt);
     const m = parts.find((p) => p.type === "month")?.value ?? "";
     const d = parts.find((p) => p.type === "day")?.value ?? "";
@@ -244,6 +284,7 @@ export function humanStatusBadge(
 ): {
   label: string;
   variant: "success" | "warning" | "danger" | "info" | "secondary" | "outline";
+  title?: string;
 } {
   const strategy = effectiveScheduleStrategy(
     job,
@@ -281,7 +322,18 @@ export function humanStatusBadge(
         strategy !== "local") ||
       verStatus === "scheduled"
     ) {
-      return { label: "投稿成功（已定时）", variant: "success" };
+      if (strategy === "platform") {
+        return {
+          label: "平台已定时",
+          variant: "success",
+          title: "已上传至平台原生定时排期，到点由平台发布，可关闭软件",
+        };
+      }
+      return {
+        label: "已定时",
+        variant: "success",
+        title: "已提交定时排期",
+      };
     }
     return { label: "投稿成功", variant: "success" };
   }
@@ -306,12 +358,87 @@ export function humanStatusBadge(
       return { label: "已取消", variant: "secondary" };
     default:
       if (effectivePublishMode(job, batchScheduledAt) === "scheduled") {
-        if (strategy === "platform") return { label: "待上传排期", variant: "outline" };
-        if (strategy === "local") return { label: "本机待执行", variant: "outline" };
+        if (strategy === "platform") {
+          return {
+            label: "待上传排期",
+            variant: "outline",
+            title: "排队中，将上传至平台原生定时排期",
+          };
+        }
+        if (strategy === "local") {
+          return {
+            label: "本机待执行",
+            variant: "outline",
+            title: "本机定时：到点后由本机自动上传，需保持软件运行",
+          };
+        }
         return { label: "待定时执行", variant: "outline" };
       }
       return { label: "排队中", variant: "outline" };
   }
+}
+
+export function describeJobDetailText(
+  job: PublishJob,
+  batch?: Pick<PublishBatch, "scheduled_at" | "content_type"> | null,
+  policies?: Record<string, PlatformPolicyItem>,
+): string {
+  if (job.status === "unknown") {
+    return "平台可能已收到该稿件，请先查作品列表后再决定是否重发。";
+  }
+  if (job.status === "waiting_human") {
+    return stripAnsi(job.error_detail || "等待扫码或人工安全验证完成...");
+  }
+  if (job.status === "failed") {
+    return explainJobError(job);
+  }
+  if (job.status === "queued") {
+    const dueRaw = String(job.payload?.scheduled_at ?? batch?.scheduled_at ?? "").trim();
+    const dueText = dueRaw ? formatBeijingTime(dueRaw) : "";
+    const strategy = effectiveScheduleStrategy(job, batch, policies);
+    const isSched = effectivePublishMode(job, batch?.scheduled_at) === "scheduled";
+    if (job.paused) {
+      return dueText ? `原定 ${dueText}` : "等待手动恢复";
+    }
+    if (!isSched) {
+      return "等待执行";
+    }
+    if (strategy === "platform") {
+      return dueText ? `计划 ${dueText}` : "等待上传排期";
+    }
+    if (strategy === "local") {
+      return dueText ? `${dueText} 自动发布` : "等待到点发布";
+    }
+    return dueText ? `计划 ${dueText}` : "等待定时发布";
+  }
+  if (job.error_detail) {
+    return stripAnsi(job.error_detail);
+  }
+  if (isJobDryRun(job)) {
+    return "仅模拟流程，未联网发布";
+  }
+  if (isJobDraftSaved(job)) {
+    return job.updated_at ? `保存于 ${formatBeijingTime(job.updated_at)}` : "已存为草稿";
+  }
+  if (
+    job.status === "success" &&
+    effectivePublishMode(job, batch?.scheduled_at) === "scheduled"
+  ) {
+    const dueRaw = String(job.payload?.scheduled_at ?? batch?.scheduled_at ?? "").trim();
+    const dueText = dueRaw ? formatBeijingTime(dueRaw) : "";
+    const strategy = effectiveScheduleStrategy(job, batch, policies);
+    if (!dueText) {
+      return `完成于 ${formatBeijingTime(job.updated_at)}`;
+    }
+    if (strategy === "local") {
+      return `${dueText} 本机定时发布`;
+    }
+    return `${dueText} 发布`;
+  }
+  if (job.status === "success") {
+    return `完成于 ${formatBeijingTime(job.updated_at)}`;
+  }
+  return `更新于 ${formatBeijingTime(job.updated_at)}`;
 }
 
 export interface BatchSummary {

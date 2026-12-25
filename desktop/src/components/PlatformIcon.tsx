@@ -383,19 +383,30 @@ export function AccountAvatar({
           )}
         />
       )}
-      {showStatusDot && (
-        <span
-          title={account.health_status === "ok" ? "已登录" : "待登录"}
-          className={cn(
-            "absolute -left-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-card",
-            account.health_status === "ok"
-              ? "bg-emerald-500"
-              : account.health_status === "auth_required"
-                ? "bg-amber-500"
-                : "bg-zinc-400",
-          )}
-        />
-      )}
+      {showStatusDot && (() => {
+        const statusLabel =
+          account.health_status === "ok"
+            ? "已登录"
+            : account.health_status === "auth_required"
+              ? "需重登"
+              : "待登录";
+        return (
+          <span
+            title={statusLabel}
+            aria-label={statusLabel}
+            className={cn(
+              "absolute rounded-full ring-2 ring-card",
+              showPlatformBadge ? "-left-0.5 -top-0.5" : "-bottom-0.5 -right-0.5",
+              size === "sm" ? "h-2 w-2" : "h-2.5 w-2.5",
+              account.health_status === "ok"
+                ? "bg-emerald-500"
+                : account.health_status === "auth_required"
+                  ? "bg-amber-500"
+                  : "bg-zinc-400",
+            )}
+          />
+        );
+      })()}
     </span>
   );
 }

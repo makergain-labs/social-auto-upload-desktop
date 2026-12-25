@@ -7,6 +7,7 @@
 /* 撒豆自动投稿 (Sadou) Original "Studio Prism" Design System (built on shadcn/ui + OKLCH) */
 :root {
   --radius: 0.7rem;
+  --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
   --ui-font-scale: 1;
   --ui-root-size: clamp(16px, calc(12.2px + 0.30vw), 20px);
   --background: oklch(0.986 0.003 260);
@@ -177,7 +178,17 @@
 
 @media (prefers-reduced-motion: reduce) {
   .progress-shimmer,
-  .pulse-ring {
-    animation: none;
+  .pulse-ring,
+  .animate-pulse,
+  .animate-ping,
+  .animate-bounce {
+    animation: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
   }
 }

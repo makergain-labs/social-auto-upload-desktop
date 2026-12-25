@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Copy,
   ExternalLink,
@@ -14,7 +15,9 @@ import {
   Search,
   Send,
   Trash2,
+  X,
 } from "lucide-react";
+import { MOTION_TRANSITIONS } from "@/lib/motion";
 import { clearAutosaveDraftIfMatches } from "@/components/composer/draftStorage";
 import { AccountAvatar, PlatformIcon } from "@/components/PlatformIcon";
 import { Badge } from "@/components/ui/badge";
@@ -245,44 +248,83 @@ export function DraftsView({
         </div>
       </div>
 
-      {notice && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-xs text-foreground">
-          <span>{notice}</span>
-          {lastDeletedDraft && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={async () => {
-                const target = lastDeletedDraft;
-                setLastDeletedDraft(null);
-                await sauApi.saveDraft({
-                  title: target.title,
-                  content_type: target.content_type,
-                  data: target.data,
-                  is_autosave: false,
-                });
-                setNotice(`已撤销删除，恢复草稿「${resolveDraftTitle(target)}」`);
-                onRefresh();
-              }}
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              撤销删除
-            </Button>
-          )}
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {notice && (
+          <motion.div
+            key="drafts-notice"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4, transition: MOTION_TRANSITIONS.exit }}
+            transition={MOTION_TRANSITIONS.disclosure}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-xs text-foreground"
+          >
+            <span>{notice}</span>
+            <div className="flex items-center gap-2">
+              {lastDeletedDraft && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    const target = lastDeletedDraft;
+                    setLastDeletedDraft(null);
+                    await sauApi.saveDraft({
+                      title: target.title,
+                      content_type: target.content_type,
+                      data: target.data,
+                      is_autosave: false,
+                    });
+                    setNotice(`已撤销删除，恢复草稿「${resolveDraftTitle(target)}」`);
+                    onRefresh();
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  撤销删除
+                </Button>
+              )}
+              <button
+                type="button"
+                aria-label="关闭提示"
+                onClick={() => {
+                  setNotice(null);
+                  setLastDeletedDraft(null);
+                }}
+                className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {effectiveTab === "local" && drafts.length > 0 && (
+      {effectiveTab === "local" && (drafts.length >= 2 || draftSearch.length > 0) && (
         <div className="relative max-w-sm">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={draftSearch}
             onChange={(e) => setDraftSearch(e.target.value)}
             placeholder="搜索本地草稿标题或文件名"
-            className="pl-8"
+            className="pl-8 pr-7"
           />
+          {draftSearch && (
+            <button
+              type="button"
+              onClick={() => setDraftSearch("")}
+              aria-label="清空搜索"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       )}
+
+      <motion.div
+        key={effectiveTab}
+        initial={{ opacity: 0, y: 5 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={MOTION_TRANSITIONS.page}
+      >
 
       {effectiveTab === "local" ? (
         visibleDrafts.length === 0 ? (
@@ -540,6 +582,7 @@ export function DraftsView({
           })}
         </div>
       )}
+      </motion.div>
 
       <Dialog
         open={versionsDraft !== null}

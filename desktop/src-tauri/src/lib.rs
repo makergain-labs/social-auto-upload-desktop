@@ -142,10 +142,13 @@ fn spawn_python_daemon(app: &tauri::AppHandle) -> Option<Child> {
     if let Ok(conn) = read_daemon_info() { if is_port_reachable(&conn.host, conn.port) { return None; } }
     let _ = fs::remove_file(sadou_home().join("daemon.json"));
     let py_rel = if cfg!(target_os = "windows") { "../backend/.venv/Scripts/python.exe" } else { "../backend/.venv/bin/python3" };
+    let py_dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(if cfg!(target_os = "windows") { "../../backend/.venv/Scripts/python.exe" } else { "../../backend/.venv/bin/python3" });
     let mut cmd = if let Some((root, exe)) = resolve_embedded_python(app) {
         let mut c = Command::new(exe); c.args(["-m", "sadou.daemon", "--port", "0"]).current_dir(root).env("PYTHONNOUSERSITE", "1").env("PYTHONDONTWRITEBYTECODE", "1"); c
     } else if PathBuf::from(py_rel).is_file() {
         let mut c = Command::new(py_rel); c.args(["-m", "sadou.daemon", "--port", "0"]).env("PYTHONNOUSERSITE", "1"); c
+    } else if py_dev.is_file() {
+        let mut c = Command::new(py_dev); c.args(["-m", "sadou.daemon", "--port", "0"]).env("PYTHONNOUSERSITE", "1"); c
     } else {
         let mut c = Command::new("uv"); c.args(["run", "--directory", "../backend", "sadou-daemon", "--port", "0"]); c
     };

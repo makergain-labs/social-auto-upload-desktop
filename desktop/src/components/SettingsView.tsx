@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   Activity,
@@ -8,10 +9,12 @@ import {
   ExternalLink,
   FileText,
   FolderOpen,
+  Globe,
   HardDrive,
   Loader2,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   ShieldCheck,
@@ -19,6 +22,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { MOTION_TRANSITIONS } from "@/lib/motion";
 import { AiConnectSection } from "@/components/AiConnectSection";
 import { AiProviderConfigCard } from "@/components/composer/AiProviderConfigCard";
 import { BrandLogo } from "@/components/BrandLogo";
@@ -47,6 +51,7 @@ import {
   sauApi,
   type Account,
   type AIProvider,
+  type BrowserListResponse,
   type EngineManifest,
   type NotificationSettings,
   type PlatformLiveStatusResponse,
@@ -138,6 +143,8 @@ export function SettingsView({
   accounts = [],
   batches = [],
   providers,
+  browsers = null,
+  onBrowsersChange,
   onRefresh,
   updateState,
   onUpdateStateChange,
@@ -155,6 +162,8 @@ export function SettingsView({
   accounts?: Account[];
   batches?: PublishBatch[];
   providers: AIProvider[];
+  browsers?: BrowserListResponse | null;
+  onBrowsersChange?: (next: BrowserListResponse) => void;
   onRefresh: () => void;
   updateState?: UpdateStateResponse | null;
   onUpdateStateChange?: (next: UpdateStateResponse) => void;
@@ -180,12 +189,82 @@ export function SettingsView({
   const [newWebhookName, setNewWebhookName] = useState("");
   const [newWebhookUrl, setNewWebhookUrl] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [lastDeletedWebhook, setLastDeletedWebhook] = useState<WebhookTarget | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [telemetryBusy, setTelemetryBusy] = useState(false);
   const [compatSearch, setCompatSearch] = useState("");
   const [compatRegion, setCompatRegion] = useState<"all" | "domestic" | "overseas">("all");
   const [compatEngine, setCompatEngine] = useState<"all" | "live" | "protected">("all");
+  const [customBrowserPath, setCustomBrowserPath] = useState(browsers?.custom_path ?? "");
+  const [browserBusy, setBrowserBusy] = useState(false);
+  const [browserError, setBrowserError] = useState<string | null>(null);
+  const [browserMessage, setBrowserMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCustomBrowserPath(browsers?.custom_path ?? "");
+  }, [browsers?.custom_path]);
+
+  const handleRecheckBrowsers = async () => {
+    setBrowserBusy(true);
+    setBrowserError(null);
+    setBrowserMessage(null);
+    try {
+      const next = await sauApi.browsers();
+      onBrowsersChange?.(next);
+      onRefresh();
+      setBrowserMessage(next.preferred ? `已检测到 ${next.preferred.name}` : "未检测到可用浏览器");
+    } catch (err) {
+      setBrowserError(err instanceof Error ? err.message : "检测浏览器失败");
+    } finally {
+      setBrowserBusy(false);
+    }
+  };
+
+  const handleSaveCustomBrowserPath = async (rawPath: string | null) => {
+    setBrowserBusy(true);
+    setBrowserError(null);
+    setBrowserMessage(null);
+    try {
+      const next = await sauApi.setCustomBrowserPath(rawPath);
+      onBrowsersChange?.(next);
+      setCustomBrowserPath(next.custom_path ?? "");
+      onRefresh();
+      setBrowserMessage(
+        rawPath && next.preferred
+          ? `已保存并使用 ${next.preferred.name}`
+          : "已恢复自动检测",
+      );
+    } catch (err) {
+      setBrowserError(err instanceof Error ? err.message : "保存浏览器路径失败");
+    } finally {
+      setBrowserBusy(false);
+    }
+  };
+
+  const handlePickBrowserExecutable = async () => {
+    setBrowserError(null);
+    setBrowserMessage(null);
+    const isWin =
+      typeof navigator !== "undefined" && navigator.platform.toLowerCase().includes("win");
+    try {
+      const picked = await sauApi.pickLocalFiles({
+        multiple: false,
+        title: "选择 Chrome / Edge / Brave 浏览器",
+        extensions: isWin ? ["exe"] : [],
+      });
+      if (!picked.supported) {
+        setBrowserError("当前环境不支持系统文件选择器，请直接粘贴浏览器路径");
+        return;
+      }
+      if (picked.cancelled || picked.paths.length === 0) return;
+      const selected = picked.paths[0];
+      setCustomBrowserPath(selected);
+      await handleSaveCustomBrowserPath(selected);
+    } catch (err) {
+      setBrowserError(err instanceof Error ? err.message : "选择浏览器失败");
+    }
+  };
 
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
@@ -432,13 +511,28 @@ export function SettingsView({
 
   const handleDeleteWebhook = async (id: string) => {
     if (!notif) return;
+    const removed = notif.webhooks.find((w) => w.id === id) ?? null;
     const next: NotificationSettings = {
       ...notif,
       webhooks: notif.webhooks.filter((w) => w.id !== id),
     };
     setNotif(next);
+    setLastDeletedWebhook(removed);
     await handleSaveNotif(next);
     showNotice("已移除该通知");
+  };
+
+  const handleUndoDeleteWebhook = async () => {
+    if (!notif || !lastDeletedWebhook) return;
+    const restore = lastDeletedWebhook;
+    setLastDeletedWebhook(null);
+    const next: NotificationSettings = {
+      ...notif,
+      webhooks: [...(notif.webhooks ?? []), restore],
+    };
+    setNotif(next);
+    await handleSaveNotif(next);
+    showNotice(`已恢复通知「${restore.name || WEBHOOK_KIND_META[restore.kind]?.label || "群机器人"}」`);
   };
 
   const filteredCompatPlatforms = PLATFORM_CATALOG.filter((entry) => {
@@ -488,22 +582,201 @@ export function SettingsView({
         />
       </div>
 
-      {notice && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2 text-xs text-foreground shadow-2xs">
-          <span>{notice}</span>
-          <button
-            type="button"
-            aria-label="关闭提示"
-            onClick={() => setNotice(null)}
-            className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+      <AnimatePresence initial={false}>
+        {notice && (
+          <motion.div
+            key="settings-notice"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4, transition: MOTION_TRANSITIONS.exit }}
+            transition={MOTION_TRANSITIONS.disclosure}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2 text-xs text-foreground shadow-2xs"
           >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
+            <span>{notice}</span>
+            <div className="flex items-center gap-2">
+              {lastDeletedWebhook && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2.5 text-[11px]"
+                  onClick={() => void handleUndoDeleteWebhook()}
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  撤销移除
+                </Button>
+              )}
+              <button
+                type="button"
+                aria-label="关闭提示"
+                onClick={() => {
+                  setNotice(null);
+                  setLastDeletedWebhook(null);
+                }}
+                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
+      <motion.div
+        key={tab}
+        initial={{ opacity: 0, y: 5 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={MOTION_TRANSITIONS.page}
+      >
       {tab === "general" && (
         <div className="space-y-4">
+          {/* Card 0: Browser Environment */}
+          <Card className="overflow-hidden">
+            <CardHeader className="flex-row items-center justify-between gap-3 space-y-0 border-b border-border/70 px-5 py-3.5">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Globe className="h-4 w-4 text-muted-foreground" />
+                  浏览器环境
+                  {browsers?.preferred ? (
+                    <Badge variant="success" className="px-1.5 py-0 text-[10px]">
+                      已就绪
+                    </Badge>
+                  ) : (
+                    <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
+                      未检测到
+                    </Badge>
+                  )}
+                </CardTitle>
+                <CardDescription className="mt-1 text-xs">
+                  优先复用本机 Chrome / Edge / Brave，也可手动指定自定义安装目录或可执行文件
+                </CardDescription>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={browserBusy}
+                onClick={() => void handleRecheckBrowsers()}
+              >
+                {browserBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                重新检测
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-3 px-5 py-4 text-xs">
+              {browsers?.preferred ? (
+                <div className="rounded-lg border border-border bg-surface-subtle/50 px-3 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-foreground">{browsers.preferred.name}</span>
+                    {browsers.custom_path && (
+                      <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                        自定义路径
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="mt-1 break-all font-mono text-[11px] text-muted-foreground">
+                    {browsers.preferred.executable_path}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/70 bg-amber-50/70 px-3 py-2.5 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>
+                      本软件不内置浏览器。未检测到 Chrome / Edge / Brave，请先自行安装 Chrome
+                      或 Edge，或在下方手动指定自定义安装目录 / 可执行文件。
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-7 shrink-0 bg-amber-600 text-xs text-white hover:bg-amber-700 dark:bg-amber-500 dark:text-amber-950 dark:hover:bg-amber-400"
+                      onClick={() =>
+                        void sauApi.openExternalUrl("https://www.microsoft.com/zh-cn/edge/download")
+                      }
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      下载 Edge
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 shrink-0 border-amber-400/70 bg-background/80 text-xs text-amber-900 hover:bg-background dark:border-amber-800 dark:text-amber-100"
+                      onClick={() => void sauApi.openExternalUrl("https://www.google.cn/chrome/")}
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      下载 Chrome
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  value={customBrowserPath}
+                  onChange={(e) => {
+                    setCustomBrowserPath(e.target.value);
+                    if (browserError) setBrowserError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !browserBusy) {
+                      e.preventDefault();
+                      void handleSaveCustomBrowserPath(customBrowserPath.trim() || null);
+                    }
+                  }}
+                  placeholder="自定义路径（如 Chrome.app、chrome.exe 或浏览器安装目录）"
+                  className="h-8 min-w-[260px] flex-1 font-mono text-xs"
+                  disabled={browserBusy}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={browserBusy}
+                  onClick={() => void handlePickBrowserExecutable()}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  选择程序
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={browserBusy}
+                  onClick={() => void handleSaveCustomBrowserPath(customBrowserPath.trim() || null)}
+                >
+                  {browserBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  保存路径
+                </Button>
+                {browsers?.custom_path && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={browserBusy}
+                    onClick={() => void handleSaveCustomBrowserPath(null)}
+                  >
+                    恢复自动检测
+                  </Button>
+                )}
+              </div>
+
+              {browserError && (
+                <div className="text-[11px] text-rose-600 dark:text-rose-400">{browserError}</div>
+              )}
+              {!browserError && browserMessage && (
+                <div className="flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>{browserMessage}</span>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           {/* Card 1: Notifications (Apple-style grouped list) */}
           <Card className="overflow-hidden">
             <CardHeader className="flex-row items-center justify-between gap-3 space-y-0 border-b border-border/70 px-5 py-3.5">
@@ -1442,6 +1715,7 @@ export function SettingsView({
           <AiConnectSection storage={storage} manifest={manifest} onNotice={showNotice} />
         </div>
       )}
+      </motion.div>
     </div>
   );
 }
