@@ -972,6 +972,21 @@ class KSVideo(KSBaseUploader):
             for attempt in range(1, KUAISHOU_PUBLISH_ATTEMPTS + 1):
                 try:
                     if not clicked_publish:
+                        from utils.publish_helpers import (
+                            dismiss_platform_interstitials,
+                            finalize_stop_before_commit,
+                            is_stop_before_commit,
+                        )
+                        await dismiss_platform_interstitials(page, "kuaishou")
+                        if is_stop_before_commit():
+                            pub_loc = page.get_by_text("发布", exact=True).first
+                            await finalize_stop_before_commit(
+                                page,
+                                platform="kuaishou",
+                                publish_btn=pub_loc,
+                                checks={"title": self.title},
+                            )
+                            return
                         confirmed = await _click_visible_publish_confirm(page)
                         if not confirmed:
                             publish_button = page.get_by_text("发布", exact=True)

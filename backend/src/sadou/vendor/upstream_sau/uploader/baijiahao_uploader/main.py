@@ -118,7 +118,7 @@ async def _is_login_completed(page: Page) -> bool:
     return True
 
 
-async def baijiahao_cookie_gen(account_file, qrcode_callback=None, poll_interval: int = 3, max_checks: int = 120, headless: bool = LOCAL_CHROME_HEADLESS):
+async def baijiahao_cookie_gen(account_file, qrcode_callback=None, poll_interval: float = 1.5, max_checks: int = 240, headless: bool = LOCAL_CHROME_HEADLESS):
     """无头/有头扫码登录百家号，保存 cookie。
 
     流程：打开登录页 → 点「登录」按钮弹出百度 passport 登录框 → 截取二维码 → 等待扫码完成 → 保存 storage_state。
@@ -135,16 +135,20 @@ async def baijiahao_cookie_gen(account_file, qrcode_callback=None, poll_interval
         try:
             page = await context.new_page()
             await page.goto(BAIJIAHAO_LOGIN_URL, timeout=60000, wait_until="domcontentloaded")
-            await page.wait_for_timeout(4000)
-
-            # 点击「登录」按钮触发百度 passport 弹窗
-            login_btn = page.get_by_text("登录", exact=True).first
             try:
-                await login_btn.click(timeout=10000)
+                await page.locator(f"{QR_SELECTOR}, text=登录").first.wait_for(
+                    state="attached", timeout=8000
+                )
             except Exception:
-                # 有些情况直接就在登录状态
-                pass
-            await page.wait_for_timeout(4000)
+                await page.wait_for_timeout(1500)
+
+            # 仅当二维码尚未直接出现时点击「登录」按钮触发百度 passport 弹窗
+            if await page.locator(QR_SELECTOR).count() == 0:
+                login_btn = page.get_by_text("登录", exact=True).first
+                try:
+                    await login_btn.click(timeout=3000)
+                except Exception:
+                    pass
 
             if headless:
                 baijiahao_logger.info(_msg("🧍", "无头登录中：二维码已存为图片，请用百度APP扫码"))
@@ -164,12 +168,12 @@ async def baijiahao_cookie_gen(account_file, qrcode_callback=None, poll_interval
                     baijiahao_logger.info(_msg("🥳", f"扫码成功，当前页面: {page.url}"))
                     result = _build_login_result(True, "success", "百家号扫码登录成功", account_file, qrcode_info, page.url)
                     break
-                await page.wait_for_timeout(poll_interval * 1000)
+                await page.wait_for_timeout(int(poll_interval * 1000))
             else:
                 result = _build_login_result(False, "timeout", "等待百家号扫码登录超时", account_file, qrcode_info, page.url)
 
             if result["success"]:
-                await asyncio.sleep(2)
+                await asyncio.sleep(1.5)
                 await context.storage_state(path=account_file)
                 from utils.account_identity import extract_and_write_platform_identity
                 await extract_and_write_platform_identity(
@@ -229,6 +233,26 @@ async def baijiahao_setup(account_file, handle=False, return_detail=False, qrcod
 
     result = _build_login_result(True, "cookie_valid", "cookie 有效", account_file)
     return result if return_detail else True
+
+
+BAIJIAHAO_CREATION_STATEMENTS: tuple[str, ...] = (
+    "无需声明",
+    "含AI生成内容",
+    "内容为转载",
+    "含虚构演绎内容",
+    "内容含营销信息",
+    "个人观点，仅供参考",
+)
+
+
+def _resolve_baijiahao_creation_statement() -> str:
+    """Resolve Baijiahao creation statement from env (defaulting to neutral '无需声明')."""
+    explicit = os.environ.get("SAU_CREATION_STATEMENT", "").strip()
+    if explicit in BAIJIAHAO_CREATION_STATEMENTS:
+        return explicit
+    if os.environ.get("SAU_AI_DECLARATION") == "1":
+        return "含AI生成内容"
+    return "无需声明"
 
 
 class BaiJiaHaoVideo(BaseVideoUploader):
@@ -316,9 +340,11 @@ class BaiJiaHaoVideo(BaseVideoUploader):
             # 5) 上传横版封面（必填）
             await self._upload_thumbnail(page)
 
-            # 6) 仅在显式开启 AI 声明时勾选「含AI生成内容」
-            if os.environ.get("SAU_AI_DECLARATION") == "1":
-                await self._check_ai_declaration(page)
+            # 6) 百家号「创作声明」为必选声明（对齐 Awesome：支持 SAU_CREATION_STATEMENT / AI 声明 / 默认「无需声明」）
+            await self._select_creation_declaration(page)
+
+            # 6.5) 提交前校验创作声明是否必填且已选择（若平台改版未选中则提前中止）
+            await self._ensure_creation_declaration_ready(page)
 
             # 7) 选择合集（如有配置）
             await self._apply_collection(page)
@@ -333,9 +359,95 @@ class BaiJiaHaoVideo(BaseVideoUploader):
             await context.close()
             await browser.close()
 
+    async def _dismiss_blocking_popovers(self, page: Page) -> None:
+        """关闭遮挡作品描述输入框的百家号提示气泡（如「新增智能文案」）。"""
+        from utils.selector_registry import get_selectors
+
+        popover_sels = get_selectors(
+            "baijiahao",
+            "blocking_popovers",
+            (
+                '.cheetah-popover-inner:has-text("新增智能文案")',
+                'div[role="tooltip"].cheetah-popover-inner',
+                '.cheetah-popover:not(.cheetah-popover-hidden) .cheetah-popover-inner',
+            ),
+        )
+        popover_sel = ", ".join(popover_sels)
+        close_selectors = get_selectors(
+            "baijiahao",
+            "popover_close_controls",
+            (
+                "button",
+                '[role="button"]',
+                '[aria-label*="关闭"]',
+                '[aria-label*="close" i]',
+                '[class*="close"]',
+                'span[class*="icon"]',
+                "svg",
+                ':text-is("×")',
+                ':text-is("✕")',
+            ),
+        )
+
+        async def _popover_visible() -> bool:
+            try:
+                loc = page.locator(popover_sel).first
+                return await loc.count() > 0 and await loc.is_visible(timeout=300)
+            except Exception:
+                return False
+
+        if not await _popover_visible():
+            return
+
+        for attempt in range(3):
+            popover = page.locator(popover_sel).first
+            clicked_close = False
+            for sel in close_selectors:
+                try:
+                    btn = popover.locator(sel).first
+                    if await btn.count() > 0 and await btn.is_visible(timeout=300):
+                        await btn.click(timeout=3000)
+                        clicked_close = True
+                        break
+                except Exception:
+                    continue
+
+            if clicked_close:
+                for _ in range(5):
+                    if not await _popover_visible():
+                        baijiahao_logger.info(_msg("ℹ️", "已关闭百家号提示气泡"))
+                        return
+                    await page.wait_for_timeout(300)
+
+            try:
+                await page.keyboard.press("Escape")
+                await page.wait_for_timeout(300)
+            except Exception:
+                pass
+            if not await _popover_visible():
+                baijiahao_logger.info(_msg("ℹ️", "已关闭百家号提示气泡"))
+                return
+
+            try:
+                neutral = page.locator('text="作品描述"').first
+                if await neutral.count() > 0 and await neutral.is_visible(timeout=300):
+                    await neutral.click(timeout=2000)
+                    await page.wait_for_timeout(300)
+            except Exception:
+                pass
+            if not await _popover_visible():
+                baijiahao_logger.info(_msg("ℹ️", "已关闭百家号提示气泡"))
+                return
+
+            if attempt < 2:
+                await page.wait_for_timeout(200)
+
+        if await _popover_visible():
+            raise RuntimeError(
+                "百家号「新增智能文案」提示气泡未能关闭，遮挡作品描述输入框，已中止提交"
+            )
+
     async def _fill_title(self, page: Page) -> None:
-        title_field = page.locator('div[class*="contentEditable"]').first
-        await title_field.wait_for(state="visible", timeout=15000)
         title = (self.title or "").strip()
         if len(title) < 9:
             raise ValueError(f"百家号标题最少需要 9 个字符（当前 {len(title)} 个），已拒绝自动改写")
@@ -343,11 +455,38 @@ class BaiJiaHaoVideo(BaseVideoUploader):
             raise ValueError(
                 f"百家号标题最多 {self.max_title_length} 个字符（当前 {len(title)} 个），已拒绝自动截断"
             )
+
+        title_field = page.locator(
+            'div[data-lexical-editor="true"][contenteditable="true"], div[class*="contentEditable"]'
+        ).first
+        await title_field.wait_for(state="visible", timeout=15000)
+
+        # 先关闭可能遮挡输入框的提示气泡（「新增智能文案」等）
+        await self._dismiss_blocking_popovers(page)
+
         # 清空原有内容（可能自动填了文件名），再输入标题
         await title_field.click()
         await page.keyboard.press(select_all_shortcut())
         await page.keyboard.press("Backspace")
-        await title_field.fill(title)
+        filled_ok = False
+        try:
+            await title_field.fill(title)
+            if hasattr(title_field, "inner_text"):
+                try:
+                    current_text = (await title_field.inner_text() or "").strip()
+                    filled_ok = title in current_text
+                except Exception:
+                    filled_ok = True
+            else:
+                filled_ok = True
+        except Exception:
+            filled_ok = False
+
+        if not filled_ok and hasattr(page, "keyboard") and hasattr(page.keyboard, "insert_text"):
+            await title_field.click()
+            await page.keyboard.press(select_all_shortcut())
+            await page.keyboard.press("Backspace")
+            await page.keyboard.insert_text(title)
         baijiahao_logger.info(_msg("🏷️", f"标题已填写: {title}"))
 
     async def _wait_upload_complete(self, page: Page, timeout: int = 600) -> None:
@@ -414,40 +553,70 @@ class BaiJiaHaoVideo(BaseVideoUploader):
             return
 
         try:
-            # 1) 点击「选择封面」入口
-            cover_entry = page.locator('[data-testid="select-cover"]').first
-            if not await cover_entry.count():
-                # 备选：通过文本定位
-                cover_entry = page.get_by_text("选择封面", exact=True).first
-            await cover_entry.scroll_into_view_if_needed()
-            await cover_entry.click(timeout=10000)
-            baijiahao_logger.info(_msg("🏃", "已点击「选择封面」"))
-            await page.wait_for_timeout(2000)
+            from utils.selector_registry import get_selectors
 
-            # 2) 弹窗中找「上传」按钮并点击
-            # 百家号封面弹窗通常有「上传」tab/按钮
-            upload_btn = page.locator('button:has-text("上传"), div:has-text("上传"):not(:has(*)):visible').first
-            if not await upload_btn.count():
-                upload_btn = page.get_by_text("上传", exact=True).first
-            await upload_btn.click(timeout=8000)
+            # 1) 点击「设置封面 / 选择封面」入口（参考 Awesome：短超时遍历多个文案候选，避免卡死 30s）
+            cover_entry = None
+            for entry_sel in get_selectors(
+                "baijiahao",
+                "cover_entries",
+                (
+                    '[data-testid="select-cover"]',
+                    'text="设置封面"',
+                    'text="选择封面"',
+                    'text="上传封面"',
+                    'text="编辑封面"',
+                ),
+            ):
+                loc = page.locator(entry_sel).first
+                try:
+                    if await loc.count() > 0 and await loc.is_visible(timeout=1500):
+                        cover_entry = loc
+                        break
+                except Exception:
+                    continue
+            if cover_entry is None:
+                raise RuntimeError("未找到百家号封面设置入口（设置封面/选择封面/上传封面/编辑封面）")
+            await cover_entry.scroll_into_view_if_needed(timeout=5000)
+            await cover_entry.click(timeout=10000)
+            baijiahao_logger.info(_msg("🏃", "已点击封面设置入口"))
             await page.wait_for_timeout(1500)
 
+            # 确定搜索作用域：若弹出了封面弹窗则优先在弹窗内查找
+            scope: Any = page
+            for modal_sel in ('.cheetah-modal-wrap:visible', '[role="dialog"]:visible'):
+                try:
+                    m = page.locator(modal_sel).last
+                    if await m.count() > 0 and await m.is_visible(timeout=400):
+                        scope = m
+                        break
+                except Exception:
+                    continue
+
+            # 2) 弹窗中找「上传」按钮并点击（如存在）
+            upload_btn = scope.locator('button:has-text("上传"), div:has-text("上传"):not(:has(*)):visible').first
+            try:
+                if await upload_btn.count() > 0 and await upload_btn.is_visible(timeout=1500):
+                    await upload_btn.click(timeout=8000)
+                    await page.wait_for_timeout(1000)
+            except Exception:
+                pass
+
             # 3) 设置图片文件到 file input
-            # 弹窗中会出现 input[type=file]
-            img_input = page.locator('input[type="file"][accept*="image"], input[type="file"][accept*="jpg"], input[type="file"][accept*="png"]').first
+            img_input = scope.locator(
+                'input[type="file"][accept*="image"], input[type="file"][accept*="jpg"], input[type="file"][accept*="png"]'
+            ).first
             if not await img_input.count():
-                # 通用 fallback：弹窗内最新出现的 file input
+                img_input = page.locator(
+                    'input[type="file"][accept*="image"], input[type="file"][accept*="jpg"], input[type="file"][accept*="png"]'
+                ).first
+            if not await img_input.count():
                 img_input = page.locator('input[type="file"]').last
             await img_input.set_input_files(self.thumbnail_path)
             baijiahao_logger.info(_msg("🏃", f"已选择封面图片: {self.thumbnail_path}"))
 
-            # 4) 等待并点击确认/完成按钮（如有裁剪弹窗）。
-            #    裁剪弹窗渲染有延迟（图片上传+服务端处理），之前用固定 sleep(3s) 后
-            #    一次性检查 confirm_btn，弹窗还没渲染出来时会被误判为"无需确认"而跳过点击，
-            #    导致封面选择实际未提交，但日志仍打「封面已上传」成功——这是本次线上
-            #    百家号视频没有封面、日志却显示成功的根因。改为轮询等待（不放大超时时长本身
-            #    不算错误：裁剪弹窗本就是可选的，等不到也可能是流程本身没有该弹窗）。
-            confirm_btn = page.locator('button:has-text("确定"), button:has-text("完成"), button:has-text("确认")').first
+            # 4) 等待并点击确认/完成按钮（如有裁剪弹窗）
+            confirm_btn = scope.locator('button:has-text("确定"), button:has-text("完成"), button:has-text("确认")').first
             confirmed = False
             try:
                 await confirm_btn.wait_for(state="visible", timeout=15000)
@@ -460,55 +629,117 @@ class BaiJiaHaoVideo(BaseVideoUploader):
             if confirmed:
                 baijiahao_logger.success(_msg("🖼️", "封面已上传"))
             else:
-                # 没有等到确认按钮：不确定封面是否真正生效，不再冒充成功，
-                # 交给下方 except 分支同一套"等待系统自动封面"兜底逻辑核实/兜底。
                 raise RuntimeError("封面确认按钮未出现，无法确认封面是否生效")
         except Exception as exc:
             baijiahao_logger.warning(_msg("⚠️", f"封面上传失败: {exc}，尝试等待系统自动封面"))
             # fallback：等系统自动生成
             await self._wait_cover_ready(page)
 
-    async def _check_ai_declaration(self, page: Page) -> None:
-        """选择「含AI生成内容」创作声明。
+    async def _select_creation_declaration(self, page: Page, statement: str | None = None) -> bool:
+        """选择百家号「创作声明」并回读确认（参考 Awesome `_set_baijiahao_creation_statement`）。
 
-        点击「请选择创作声明」input → 弹出 modal 弹窗 → 点选「含AI生成内容」→ 点「确定」。
+        默认在未显式指定时选择中性的「无需声明」，开启 AI 声明时选择「含AI生成内容」。
         """
+        target = (statement or _resolve_baijiahao_creation_statement()).strip()
+        if target not in BAIJIAHAO_CREATION_STATEMENTS:
+            baijiahao_logger.warning(_msg("⚠️", f"未知百家号创作声明选项: {target}，跳过"))
+            return False
+
         try:
-            # 点击创作声明输入框触发弹窗
             trigger = page.locator('input[placeholder="请选择创作声明"]').first
-            await trigger.scroll_into_view_if_needed()
-            await trigger.click(force=True, timeout=8000)
-            await page.wait_for_timeout(3000)
-
-            # 弹窗内点选「含AI生成内容」
-            ai_option = page.locator('.cheetah-modal-wrap :text("含AI生成内容")').first
-            if not await ai_option.count():
-                ai_option = page.locator('text="含AI生成内容"').first
-            await ai_option.wait_for(state="visible", timeout=10000)
-            await ai_option.click(timeout=5000)
-            await page.wait_for_timeout(1000)
-
-            # 点「确定」按钮关闭弹窗（弹窗可能在点选后仍存在）
-            modal = page.locator('.cheetah-modal-wrap:visible').first
-            if await modal.count():
-                confirm_btn = modal.locator('button:has-text("确定")').first
-                if await confirm_btn.count() and await confirm_btn.is_visible():
-                    await confirm_btn.click(timeout=5000)
-                    await page.wait_for_timeout(500)
-                else:
-                    # 确定按钮不可见，尝试 force click 或按 Escape 关闭
-                    await page.keyboard.press("Escape")
-                    await page.wait_for_timeout(500)
-
-            baijiahao_logger.success(_msg("🏷️", "已选择「含AI生成内容」"))
-        except Exception as exc:
-            # 如果失败，尝试关闭可能残留的弹窗
+            if not await trigger.count():
+                return False
             try:
-                await page.keyboard.press("Escape")
-                await page.wait_for_timeout(500)
+                cur_val = (await trigger.input_value() or "").strip()
+                if cur_val == target:
+                    baijiahao_logger.info(_msg("🏷️", f"百家号创作声明已为「{target}」"))
+                    return True
             except Exception:
                 pass
-            baijiahao_logger.warning(_msg("⚠️", f"选择 AI 声明失败: {exc}"))
+
+            try:
+                await trigger.scroll_into_view_if_needed(timeout=3000)
+            except Exception:
+                pass
+            await self._dismiss_blocking_popovers(page)
+            await trigger.click(timeout=8000)
+
+            deadline = time.monotonic() + 4.0
+            while time.monotonic() < deadline:
+                dialog = None
+                for dlg_sel in (
+                    '[role="dialog"]:has-text("必选声明"):visible',
+                    '.cheetah-modal-wrap:visible',
+                ):
+                    try:
+                        cand = page.locator(dlg_sel).first
+                        if await cand.count() > 0 and await cand.is_visible(timeout=300):
+                            dialog = cand
+                            break
+                    except Exception:
+                        continue
+                if dialog is None:
+                    await page.wait_for_timeout(150)
+                    continue
+
+                await self._dismiss_blocking_popovers(page)
+                option = None
+                for opt_sel in (f':text-is("{target}")', f':text("{target}")'):
+                    try:
+                        o_cand = dialog.locator(opt_sel).first
+                        if await o_cand.count() > 0 and await o_cand.is_visible(timeout=500):
+                            option = o_cand
+                            break
+                    except Exception:
+                        continue
+                if option is None and hasattr(dialog, "get_by_text"):
+                    try:
+                        o_cand = dialog.get_by_text(target, exact=True).first
+                        if await o_cand.count() > 0 and await o_cand.is_visible(timeout=500):
+                            option = o_cand
+                    except Exception:
+                        pass
+                if option is None:
+                    baijiahao_logger.warning(_msg("⚠️", f"百家号创作声明弹窗中未找到选项「{target}」"))
+                    return False
+
+                await option.click(timeout=5000)
+                await page.wait_for_timeout(300)
+
+                confirm_btn = dialog.locator('button:has-text("确定")').first
+                if await confirm_btn.count() and await confirm_btn.is_visible(timeout=500):
+                    await confirm_btn.click(timeout=5000)
+                    try:
+                        await dialog.wait_for(state="hidden", timeout=5000)
+                    except Exception:
+                        await page.wait_for_timeout(500)
+                else:
+                    await page.keyboard.press("Escape")
+                    await page.wait_for_timeout(300)
+
+                try:
+                    readback = (await trigger.input_value() or "").strip()
+                    if readback == target or (readback and "请选择" not in readback):
+                        baijiahao_logger.success(_msg("🏷️", f"已选择百家号创作声明「{readback}」"))
+                        return True
+                except Exception:
+                    return True
+                return False
+
+            baijiahao_logger.warning(_msg("⚠️", "等待百家号创作声明弹窗超时"))
+            return False
+        except Exception as exc:
+            try:
+                await page.keyboard.press("Escape")
+                await page.wait_for_timeout(300)
+            except Exception:
+                pass
+            baijiahao_logger.warning(_msg("⚠️", f"选择创作声明「{target}」失败: {exc}"))
+            return False
+
+    async def _check_ai_declaration(self, page: Page) -> None:
+        """选择「含AI生成内容」创作声明（向后兼容封装）。"""
+        await self._select_creation_declaration(page, "含AI生成内容")
 
     async def _apply_collection(self, page: Page) -> None:
         """选择合集（cheetah-select 下拉搜索框）。
@@ -562,6 +793,63 @@ class BaiJiaHaoVideo(BaseVideoUploader):
             baijiahao_logger.info(_msg("🏃", "等待封面生成..."))
             await asyncio.sleep(3)
 
+    async def _inspect_creation_declaration(self, page: Page) -> dict[str, bool]:
+        """Inspect whether Baijiahao's creation declaration field is present, required, and selected."""
+        result = await page.evaluate(
+            """() => {
+                const input = document.querySelector('input[placeholder*="请选择创作声明"]');
+                let container = null;
+                if (input) {
+                    container = input.closest('.cheetah-form-item, [class*="form-item"], [class*="declare"]') || input.parentElement;
+                } else {
+                    for (const el of document.querySelectorAll('label, span, div')) {
+                        if (el.children.length > 0) continue;
+                        const txt = (el.innerText || '').trim();
+                        if (txt === '创作声明' || txt === '*创作声明') {
+                            container = el.closest('.cheetah-form-item, [class*="form-item"], [class*="declare"]') || el.parentElement?.parentElement;
+                            break;
+                        }
+                    }
+                }
+                if (!container) {
+                    return { present: false, required: false, selected: false };
+                }
+                const placeholder = (input?.getAttribute('placeholder') || '').trim();
+                const inputVal = (input?.value || '').trim();
+                const hasInputSelection = Boolean(inputVal && inputVal !== placeholder && !inputVal.includes('请选择'));
+                const checkedEl = container.querySelector('input[type="radio"]:checked, input[type="checkbox"]:checked, .cheetah-tag, [class*="selected-item"]');
+                const selected = hasInputSelection || Boolean(checkedEl);
+                const requiredByAttr = Boolean(
+                    container.classList?.contains('cheetah-form-item-required') ||
+                    container.querySelector('.cheetah-form-item-required, [aria-required="true"], input[required]') ||
+                    (container.innerText || '').includes('*')
+                );
+                const required = Boolean(input) || requiredByAttr;
+                return { present: true, required, selected };
+            }"""
+        )
+        if not isinstance(result, dict):
+            return {"present": False, "required": False, "selected": False}
+        return {
+            "present": bool(result.get("present")),
+            "required": bool(result.get("required")),
+            "selected": bool(result.get("selected")),
+        }
+
+    async def _ensure_creation_declaration_ready(self, page: Page) -> None:
+        """Stop BEFORE commit_point if Baijiahao requires a creation declaration and none is selected.
+
+        Never selects a default declaration on the user's behalf.
+        """
+        state = await self._inspect_creation_declaration(page)
+        if state.get("required") and not state.get("selected"):
+            msg = (
+                "百家号要求选择「创作声明类型」，当前未选择（未默认代选，已在点击发布前中止；"
+                "请开启 AI 声明或在百家号页面手动选择创作声明类型后重试）"
+            )
+            baijiahao_logger.error(_msg("⛔", msg))
+            raise ValueError(msg)
+
     async def _submit_publish(self, page: Page) -> None:
         """点击发布按钮并确认成功。"""
         # 确保没有残留弹窗遮挡
@@ -571,18 +859,47 @@ class BaiJiaHaoVideo(BaseVideoUploader):
             await page.wait_for_timeout(1000)
 
         # 百家号发布按钮有 data-testid="publish-btn"
-        publish_btn = page.locator('[data-testid="publish-btn"]').first
-        if not await publish_btn.count():
-            publish_btn = page.locator('button:text-is("发布")').first
-        if not await publish_btn.count():
-            publish_btn = page.locator('button:has-text("发布")').last
+        from utils.publish_helpers import (
+            dismiss_platform_interstitials,
+            finalize_stop_before_commit,
+            is_stop_before_commit,
+        )
+        from utils.selector_registry import get_selectors
+
+        await dismiss_platform_interstitials(page, "baijiahao")
+        publish_btn = None
+        for p_sel in get_selectors(
+            "baijiahao",
+            "publish_buttons",
+            ('[data-testid="publish-btn"]', 'button:text-is("发布")', 'button:has-text("发布")'),
+        ):
+            cand = page.locator(p_sel).last if p_sel == 'button:has-text("发布")' else page.locator(p_sel).first
+            try:
+                if await cand.count() > 0:
+                    publish_btn = cand
+                    break
+            except Exception:
+                continue
+        if publish_btn is None:
+            publish_btn = page.locator('[data-testid="publish-btn"]').first
         await publish_btn.wait_for(state="visible", timeout=15000)
+
+        if is_stop_before_commit():
+            await finalize_stop_before_commit(
+                page,
+                platform="baijiahao",
+                publish_btn=publish_btn,
+                checks={"title": self.title},
+            )
+            return
+
         from utils.sau_events import emit_sau_event
         emit_sau_event("commit_point", message="即将点击百家号发布按钮")
         await publish_btn.click(force=True)
         baijiahao_logger.info(_msg("🏃", "已点击发布按钮"))
 
         # 等待跳转或成功提示（最多30s）
+        last_platform_tip: str | None = None
         start = time.monotonic()
         while time.monotonic() - start < 30:
             url = page.url
@@ -594,15 +911,23 @@ class BaiJiaHaoVideo(BaseVideoUploader):
             if await page.locator('text="百度安全验证"').count():
                 raise RuntimeError("出现百度安全验证，需人工处理")
             # 检查是否有错误提示阻止发布
-            error_toast = page.locator('.cheetah-message-error, .cheetah-message-warning').first
+            error_toast = page.locator(
+                '.cheetah-message-error, .cheetah-message-warning, .cheetah-form-item-explain-error'
+            ).first
             if await error_toast.count() and await error_toast.is_visible():
-                err_text = await error_toast.inner_text()
-                baijiahao_logger.warning(_msg("⚠️", f"发布提示: {err_text}"))
+                err_text = (await error_toast.inner_text() or "").strip()
+                if err_text and err_text != last_platform_tip:
+                    last_platform_tip = err_text
+                    baijiahao_logger.warning(_msg("⚠️", f"发布提示: {err_text}"))
             await page.wait_for_timeout(1000)
 
         # 超时后再检查一次
         if BAIJIAHAO_SUCCESS_URL_PREFIX in page.url or "/rc/content" in page.url:
             baijiahao_logger.success(_msg("🥳", "视频发布成功"))
+        elif last_platform_tip:
+            raise RuntimeError(
+                f"发布后未跳转到成功页面（30s），平台提示：{last_platform_tip}，当前 URL: {page.url}"
+            )
         else:
             raise RuntimeError(f"发布后未跳转到成功页面（30s），当前 URL: {page.url}")
 

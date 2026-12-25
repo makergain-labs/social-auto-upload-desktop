@@ -65,6 +65,18 @@ def schedule_value(value: str):
 
 def add_runtime_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--debug", action="store_true", help="Enable debug mode")
+    parser.add_argument(
+        "--stop-before-commit",
+        action="store_true",
+        dest="stop_before_commit",
+        help="Run full real-page upload/fill/cover/declaration checks and stop BEFORE clicking publish",
+    )
+    parser.add_argument(
+        "--preflight-dir",
+        default=None,
+        dest="preflight_dir",
+        help="Output directory for --stop-before-commit screenshots and JSON reports",
+    )
     headless_group = parser.add_mutually_exclusive_group()
     headless_group.add_argument("--headed", dest="headless", action="store_false", help="Run with browser UI")
     headless_group.add_argument("--headless", dest="headless", action="store_true", help="Run in headless mode")

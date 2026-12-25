@@ -211,7 +211,7 @@ async def threads_setup(
             context = await browser.new_context(no_viewport=not headless)
             page = await context.new_page()
             await page.goto(THREADS_LOGIN_URL, wait_until="domcontentloaded", timeout=90_000)
-            emit_sau_event("waiting_human", kind="qr_login", message="请在打开的 Threads 浏览器窗口完成登录")
+            emit_sau_event("waiting_human", reason="qr_login", message="请在打开的 Threads 浏览器窗口完成登录")
 
             deadline = asyncio.get_running_loop().time() + timeout_seconds
             logged_in = False

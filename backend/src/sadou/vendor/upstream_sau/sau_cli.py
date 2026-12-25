@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 import traceback
 from typing import Sequence
@@ -10,7 +11,7 @@ from typing import Sequence
 from sau_commands import (
     article, douyin, kuaishou, xiaohongshu, bilibili, tencent, alipay, weibo,
     hupu, facebook, facebook_page, instagram, youtube, baijiahao, dayu, xueqiu, zhihu, wechat,
-    tiktok, toutiao, threads, x,
+    tiktok, toutiao, threads, x, iqiyi, xiaoyuzhou,
 )
 from sau_commands.arguments import resolve_account_file
 
@@ -38,6 +39,8 @@ PLATFORMS = {
     "toutiao": toutiao,
     "threads": threads,
     "x": x,
+    "iqiyi": iqiyi,
+    "xiaoyuzhou": xiaoyuzhou,
 }
 
 
@@ -54,6 +57,10 @@ async def dispatch(args: argparse.Namespace) -> int:
     """只按平台分发，不在入口重复平台的业务判断。"""
     if args.platform not in PLATFORMS:
         raise RuntimeError(f"Unsupported platform: {args.platform}")
+    if getattr(args, "stop_before_commit", False):
+        os.environ["SAU_STOP_BEFORE_COMMIT"] = "1"
+    if getattr(args, "preflight_dir", None):
+        os.environ["SAU_PREFLIGHT_DIR"] = str(args.preflight_dir)
     return await PLATFORMS[args.platform].run(args)
 
 

@@ -13,6 +13,7 @@ the storage_state is saved. Reuse it afterwards for fully unattended uploads.
 """
 import asyncio
 import os
+import platform
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -64,6 +65,20 @@ def _extract_studio_channel_id(raw_url: str) -> str | None:
     return match.group(1) if match else None
 
 
+def _desktop_chrome_ua() -> str:
+    norm_plat = platform.system().lower()
+    if norm_plat == "darwin":
+        os_token = "Macintosh; Intel Mac OS X 10_15_7"
+    elif norm_plat == "windows":
+        os_token = "Windows NT 10.0; Win64; x64"
+    else:
+        os_token = "X11; Linux x86_64"
+    return (
+        f"Mozilla/5.0 ({os_token}) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+    )
+
+
 async def cookie_auth(account_file) -> bool:
     """登录态是否仍有效：带 cookie 打开 Studio，没被踢到 Google 登录页且进入了频道页即有效。"""
     async with async_playwright() as playwright:
@@ -73,35 +88,40 @@ async def cookie_auth(account_file) -> bool:
             proxy={"server": YT_PROXY} if YT_PROXY else None,
         )
         try:
-            context = await browser.new_context(storage_state=account_file)
+            context = await browser.new_context(
+                storage_state=account_file,
+                user_agent=_desktop_chrome_ua(),
+            )
             context = await set_init_script(context)
             page = await context.new_page()
             await page.goto(STUDIO_URL, wait_until="domcontentloaded")
-            await page.wait_for_timeout(3000)
-            url = page.url
-            if "accounts.google.com" in url or "/signin" in url.lower():
-                return False
-            if _extract_studio_channel_id(url) is None:
-                return False
-            cid = _extract_studio_channel_id(url)
-            if urlsplit(url).path.rstrip("/").endswith("/404"):
-                return False
-            try:
-                loc = page.locator("ytcp-navigation-drawer, #create-icon, ytcp-entity-page").first
-                ok = await loc.is_visible(timeout=500)
-                if ok and cid:
-                    from utils.account_identity import extract_and_write_platform_identity
-                    await extract_and_write_platform_identity(
-                        "youtube",
-                        page,
-                        context,
-                        account_file,
-                        known_uid=f"yt_channel:{cid}",
-                        allow_fallback_goto=False,
-                    )
-                return ok
-            except Exception:
-                return False
+            ok = False
+            cid = None
+            for _ in range(16):
+                url = page.url
+                if "accounts.google.com" in url or "/signin" in url.lower():
+                    return False
+                cid = _extract_studio_channel_id(url)
+                if cid and not urlsplit(url).path.rstrip("/").endswith("/404"):
+                    try:
+                        loc = page.locator("ytcp-navigation-drawer, #create-icon, ytcp-entity-page").first
+                        if await loc.is_visible(timeout=400):
+                            ok = True
+                            break
+                    except Exception:
+                        pass
+                await page.wait_for_timeout(500)
+            if ok and cid:
+                from utils.account_identity import extract_and_write_platform_identity
+                await extract_and_write_platform_identity(
+                    "youtube",
+                    page,
+                    context,
+                    account_file,
+                    known_uid=f"yt_channel:{cid}",
+                    allow_fallback_goto=False,
+                )
+            return ok
         except Exception:
             return False
         finally:
@@ -258,7 +278,10 @@ class YouTubeVideo(BaseVideoUploader):
             headless=self.headless, channel="chrome",
             proxy={"server": YT_PROXY} if YT_PROXY else None,
         )
-        context = await browser.new_context(storage_state=self.account_file)
+        ctx_kwargs = {"storage_state": self.account_file}
+        if self.headless:
+            ctx_kwargs["user_agent"] = _desktop_chrome_ua()
+        context = await browser.new_context(**ctx_kwargs)
         context = await set_init_script(context)
         page = await context.new_page()
         page.set_default_timeout(60000)

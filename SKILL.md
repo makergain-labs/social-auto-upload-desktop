@@ -22,11 +22,34 @@ sadou --json browsers
 sadou --json groups list
 sadou --json accounts list
 sadou --json accounts create --platform douyin --name "主号"
-sadou --json publish --video /path/to/video.mp4 --account acc_xxx --title "标题" --tags "ai,coding" --dry-run
+
+# 先用 plan 校验分组账号和多比例封面（不创建任务）
+sadou --json plan --video /path/to/video.mp4 --group "明哥秀" --cover-dir /path/to/covers --title "标题" --desc "简介" --tags "搞笑,短视频" --ai-declaration
+
+# 正式提交（也支持重复传 --cover-ratio KEY=PATH 覆盖单个比例或平台封面，如 16:9=/a.jpg 或 douyin=/b.jpg）
+sadou --json publish --video /path/to/video.mp4 --group "明哥秀" --cover-dir /path/to/covers --title "标题" --desc "简介" --tags "搞笑,短视频" --ai-declaration
+sadou --json publish --video /path/to/video.mp4 --account acc_xxx --cover-ratio 16:9=/a.jpg --cover-ratio 3:4=/b.jpg --title "标题" --dry-run
+
 sadou --json batches get bat_xxx
 sadou --json jobs logs job_xxx
 sadou --json batches retry-failed bat_xxx
 sadou --json jobs resolve-unknown job_xxx --resolution failed --note "确认未发布"
+```
+
+## MCP Publish Quick Reference (`sau_plan_publish` / `sau_publish_video`)
+
+`sau_plan_publish` 与 `sau_publish_video` 均支持直接传 `group`（分组名或 ID，自动遵守 `excluded_platforms` 与 `default_tags`，但不会自动开启 `ai_declaration`）以及 `cover_dir`（自动识别目录内 `16x9` / `4x3` / `3x4` / `1x1` / `9x16` 命名封面）或 `cover_map`（显式指定多比例/平台封面，优先级高于 `cover_dir`）：
+
+```json
+{
+  "video_path": "/path/to/video.mp4",
+  "group": "明哥秀",
+  "cover_dir": "/path/to/covers",
+  "title": "标题",
+  "description": "简介",
+  "tags": ["搞笑", "短视频"],
+  "ai_declaration": true
+}
 ```
 
 ## Automated Full-Flow Simulation

@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import platform
+import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -17,6 +20,48 @@ _OVERRIDE_INSTALLED = False
 AUTHENTICATED_STABLE_CHECKS = 3
 _ACTIVE_PERSISTENT_LOCK = threading.Lock()
 _ACTIVE_PERSISTENT_DIRS: set[str] = set()
+_CHROME_MAJOR_CACHE: dict[str, str] = {}
+_CHROME_MAJOR_RE = re.compile(r"(\d+)\.\d+\.\d+")
+
+
+def _build_desktop_chrome_user_agent(executable_path: str | None = None) -> str:
+    """Return a clean desktop Chrome User-Agent without the HeadlessChrome token."""
+    major = "136"
+    if executable_path:
+        exe = Path(executable_path)
+        cache_key = str(exe.resolve()) if exe.exists() else str(exe)
+        cached = _CHROME_MAJOR_CACHE.get(cache_key)
+        if cached:
+            major = cached
+        elif exe.is_file():
+            run_kwargs: dict[str, Any] = {
+                "check": False,
+                "capture_output": True,
+                "text": True,
+                "timeout": 3,
+            }
+            if os.name == "nt":
+                run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            try:
+                completed = subprocess.run([str(exe), "--version"], **run_kwargs)
+                if completed.returncode == 0:
+                    match = _CHROME_MAJOR_RE.search(completed.stdout or completed.stderr or "")
+                    if match:
+                        major = match.group(1)
+                        _CHROME_MAJOR_CACHE[cache_key] = major
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    norm_plat = platform.system().lower()
+    if norm_plat == "darwin":
+        os_token = "Macintosh; Intel Mac OS X 10_15_7"
+    elif norm_plat == "windows":
+        os_token = "Windows NT 10.0; Win64; x64"
+    else:
+        os_token = "X11; Linux x86_64"
+    return (
+        f"Mozilla/5.0 ({os_token}) AppleWebKit/537.36 "
+        f"(KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
+    )
 
 
 def resolve_local_chrome_executable() -> str:
@@ -154,6 +199,23 @@ def _apply_chromium_launch_override(browser_type: Any, kwargs: dict[str, Any]) -
             changed = True
 
     return updated if changed else kwargs
+
+
+def _resolve_effective_user_data_dir(override_kwargs: dict[str, Any]) -> str:
+    """Keep chrome-headless-shell on a sibling profile dir so Google Chrome's v11 Cookies DB is never overwritten with v10."""
+    base = resolve_browser_user_data_dir()
+    if not base:
+        return ""
+    if bool(override_kwargs.get("headless", True)):
+        headless_exe = resolve_local_headless_chrome_executable()
+        full_exe = resolve_local_chrome_executable()
+        if (
+            headless_exe
+            and override_kwargs.get("executable_path") == headless_exe
+            and headless_exe != full_exe
+        ):
+            return f"{base}_headless"
+    return base
 
 
 def _reserve_persistent_dir(user_data_dir: str) -> str | None:
@@ -321,6 +383,8 @@ def _merge_persistent_kwargs(
     seed_state = ctx_copy.pop("storage_state", None)
     merged.update(ctx_copy)
     merged.setdefault("locale", "zh-CN")
+    if merged.get("headless", True) and not merged.get("user_agent"):
+        merged["user_agent"] = _build_desktop_chrome_user_agent(merged.get("executable_path"))
     merged["args"] = _merge_lean_chrome_args(merged.get("args"), cache_dir)
     if merged.get("executable_path"):
         merged.pop("channel", None)
@@ -439,14 +503,37 @@ class _PersistentBrowserProxy:
         marker_path = Path(self._norm_dir) / self._MIGRATION_MARKER
         if seed_state is None:
             return
+        seed_mtime: float | None = None
+        if isinstance(seed_state, (str, Path)):
+            try:
+                sp = Path(seed_state).expanduser()
+                if sp.is_file():
+                    seed_mtime = sp.stat().st_mtime
+            except OSError:
+                seed_mtime = None
+        seed_newer_than_marker = False
         if marker_path.exists():
             try:
                 existing_marker = json.loads(marker_path.read_text(encoding="utf-8"))
-                if isinstance(existing_marker, dict) and existing_marker.get("status") in {
-                    "migrated",
-                    "skipped_empty",
-                    "skipped_existing_cookies",
-                }:
+                marker_fresh = True
+                if seed_mtime is not None:
+                    try:
+                        marker_mtime = marker_path.stat().st_mtime
+                        marker_fresh = marker_mtime >= seed_mtime
+                        if seed_mtime > marker_mtime:
+                            seed_newer_than_marker = True
+                    except OSError:
+                        marker_fresh = True
+                if (
+                    marker_fresh
+                    and isinstance(existing_marker, dict)
+                    and existing_marker.get("status")
+                    in {
+                        "migrated",
+                        "skipped_empty",
+                        "skipped_existing_cookies",
+                    }
+                ):
                     return
             except (OSError, ValueError):
                 # Recover from corrupt marker by retrying migration.
@@ -460,7 +547,7 @@ class _PersistentBrowserProxy:
         if seed_cookies:
             try:
                 existing = await ctx.cookies()
-                if not _seed_has_overlapping_cookies(seed_cookies, existing):
+                if seed_newer_than_marker or not _seed_has_overlapping_cookies(seed_cookies, existing):
                     await ctx.add_cookies(seed_cookies)
                     status = "migrated"
                 else:
@@ -643,14 +730,37 @@ class _SyncPersistentBrowserProxy:
         marker_path = Path(self._norm_dir) / self._MIGRATION_MARKER
         if seed_state is None:
             return
+        seed_mtime: float | None = None
+        if isinstance(seed_state, (str, Path)):
+            try:
+                sp = Path(seed_state).expanduser()
+                if sp.is_file():
+                    seed_mtime = sp.stat().st_mtime
+            except OSError:
+                seed_mtime = None
+        seed_newer_than_marker = False
         if marker_path.exists():
             try:
                 existing_marker = json.loads(marker_path.read_text(encoding="utf-8"))
-                if isinstance(existing_marker, dict) and existing_marker.get("status") in {
-                    "migrated",
-                    "skipped_empty",
-                    "skipped_existing_cookies",
-                }:
+                marker_fresh = True
+                if seed_mtime is not None:
+                    try:
+                        marker_mtime = marker_path.stat().st_mtime
+                        marker_fresh = marker_mtime >= seed_mtime
+                        if seed_mtime > marker_mtime:
+                            seed_newer_than_marker = True
+                    except OSError:
+                        marker_fresh = True
+                if (
+                    marker_fresh
+                    and isinstance(existing_marker, dict)
+                    and existing_marker.get("status")
+                    in {
+                        "migrated",
+                        "skipped_empty",
+                        "skipped_existing_cookies",
+                    }
+                ):
                     return
             except (OSError, ValueError):
                 pass
@@ -663,7 +773,7 @@ class _SyncPersistentBrowserProxy:
         if seed_cookies:
             try:
                 existing = ctx.cookies()
-                if not _seed_has_overlapping_cookies(seed_cookies, existing):
+                if seed_newer_than_marker or not _seed_has_overlapping_cookies(seed_cookies, existing):
                     ctx.add_cookies(seed_cookies)
                     status = "migrated"
                 else:
@@ -760,7 +870,7 @@ def _patch_browser_type_module(module_name: str, *, is_async: bool) -> None:
         if orig_launch is not None:
             async def wrapped_launch(self: Any, *args: Any, **kwargs: Any) -> Any:
                 override_kwargs = _apply_chromium_launch_override(self, kwargs)
-                user_data_dir = resolve_browser_user_data_dir()
+                user_data_dir = _resolve_effective_user_data_dir(override_kwargs)
                 if (
                     getattr(self, "name", "chromium") == "chromium"
                     and user_data_dir
@@ -788,6 +898,10 @@ def _patch_browser_type_module(module_name: str, *, is_async: bool) -> None:
                         override_kwargs.get("args"),
                         env_cache or None,
                     )
+                    if override_kwargs.get("headless", True) and not override_kwargs.get("user_agent"):
+                        override_kwargs["user_agent"] = _build_desktop_chrome_user_agent(
+                            override_kwargs.get("executable_path")
+                        )
                 return await orig_launch_persistent(self, *args, **override_kwargs)
 
             browser_type_cls.launch_persistent_context = wrapped_launch_persistent
@@ -795,7 +909,7 @@ def _patch_browser_type_module(module_name: str, *, is_async: bool) -> None:
         if orig_launch is not None:
             def wrapped_launch_sync(self: Any, *args: Any, **kwargs: Any) -> Any:
                 override_kwargs = _apply_chromium_launch_override(self, kwargs)
-                user_data_dir = resolve_browser_user_data_dir()
+                user_data_dir = _resolve_effective_user_data_dir(override_kwargs)
                 if (
                     getattr(self, "name", "chromium") == "chromium"
                     and user_data_dir
@@ -823,6 +937,10 @@ def _patch_browser_type_module(module_name: str, *, is_async: bool) -> None:
                         override_kwargs.get("args"),
                         env_cache or None,
                     )
+                    if override_kwargs.get("headless", True) and not override_kwargs.get("user_agent"):
+                        override_kwargs["user_agent"] = _build_desktop_chrome_user_agent(
+                            override_kwargs.get("executable_path")
+                        )
                 return orig_launch_persistent(self, *args, **override_kwargs)
 
             browser_type_cls.launch_persistent_context = wrapped_launch_persistent_sync

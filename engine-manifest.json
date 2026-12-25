@@ -157,6 +157,20 @@
       "login_url": "https://www.threads.net/login",
       "creator_url": "https://www.threads.net/",
       "supported_in_v01": true
+    },
+    "iqiyi": {
+      "display_name": "爱奇艺",
+      "region": "domestic",
+      "login_url": "https://creator.iqiyi.com/",
+      "creator_url": "https://creator.iqiyi.com/",
+      "supported_in_v01": true
+    },
+    "xiaoyuzhou": {
+      "display_name": "小宇宙",
+      "region": "domestic",
+      "login_url": "https://podcaster.xiaoyuzhoufm.com/podcast",
+      "creator_url": "https://podcaster.xiaoyuzhoufm.com/podcast",
+      "supported_in_v01": true
     }
   }
 }

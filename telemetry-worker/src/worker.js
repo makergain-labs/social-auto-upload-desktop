@@ -43,10 +43,12 @@ export const PLATFORMS = [
   { key: "facebook-page", display_name: "Facebook 专页", region: "overseas", high_risk: false },
   { key: "x", display_name: "X / Twitter", region: "overseas", high_risk: false },
   { key: "threads", display_name: "Threads", region: "overseas", high_risk: false },
+  { key: "iqiyi", display_name: "爱奇艺", region: "domestic", high_risk: false },
+  { key: "xiaoyuzhou", display_name: "小宇宙", region: "domestic", high_risk: false },
 ];
 
 export const PLATFORM_MAP = new Map(PLATFORMS.map((p) => [p.key, p]));
-export const VALID_CONTENT_TYPES = new Set(["video", "image_note", "article"]);
+export const VALID_CONTENT_TYPES = new Set(["video", "image_note", "article", "audio"]);
 export const VALID_OUTCOMES = new Set(["success", "failed", "unknown"]);
 export const VALID_ERROR_CODES = new Set([
   "user_input",

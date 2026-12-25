@@ -219,6 +219,7 @@ async def _capture_failure_snapshot(
                 rec["text_snippet"] = _sanitize_text(str(body_text or ""))[:800]
             except Exception:
                 rec["text_snippet"] = ""
+            rec["dom_clues"] = await collect_dom_clues(page)
             try:
                 png_name = f"{stem}_p{idx}.png"
                 png_path = failure_dir / png_name
@@ -262,6 +263,175 @@ async def _capture_failure_snapshot(
         )
     except Exception:
         return
+
+
+async def collect_dom_clues(page: Any) -> dict[str, Any]:
+    """Collect sanitized DOM clues (errors, dialogs/overlays, file inputs, visible buttons)."""
+    if not hasattr(page, "evaluate"):
+        return {}
+    try:
+        raw = await page.evaluate(
+            """() => {
+                const isVis = (el) => {
+                    if (!el || !el.getBoundingClientRect) return false;
+                    const r = el.getBoundingClientRect();
+                    if (r.width <= 0 || r.height <= 0) return false;
+                    const cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+                    if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0')) return false;
+                    return true;
+                };
+                const norm = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+                const errors = [];
+                const seenErr = new Set();
+                for (const el of document.querySelectorAll('.el-form-item__error, .el-message--error, .el-message--warning, .cheetah-message-error, .cheetah-form-item-explain-error, .semi-toast-content, .semi-form-field-error-message, .ant-message-error, [role="alert"], [class*="error-tip"]')) {
+                    if (!isVis(el)) continue;
+                    const txt = norm(el.innerText || el.textContent).slice(0, 140);
+                    if (txt && !seenErr.has(txt)) { seenErr.add(txt); errors.push(txt); }
+                    if (errors.length >= 10) break;
+                }
+                const dialogs = [];
+                for (const el of document.querySelectorAll('[role="dialog"], .cheetah-popover-inner, .cheetah-modal-wrap, .setCover-sideBar, .el-dialog, .common-modal-confirm-modal, .react-joyride__overlay')) {
+                    if (!isVis(el)) continue;
+                    dialogs.push({
+                        tag: el.tagName,
+                        cls: String(el.className || '').slice(0, 120),
+                        text: norm(el.innerText || el.textContent).slice(0, 140),
+                    });
+                    if (dialogs.length >= 8) break;
+                }
+                const fileInputs = [];
+                for (const inp of document.querySelectorAll('input[type="file"]')) {
+                    fileInputs.push({
+                        accept: String(inp.getAttribute('accept') || ''),
+                        visible: isVis(inp),
+                    });
+                    if (fileInputs.length >= 8) break;
+                }
+                const buttons = [];
+                const seenBtn = new Set();
+                for (const btn of document.querySelectorAll('button, [role="button"]')) {
+                    if (!isVis(btn)) continue;
+                    const txt = norm(btn.innerText || btn.textContent).slice(0, 40);
+                    if (txt && !seenBtn.has(txt)) { seenBtn.add(txt); buttons.push(txt); }
+                    if (buttons.length >= 20) break;
+                }
+                return { visible_errors: errors, visible_dialogs: dialogs, file_inputs: fileInputs, visible_buttons: buttons };
+            }"""
+        )
+        if not isinstance(raw, dict):
+            return {}
+        return {
+            "visible_errors": [_sanitize_text(str(x))[:140] for x in (raw.get("visible_errors") or [])[:10]],
+            "visible_dialogs": [
+                {
+                    "tag": str(d.get("tag") or "")[:20],
+                    "cls": str(d.get("cls") or "")[:120],
+                    "text": _sanitize_text(str(d.get("text") or ""))[:140],
+                }
+                for d in (raw.get("visible_dialogs") or [])[:8]
+                if isinstance(d, dict)
+            ],
+            "file_inputs": [
+                {"accept": str(fi.get("accept") or "")[:80], "visible": bool(fi.get("visible"))}
+                for fi in (raw.get("file_inputs") or [])[:8]
+                if isinstance(fi, dict)
+            ],
+            "visible_buttons": [_sanitize_text(str(x))[:40] for x in (raw.get("visible_buttons") or [])[:20]],
+        }
+    except Exception:
+        return {}
+
+
+async def capture_preflight_snapshot(
+    page: Any,
+    *,
+    platform: str,
+    output_dir: Path,
+    checks: dict[str, Any] | None = None,
+    audit: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Capture a full-page sanitized screenshot and JSON report for stop-before-commit preflight."""
+    out_dir = Path(output_dir).expanduser()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        try:
+            os.chmod(out_dir, 0o700)
+        except OSError:
+            pass
+
+    now = datetime.now(timezone.utc)
+    plat_slug = _safe_slug(platform, "platform")
+    stamp = now.strftime("%Y-%m-%d_%H%M%S_%f")[:22]
+    stem = f"{stamp}_{plat_slug}_preflight"
+    png_path = out_dir / f"{stem}.png"
+    json_path = out_dir / f"{stem}.json"
+
+    try:
+        raw_url = str(getattr(page, "url", "") or "")
+    except Exception:
+        raw_url = ""
+    safe_url = _sanitize_url(raw_url)
+    sensitive = await _is_sensitive_page(page, safe_url)
+
+    dom_clues: dict[str, Any] = {}
+    screenshot_saved: str | None = None
+    title = ""
+    snippet = ""
+    redacted_reason: str | None = None
+
+    if sensitive:
+        redacted_reason = "auth_or_sensitive_page"
+    else:
+        try:
+            title = _sanitize_text(str(await page.title()))[:200]
+        except Exception:
+            title = ""
+        try:
+            body_text = await page.evaluate(
+                "() => (document.body && document.body.innerText ? document.body.innerText.slice(0, 1200) : '')"
+            )
+            snippet = _sanitize_text(str(body_text or ""))[:1200]
+        except Exception:
+            snippet = ""
+        dom_clues = await collect_dom_clues(page)
+        try:
+            await page.screenshot(path=str(png_path), full_page=True, timeout=10_000)
+            if os.name != "nt":
+                try:
+                    os.chmod(png_path, 0o600)
+                except OSError:
+                    pass
+            screenshot_saved = str(png_path)
+        except Exception:
+            screenshot_saved = None
+
+    report = {
+        "capture_safety_version": 2,
+        "mode": "stop_before_commit",
+        "clicked_publish": False,
+        "ts": now.isoformat(),
+        "platform": plat_slug,
+        "url": safe_url,
+        "title": title,
+        "redacted_reason": redacted_reason,
+        "text_snippet": snippet,
+        "dom_clues": dom_clues,
+        "checks": checks or {},
+        "audit": audit or {},
+        "screenshot": screenshot_saved,
+    }
+    json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if os.name != "nt":
+        try:
+            os.chmod(json_path, 0o600)
+        except OSError:
+            pass
+
+    return {
+        "screenshot": screenshot_saved,
+        "report_json": str(json_path),
+        "dom_clues": dom_clues,
+    }
 
 
 def _patch_async_api_module(module_name: str) -> None:

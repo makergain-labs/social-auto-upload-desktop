@@ -103,6 +103,8 @@ def remove_qrcode_file(qrcode_path: Path | None) -> bool:
 
 def decode_qrcode_from_path(qrcode_path: Path) -> str | None:
     emit_desktop_qrcode(image_path=qrcode_path)
+    if os.environ.get("SAU_DESKTOP_EVENTS", "").strip() == "1":
+        return "__desktop_inline__"
     # Windows 下 cv2.imread 对中文路径不稳定，优先走 numpy+imdecode
     image = None
     try:

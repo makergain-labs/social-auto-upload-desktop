@@ -1,0 +1,233 @@
+{
+  "baijiahao": {
+    "title_editors": [
+      "div[data-lexical-editor=\"true\"][contenteditable=\"true\"]",
+      "div[class*=\"contentEditable\"]"
+    ],
+    "cover_entries": [
+      "[data-testid=\"select-cover\"]",
+      "text=\"设置封面\"",
+      "text=\"选择封面\"",
+      "text=\"上传封面\"",
+      "text=\"编辑封面\""
+    ],
+    "cover_modals": [
+      ".cheetah-modal-wrap:visible",
+      "[role=\"dialog\"]:visible"
+    ],
+    "cover_upload_buttons": [
+      "button:has-text(\"上传\")",
+      "div:has-text(\"上传\"):not(:has(*)):visible"
+    ],
+    "cover_inputs": [
+      "input[type=\"file\"][accept*=\"image\"]",
+      "input[type=\"file\"][accept*=\"jpg\"]",
+      "input[type=\"file\"][accept*=\"png\"]"
+    ],
+    "cover_confirm_buttons": [
+      "button:has-text(\"确定\")",
+      "button:has-text(\"完成\")",
+      "button:has-text(\"确认\")"
+    ],
+    "declaration_trigger": [
+      "input[placeholder=\"请选择创作声明\"]"
+    ],
+    "declaration_dialogs": [
+      "[role=\"dialog\"]:has-text(\"必选声明\"):visible",
+      ".cheetah-modal-wrap:visible"
+    ],
+    "blocking_popovers": [
+      ".cheetah-popover-inner:has-text(\"新增智能文案\")",
+      "div[role=\"tooltip\"].cheetah-popover-inner",
+      ".cheetah-popover:not(.cheetah-popover-hidden) .cheetah-popover-inner"
+    ],
+    "popover_close_controls": [
+      "button",
+      "[role=\"button\"]",
+      "[aria-label*=\"关闭\"]",
+      "[aria-label*=\"close\" i]",
+      "[class*=\"close\"]",
+      "span[class*=\"icon\"]",
+      "svg",
+      ":text-is(\"×\")",
+      ":text-is(\"✕\")"
+    ],
+    "notice_dismiss_buttons": [
+      "button:has-text(\"我知道了\")"
+    ],
+    "blocking_overlays": [
+      ".cheetah-popover-inner:has-text(\"新增智能文案\")",
+      ".cheetah-modal-wrap:visible"
+    ],
+    "publish_buttons": [
+      "[data-testid=\"publish-btn\"]",
+      "button:text-is(\"发布\")",
+      "button:has-text(\"发布\")"
+    ],
+    "form_errors": [
+      ".cheetah-message-error",
+      ".cheetah-message-warning",
+      ".cheetah-form-item-explain-error"
+    ]
+  },
+  "iqiyi": {
+    "cover_entries": [
+      "button:has-text('选择封面')",
+      ":text-is('选择封面')",
+      "[class*='cover'] :text('选择封面')",
+      ":text('选择封面')"
+    ],
+    "cover_sidebars": [
+      "div.setCover-sideBar",
+      "div.setCover-popup",
+      ".el-dialog:visible",
+      "[role='dialog']:visible"
+    ],
+    "cover_inputs": [
+      ".setCover-sideBar input[type='file']",
+      "input[type='file'][accept*='jpg']",
+      "input[type='file'][accept*='jpeg']",
+      "input[type='file'][accept*='png']",
+      "input[type='file'][accept*='image']"
+    ],
+    "cover_upload_buttons": [
+      "button:has-text('选择图片')",
+      ":text('本地上传图片')",
+      "button:has-text('上传封面')"
+    ],
+    "cover_save_buttons": [
+      "div.setCover-btn button",
+      "div.setCover-sideBar button:has-text('完成')",
+      "div.setCover-sideBar button:has-text('确定')",
+      ".el-dialog:visible button:has-text('完成')",
+      ".el-dialog:visible button:has-text('确定')",
+      "button:has-text('完成')",
+      "button:has-text('保存')"
+    ],
+    "declaration_group": [
+      ".form-declare-group"
+    ],
+    "blocking_overlays": [
+      "div.setCover-sideBar",
+      ".el-dialog__wrapper:visible",
+      "[role='dialog']:visible"
+    ],
+    "publish_buttons": [
+      ".catalog-btn-box-left button:has-text('发布作品')",
+      ".catalog-btn-box-left button.el-button--success",
+      "button.el-button--success:has-text('发布作品')",
+      "button:has-text('提交发布')"
+    ],
+    "form_errors": [
+      ".el-form-item__error",
+      ".el-message--error",
+      ".el-message--warning",
+      "[class*='toast']"
+    ]
+  },
+  "tiktok": {
+    "overlay_selectors": [
+      "#react-joyride-portal .react-joyride__overlay",
+      ".react-joyride__overlay",
+      "#react-joyride-portal [data-test-id='overlay']"
+    ],
+    "overlay_dismiss_selectors": [
+      "#react-joyride-portal button:has-text('知道了')",
+      "#react-joyride-portal button:has-text('Got it')",
+      "#react-joyride-portal button:has-text('Skip')",
+      "#react-joyride-portal button:has-text('跳过')",
+      "#react-joyride-portal button[data-action='skip']",
+      "#react-joyride-portal button[data-action='close']",
+      "#react-joyride-portal button[data-action='primary']",
+      "#react-joyride-portal [aria-label='Skip']",
+      "#react-joyride-portal [aria-label='Close']",
+      "#react-joyride-portal button:has-text('Close')",
+      "#react-joyride-portal button:has-text('关闭')",
+      "#react-joyride-portal button:has-text('Next')",
+      "#react-joyride-portal button:has-text('下一步')",
+      "[class*='react-joyride__tooltip'] button"
+    ],
+    "dialog_selectors": [
+      "[role='dialog'][data-state='open']",
+      "[role='dialog'][aria-modal='true']",
+      "div.cover-edit-panel:not(.hide-panel)"
+    ],
+    "dialog_close_selectors": [
+      "button:has-text('取消')",
+      "button:has-text('Cancel')",
+      "button[aria-label='Close']",
+      "button[aria-label='关闭']"
+    ],
+    "confirm_modal_selectors": [
+      "div.common-modal-confirm-modal",
+      "[role='dialog'][data-state='open']",
+      "[role='dialog'][aria-modal='true']",
+      "div.TUXModal"
+    ],
+    "confirm_post_buttons": [
+      "button:has-text('Post now')",
+      "button:has-text('立即发布')",
+      "button:has-text('Continue to post')",
+      "button:has-text('继续发布')"
+    ],
+    "confirm_cancel_buttons": [
+      "button:has-text('Cancel')",
+      "button:has-text('取消')"
+    ],
+    "blocking_overlays": [
+      "#react-joyride-portal .react-joyride__overlay",
+      ".react-joyride__overlay",
+      "[role='dialog'][data-state='open']",
+      "[role='dialog'][aria-modal='true']",
+      "div.cover-edit-panel:not(.hide-panel)"
+    ],
+    "publish_buttons": [
+      "button[data-e2e=\"post_video_button\"]",
+      "div.button-group button:has-text(\"Post\")",
+      "div.button-group button:has-text(\"Schedule\")",
+      "div.button-group button:has-text(\"发布\")",
+      "div.button-group button:has-text(\"预约发布\")"
+    ],
+    "form_errors": [
+      "[role='alert']",
+      "[class*='error-tip']",
+      "[class*='errorText']",
+      "[class*='toast']"
+    ]
+  },
+  "douyin": {
+    "notice_dismiss_buttons": [
+      "button:has-text('我知道了')"
+    ],
+    "blocking_overlays": [
+      ".shepherd-element",
+      ".shepherd-modal-overlay-container"
+    ],
+    "form_errors": [
+      ".semi-toast-content",
+      ".semi-form-field-error-message",
+      "[class*='error']"
+    ]
+  },
+  "kuaishou": {
+    "survey_dialog_dismiss_buttons": [
+      "button:has-text('暂不评价')",
+      "button:has-text('以后再说')",
+      "button:has-text('稍后再说')",
+      "button:has-text('关闭')"
+    ],
+    "notice_dismiss_buttons": [
+      "button:has-text('我知道了')",
+      "button[type=\"button\"] span:text(\"我知道了\")"
+    ],
+    "blocking_overlays": [
+      "[role='dialog']:visible",
+      ".ant-modal-wrap:visible"
+    ],
+    "form_errors": [
+      ".ant-message-error",
+      ".ant-form-item-explain-error",
+      "[class*='toast']"
+    ]
+  }
+}

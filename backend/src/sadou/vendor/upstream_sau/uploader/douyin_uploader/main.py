@@ -327,29 +327,29 @@ async def douyin_setup(account_file, handle=False, return_detail=False, qrcode_c
 
 
 async def _extract_douyin_qrcode_src(page: Page) -> str:
-    # 等 SPA 加载完成（不只等"扫码登录"文字，否则抖音慢加载时 30s 就超时）。
-    # 给 domcontentloaded 后足够时间让客户端 JS 注入登录卡。
-    try:
-        await page.wait_for_load_state("networkidle", timeout=15000)
-    except Exception:
-        pass
     scan_login_tab = page.get_by_text("扫码登录", exact=True).first
     # attached 状态：DOM 里出现即可，不要求 visible/渲染完整，避免 race
     await scan_login_tab.wait_for(state="attached", timeout=60000)
 
     # 新版抖音创作者中心 (single_tab + animate_qrcode_container) 不再用 aria-label="二维码"。
-    # 按优先级兜底多个 selector，至少一个能命中即可。
+    # 合并等待任一二维码 selector 出现，避免 networkidle 被埋点请求拖慢 15s。
     qrcode_selectors = [
         'div#animate_qrcode_container img[src^="data:image"]',
         'div[class*="animate_qrcode_container"] img[src^="data:image"]',
         'div[class*="scan_qrcode_login_content"] img[src^="data:image"]',
         'img[aria-label="二维码"]',
     ]
+    combined_selector = ", ".join(qrcode_selectors)
     last_err: Exception | None = None
+    try:
+        await page.locator(combined_selector).first.wait_for(state="attached", timeout=20000)
+    except Exception as e:
+        last_err = e
     for sel in qrcode_selectors:
         qrcode_img = page.locator(sel).first
         try:
-            await qrcode_img.wait_for(state="attached", timeout=10000)
+            if await qrcode_img.count() == 0:
+                await qrcode_img.wait_for(state="attached", timeout=4000)
         except Exception as e:
             last_err = e
             continue
@@ -1338,6 +1338,20 @@ class DouYinVideo(DouYinBaseUploader):
                         await asyncio.sleep(1.0)
                         continue
                     disabled_since = None
+                    from utils.publish_helpers import (
+                        dismiss_platform_interstitials,
+                        finalize_stop_before_commit,
+                        is_stop_before_commit,
+                    )
+                    if is_stop_before_commit():
+                        await dismiss_platform_interstitials(page, "douyin")
+                        await finalize_stop_before_commit(
+                            page,
+                            platform="douyin",
+                            publish_btn=publish_button.first,
+                            checks={"title": self.title},
+                        )
+                        return
                     from utils.sau_events import emit_sau_event
                     emit_sau_event("commit_point", message="即将点击抖音视频发布按钮")
                     clicked_publish = True

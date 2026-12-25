@@ -31,6 +31,8 @@ XIAOHONGSHU_USER_INFO_API = "https://creator.xiaohongshu.com/api/galaxy/user/inf
 TOUTIAO_MEDIA_INFO_API = "https://mp.toutiao.com/mp/agw/media/get_media_info"
 BAIJIAHAO_APPINFO_API = "https://baijiahao.baidu.com/builder/app/appinfo"
 WEIBO_PROFILE_INFO_API = "https://weibo.com/ajax/profile/info"
+XIAOYUZHOU_PROFILE_API = "https://podcaster-api.xiaoyuzhoufm.com/v1/profile/get"
+TIKTOK_STUDIO_USER_API = "https://www.tiktok.com/tiktokstudio/api/web/user?aid=1988"
 
 _DEFAULT_NICKNAME_BLACKLIST: frozenset[str] = frozenset(
     {
@@ -465,6 +467,42 @@ PLATFORM_IDENTITY_SPECS: dict[str, PlatformIdentitySpec] = {
         avatar_selectors=(".header-info img", "[class*='avatar'] img"),
         bg_selectors=(".header-info [class*='avatar']",),
     ),
+    "iqiyi": PlatformIdentitySpec(
+        cookie_uid_names=("P00003",),
+        cookie_domains=("iqiyi.com",),
+        name_selectors=(
+            "[class*='user-info'] [class*='name']",
+            "[class*='account'] [class*='name']",
+            "[class*='nickname']",
+            "[class*='userName']",
+        ),
+        avatar_selectors=(
+            "[class*='user-info'] img",
+            "[class*='avatar'] img",
+            "img[class*='avatar']",
+        ),
+        bg_selectors=("[class*='avatar']",),
+    ),
+    "xiaoyuzhou": PlatformIdentitySpec(
+        name_selectors=(
+            "[class*='mantine-Avatar-root'] ~ [class*='mantine-Text-root']",
+            "[class*='buttonText']",
+            "[class*='podcast'] [class*='name']",
+            "[class*='podcast'] [class*='title']",
+            "[class*='user'] [class*='name']",
+            "[class*='nickname']",
+        ),
+        avatar_selectors=(
+            "img.mantine-Avatar-image",
+            ".mantine-Avatar-root img",
+            "img[src*='xyzcdn.net']",
+            "[class*='podcast'] img",
+            "[class*='avatar'] img",
+            "img[class*='avatar']",
+        ),
+        bg_selectors=("[class*='avatar']",),
+        api_kind="xiaoyuzhou",
+    ),
     "zhihu": PlatformIdentitySpec(
         avatar_selectors=("button.AppHeader-profileEntry img[alt^='点击打开'][alt$='的主页']",),
         alt_cleanup=_strip_zhihu_alt,
@@ -518,11 +556,15 @@ PLATFORM_IDENTITY_SPECS: dict[str, PlatformIdentitySpec] = {
             "[class*='nickname']",
         ),
         avatar_selectors=(
+            "img[src*='avt-'][src*='tiktokcdn']",
+            "img[src*='tiktokcdn'][src*='cropcenter']",
+            "img[src*='avt-']",
             "[data-e2e*='avatar'] img",
             "[class*='avatar'] img",
             "header img",
         ),
         bg_selectors=("[data-e2e*='avatar']", "[class*='avatar']"),
+        api_kind="tiktok",
     ),
     "youtube": PlatformIdentitySpec(
         name_selectors=(
@@ -583,10 +625,11 @@ async def fetch_api_identity(
     context: Any,
     *,
     uid: str | None = None,
+    page: Any = None,
 ) -> tuple[str | None, str | None, str | None]:
     """Call platform's own lightweight session API to read (uid_hint, nickname, avatar_url)."""
     req = getattr(context, "request", None)
-    if req is None:
+    if req is None and page is None:
         return None, None, None
     try:
         if api_kind == "douyin":
@@ -667,6 +710,8 @@ async def fetch_api_identity(
             return None, nick, avatar
 
         if api_kind == "baijiahao":
+            if req is None:
+                return None, None, None
             resp = await req.get(BAIJIAHAO_APPINFO_API, timeout=5000)
             if not resp.ok:
                 return None, None, None
@@ -675,9 +720,121 @@ async def fetch_api_identity(
             user = data.get("user") if isinstance(data, dict) else None
             if not isinstance(user, dict):
                 return None, None, None
+            uid_hint = str(user.get("app_id") or user.get("userid") or user.get("id") or "").strip() or None
             nick = clean_nickname(user.get("name") or user.get("display_name"))
             avatar = normalize_avatar_url(user.get("avatar") or user.get("avatar_unify"))
-            return None, nick, avatar
+            return uid_hint, nick, avatar
+
+        if api_kind == "xiaoyuzhou":
+            if req is None:
+                return None, None, None
+            cookies: list[dict[str, Any]] = []
+            try:
+                cookies = await context.cookies("https://podcaster.xiaoyuzhoufm.com")
+            except TypeError:
+                cookies = await context.cookies()
+            except Exception:
+                try:
+                    cookies = await context.cookies()
+                except Exception:
+                    cookies = []
+            if not cookies:
+                try:
+                    cookies = await context.cookies()
+                except Exception:
+                    cookies = []
+            token = ""
+            for ck in cookies:
+                if not isinstance(ck, dict):
+                    continue
+                if str(ck.get("name") or "").strip() == "x-jike-access-token":
+                    val = str(ck.get("value") or "").strip()
+                    if val:
+                        token = val
+                        break
+            if not token:
+                return None, None, None
+            resp = await req.get(
+                XIAOYUZHOU_PROFILE_API,
+                headers={
+                    "x-jike-access-token": token,
+                    "Origin": "https://podcaster.xiaoyuzhoufm.com",
+                    "Referer": "https://podcaster.xiaoyuzhoufm.com/",
+                },
+                timeout=6000,
+            )
+            if not resp.ok:
+                return None, None, None
+            payload = await resp.json()
+            data = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(data, dict):
+                return None, None, None
+            uid_hint = str(data.get("uid") or "").strip() or None
+            nick = clean_nickname(data.get("nickname"))
+            avatar_obj = data.get("avatar") if isinstance(data.get("avatar"), dict) else {}
+            picture = avatar_obj.get("picture") if isinstance(avatar_obj.get("picture"), dict) else {}
+            avatar: str | None = None
+            for field in ("smallPicUrl", "middlePicUrl", "picUrl", "thumbnailUrl", "largePicUrl"):
+                avatar = normalize_avatar_url(picture.get(field))
+                if avatar:
+                    break
+            return uid_hint, nick, avatar
+
+        if api_kind == "tiktok":
+            payload: Any = None
+            if page is not None:
+                try:
+                    payload = await page.evaluate(
+                        """async () => {
+                            try {
+                                const r = await fetch("/tiktokstudio/api/web/user?aid=1988", {credentials: "include"});
+                                if (!r.ok) return null;
+                                return await r.json();
+                            } catch (e) {
+                                return null;
+                            }
+                        }"""
+                    )
+                except Exception:
+                    payload = None
+            if payload is None and req is not None:
+                resp = await req.get(
+                    TIKTOK_STUDIO_USER_API,
+                    headers={"Referer": "https://www.tiktok.com/tiktokstudio/upload?lang=en"},
+                    timeout=6000,
+                )
+                if resp.ok:
+                    payload = await resp.json()
+            if not isinstance(payload, dict):
+                return None, None, None
+            ubi = payload.get("userBaseInfo") if isinstance(payload.get("userBaseInfo"), dict) else {}
+            uprof = ubi.get("UserProfile") if isinstance(ubi.get("UserProfile"), dict) else {}
+            user_base = uprof.get("UserBase") if isinstance(uprof.get("UserBase"), dict) else {}
+            uid_hint = str(payload.get("userId") or user_base.get("Id") or "").strip() or None
+            nick = clean_nickname(user_base.get("NickName") or user_base.get("UniqId"))
+            avatar = None
+            avatars = user_base.get("Avatars")
+            if isinstance(avatars, list):
+                for entry in avatars:
+                    if not isinstance(entry, dict):
+                        continue
+                    url_info = entry.get("UrlInfo") if isinstance(entry.get("UrlInfo"), dict) else {}
+                    url_list = url_info.get("UrlList")
+                    if isinstance(url_list, list):
+                        for cand in url_list:
+                            avatar = normalize_avatar_url(cand)
+                            if avatar:
+                                break
+                    if avatar:
+                        break
+            if not avatar:
+                avatar_uris = user_base.get("AvatarUris")
+                if isinstance(avatar_uris, dict):
+                    for cand in avatar_uris.values():
+                        avatar = normalize_avatar_url(cand)
+                        if avatar:
+                            break
+            return uid_hint, nick, avatar
 
         if api_kind == "weibo":
             if not uid:
@@ -818,11 +975,12 @@ async def extract_and_write_platform_identity(
             nickname = nickname or dom_nick
             avatar_url = avatar_url or dom_avatar
 
-        if spec.api_kind and (not nickname or not avatar_url):
+        if spec.api_kind and (not uid or not nickname or not avatar_url):
             api_uid, api_nick, api_avatar = await fetch_api_identity(
                 spec.api_kind,
                 context,
                 uid=uid,
+                page=page,
             )
             if not uid and api_uid:
                 uid = api_uid
