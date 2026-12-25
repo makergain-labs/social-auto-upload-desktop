@@ -17,7 +17,7 @@ export const LINKS = {
   upstream: "https://github.com/dreammis/social-auto-upload",
 } as const;
 
-export const APP_VERSION = "v0.1.0-alpha.2";
+export const APP_VERSION = "v0.1.0-alpha.3";
 
 export interface SiteCopy {
   lang: string;
