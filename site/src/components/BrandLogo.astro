@@ -1,0 +1,26 @@
+---
+import { BEAN_BODY, SEEDS } from "../../../desktop/src/assets/brandMark";
+
+interface Props {
+  size: number;
+  label?: string;
+  class?: string;
+}
+
+const { size, label, class: className } = Astro.props;
+---
+
+<svg
+  viewBox="0 0 1000 1000"
+  width={size}
+  height={size}
+  class:list={["shrink-0 fill-[#008B57]", className]}
+  role={label ? "img" : undefined}
+  aria-label={label}
+  aria-hidden={label ? undefined : "true"}
+>
+  <path fill-rule="evenodd" class="dark:fill-[#67F89B]" d={BEAN_BODY} />
+  <g class="dark:fill-[#D1FC56]">
+    {SEEDS.map(({ transform, rx, ry }) => <ellipse transform={transform} rx={rx} ry={ry} />)}
+  </g>
+</svg>

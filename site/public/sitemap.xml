@@ -3,6 +3,7 @@
         xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://sadou.makergain.com/</loc>
+    <lastmod>2026-12-26</lastmod>
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sadou.makergain.com/" />
     <xhtml:link rel="alternate" hreflang="en" href="https://sadou.makergain.com/en/" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://sadou.makergain.com/" />
@@ -11,10 +12,65 @@
   </url>
   <url>
     <loc>https://sadou.makergain.com/en/</loc>
+    <lastmod>2026-12-26</lastmod>
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sadou.makergain.com/" />
     <xhtml:link rel="alternate" hreflang="en" href="https://sadou.makergain.com/en/" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://sadou.makergain.com/" />
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://sadou.makergain.com/install/</loc>
+    <lastmod>2026-12-26</lastmod>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sadou.makergain.com/install/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://sadou.makergain.com/en/install/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://sadou.makergain.com/install/" />
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://sadou.makergain.com/en/install/</loc>
+    <lastmod>2026-12-26</lastmod>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sadou.makergain.com/install/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://sadou.makergain.com/en/install/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://sadou.makergain.com/install/" />
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://sadou.makergain.com/batch-publish/</loc>
+    <lastmod>2026-12-26</lastmod>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sadou.makergain.com/batch-publish/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://sadou.makergain.com/en/batch-publish/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://sadou.makergain.com/batch-publish/" />
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://sadou.makergain.com/en/batch-publish/</loc>
+    <lastmod>2026-12-26</lastmod>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sadou.makergain.com/batch-publish/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://sadou.makergain.com/en/batch-publish/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://sadou.makergain.com/batch-publish/" />
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://sadou.makergain.com/mcp/</loc>
+    <lastmod>2026-12-26</lastmod>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sadou.makergain.com/mcp/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://sadou.makergain.com/en/mcp/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://sadou.makergain.com/mcp/" />
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://sadou.makergain.com/en/mcp/</loc>
+    <lastmod>2026-12-26</lastmod>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://sadou.makergain.com/mcp/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://sadou.makergain.com/en/mcp/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://sadou.makergain.com/mcp/" />
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
   </url>
 </urlset>

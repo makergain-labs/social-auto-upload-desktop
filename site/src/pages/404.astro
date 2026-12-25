@@ -1,13 +1,19 @@
 ---
+import BrandLogo from "../components/BrandLogo.astro";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { zhCopy } from "../i18n/zh";
 ---
 
-<BaseLayout copy={{ ...zhCopy, meta: { title: "404 · 撒豆自动投稿 Sadou", description: "Page not found" } }} canonicalPath="/404">
+<BaseLayout
+  copy={{ ...zhCopy, meta: { title: "404 · 撒豆自动投稿 Sadou", description: "Page not found" } }}
+  canonicalPath="/404"
+  alternates={[]}
+  noindex={true}
+>
   <main class="flex min-h-screen flex-col items-center justify-center px-6 text-center">
     <div class="bg-studio-canvas bg-studio-fade pointer-events-none fixed inset-0" aria-hidden="true"></div>
     <div class="relative max-w-md rounded-2xl border border-border bg-card/90 p-8 shadow-sm backdrop-blur-sm">
-      <img src="/favicon.svg" alt="Sadou" width="44" height="44" class="mx-auto h-11 w-11" />
+      <BrandLogo size={44} label="Sadou" class="mx-auto" />
       <p class="mt-4 font-mono text-xs font-semibold tracking-widest text-[var(--brand)]">404</p>
       <h1 class="mt-2 text-2xl font-semibold tracking-tight text-foreground">页面未找到 · Page Not Found</h1>
       <p class="mt-2 text-sm text-muted-foreground">你可以返回撒豆自动投稿首页继续浏览。</p>

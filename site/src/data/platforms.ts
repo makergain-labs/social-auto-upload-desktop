@@ -13,7 +13,7 @@ import xiaohongshuIcon from "../assets/_synced/platforms/xiaohongshu.png";
 import xueqiuIcon from "../assets/_synced/platforms/xueqiu.png";
 import zhihuIcon from "../assets/_synced/platforms/zhihu.png";
 
-export type PlatformContentType = "video" | "image_note" | "article";
+export type PlatformContentType = "video" | "image_note" | "article" | "audio";
 
 export interface PlatformSpec {
   key: string;
@@ -33,7 +33,7 @@ export interface PlatformSpec {
 }
 
 export const PLATFORMS: PlatformSpec[] = [
-  // Domestic (14)
+  // Domestic (16)
   {
     key: "douyin",
     zhName: "抖音",
@@ -169,6 +169,25 @@ export const PLATFORMS: PlatformSpec[] = [
     brandFg: "#1D6AE5",
     whiteBg: true,
     icon: xueqiuIcon,
+  },
+  {
+    key: "iqiyi",
+    zhName: "爱奇艺",
+    enName: "iQIYI",
+    region: "domestic",
+    contentTypes: ["video"],
+    brandBg: "linear-gradient(135deg, #00D632 0%, #00C284 48%, #7B4FF2 100%)",
+    brandFg: "#FFFFFF",
+  },
+  {
+    key: "xiaoyuzhou",
+    zhName: "小宇宙",
+    enName: "Xiaoyuzhou",
+    region: "domestic",
+    contentTypes: ["audio"],
+    brandBg: "#FAF8F6",
+    brandFg: "#0EA5E9",
+    whiteBg: true,
   },
   {
     key: "xiaohongshu",

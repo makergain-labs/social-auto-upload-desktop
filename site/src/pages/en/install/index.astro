@@ -1,0 +1,243 @@
+---
+import GuidePageLayout from "../../../components/GuidePageLayout.astro";
+import { APP_VERSION, LINKS } from "../../../i18n/types";
+
+const siteOrigin = "https://sadou.makergain.com";
+const title = "social-auto-upload Desktop Installer Guide (macOS & Windows, Zero Python Setup) | Sadou";
+const description =
+  "Install Sadou (social-auto-upload-desktop) in minutes without Python, git, uv, or Playwright Chromium downloads. Universal macOS (.pkg) and Windows x64 (.exe) installers supporting 23 social platforms.";
+const keywords =
+  "social-auto-upload-desktop,social-auto-upload desktop,social-auto-upload GUI,social-auto-upload installer,macOS Windows multi-platform video uploader,zero setup social auto upload,Sadou";
+
+const faqItems = [
+  {
+    q: "Do I still need to install Python or Playwright?",
+    a: "No. Sadou bundles a trimmed Python runtime with locked dependencies and reuses your locally installed Chrome, Edge, or Brave — saving ~300 MB of extra browser downloads.",
+  },
+  {
+    q: "Does macOS Gatekeeper flag the Alpha preview build?",
+    a: "If macOS prompts that the developer cannot be verified, open System Settings → Privacy & Security and click Open Anyway, or verify SHA-256 against SHA256SUMS.txt on GitHub Releases.",
+  },
+  {
+    q: "Will upgrading wipe my logged-in accounts or history?",
+    a: "No. Sessions, isolated browser profiles, and the SQLite task ledger live in ~/.sadou/, preserved across upgrades and in-app updates.",
+  },
+];
+
+const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "HowTo",
+    name: "How to install Sadou (social-auto-upload-desktop)",
+    description,
+    step: [
+      {
+        "@type": "HowToStep",
+        position: 1,
+        name: "Download the installer",
+        text: "Grab Sadou-mac-*.pkg (macOS Universal) or Sadou-Setup-*.exe (Windows x64) from GitHub Releases.",
+        url: LINKS.releases,
+      },
+      {
+        "@type": "HowToStep",
+        position: 2,
+        name: "Run the installer and verify Chrome",
+        text: "Double-click to install. Ensure Chrome, Edge, or Brave is installed — no Python or Playwright setup needed.",
+      },
+      {
+        "@type": "HowToStep",
+        position: 3,
+        name: "Connect accounts and run Dry-Run",
+        text: "Sign in to your accounts in Accounts and test your first workflow with Dry-Run mode before live publishing.",
+      },
+    ],
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: `${siteOrigin}/en/` },
+      { "@type": "ListItem", position: 2, name: "Desktop Install Guide", item: `${siteOrigin}/en/install/` },
+    ],
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: faqItems.map((item) => ({
+      "@type": "Question",
+      name: item.q,
+      acceptedAnswer: { "@type": "Answer", text: item.a },
+    })),
+  },
+];
+---
+
+<GuidePageLayout
+  locale="en"
+  canonicalPath="/en/install/"
+  otherLocaleHref="/install/"
+  title={title}
+  description={description}
+  keywords={keywords}
+  alternates={[
+    { hreflang: "zh-CN", path: "/install/" },
+    { hreflang: "en", path: "/en/install/" },
+    { hreflang: "x-default", path: "/install/" },
+  ]}
+  jsonLd={jsonLd}
+  breadcrumbs={[
+    { label: "Home", href: "/en/" },
+    { label: "Desktop Install Guide" },
+  ]}
+>
+  <header class="mb-10">
+    <div class="mb-4 inline-flex items-center gap-2 rounded-full border border-border bg-card/85 px-3 py-1 text-xs font-medium text-foreground">
+      <span class="h-2 w-2 rounded-full bg-emerald-500"></span>
+      <span>Zero Setup · MIT Open Source · {APP_VERSION}</span>
+    </div>
+    <h1 class="text-balance text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+      social-auto-upload Desktop Installer Guide
+    </h1>
+    <p class="mt-4 text-pretty text-base leading-relaxed text-muted-foreground">
+      Skip manual Python environments, git clones, and 300 MB Playwright Chromium downloads.
+      <strong>Sadou (social-auto-upload-desktop)</strong> packages a ready-to-run desktop app, CLI, and MCP server for macOS and Windows.
+    </p>
+    <div class="mt-6 flex flex-wrap items-center gap-3">
+      <a
+        href={LINKS.releases}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-flex h-10 items-center justify-center rounded-xl bg-primary px-5 text-sm font-medium text-primary-foreground shadow-sm transition-opacity hover:opacity-92"
+      >
+        Download on GitHub Releases
+      </a>
+      <a
+        href="/en/batch-publish/"
+        class="inline-flex h-10 items-center justify-center rounded-xl border border-border bg-card px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+      >
+        Compare vs Cloud Schedulers
+      </a>
+    </div>
+    <p
+      data-os-hint
+      data-mac-hint="Detected macOS: download Sadou-mac-*.pkg (Apple Silicon & Intel Universal)"
+      data-win-hint="Detected Windows: download Sadou-Setup-*.exe (x64)"
+      data-default-hint="Available as macOS 14.0+ Universal (.pkg) and Windows 10/11 x64 (.exe)"
+      class="mt-3 text-xs text-muted-foreground"
+    >
+      Available as macOS 14.0+ Universal (.pkg) and Windows 10/11 x64 (.exe)
+    </p>
+  </header>
+
+  <section class="mb-12">
+    <h2 class="text-xl font-semibold tracking-tight text-foreground">
+      Manual CLI Setup vs Sadou Desktop
+    </h2>
+    <div class="mt-4 overflow-x-auto rounded-2xl border border-border bg-card shadow-2xs">
+      <table class="w-full min-w-[540px] text-left text-sm">
+        <thead class="border-b border-border bg-surface-subtle text-xs text-muted-foreground">
+          <tr>
+            <th class="px-4 py-3 font-medium">Item</th>
+            <th class="px-4 py-3 font-medium">Manual CLI Setup</th>
+            <th class="px-4 py-3 font-medium text-foreground">Sadou (social-auto-upload-desktop)</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border/70 text-xs sm:text-sm">
+          <tr>
+            <td class="px-4 py-3 font-medium text-foreground">Python / Git / uv</td>
+            <td class="px-4 py-3 text-muted-foreground">Manual install &amp; dependency debugging</td>
+            <td class="px-4 py-3 text-foreground">Trimmed embedded runtime, double-click ready</td>
+          </tr>
+          <tr>
+            <td class="px-4 py-3 font-medium text-foreground">Browser runtime</td>
+            <td class="px-4 py-3 text-muted-foreground">~300 MB Playwright Chromium download</td>
+            <td class="px-4 py-3 text-foreground">Reuses local Chrome / Edge / Brave</td>
+          </tr>
+          <tr>
+            <td class="px-4 py-3 font-medium text-foreground">Safety &amp; retries</td>
+            <td class="px-4 py-3 text-muted-foreground">Manual cookie &amp; script handling</td>
+            <td class="px-4 py-3 text-foreground">Isolated profiles + anti-duplicate state machine</td>
+          </tr>
+          <tr>
+            <td class="px-4 py-3 font-medium text-foreground">AI Agent / MCP</td>
+            <td class="px-4 py-3 text-muted-foreground">Custom wrapper required</td>
+            <td class="px-4 py-3 text-foreground">Built-in <code class="rounded bg-muted px-1 py-0.5 text-xs">sadou</code> CLI &amp; <code class="rounded bg-muted px-1 py-0.5 text-xs">sadou-mcp</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="mb-12 space-y-6">
+    <h2 class="text-xl font-semibold tracking-tight text-foreground">Install in three steps</h2>
+    <div class="rounded-2xl border border-border bg-card p-6 shadow-2xs">
+      <span class="font-mono text-xs font-semibold text-[var(--brand)]">STEP 01</span>
+      <h3 class="mt-2 text-lg font-semibold text-foreground">macOS (Apple Silicon &amp; Intel Universal)</h3>
+      <ol class="mt-3 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-muted-foreground">
+        <li>Download <code class="rounded bg-muted px-1.5 py-0.5 text-xs">Sadou-mac-&lt;version&gt;.pkg</code> from <a href={LINKS.releases} target="_blank" rel="noopener noreferrer" class="text-foreground underline underline-offset-4">GitHub Releases</a>.</li>
+        <li>Double-click to install. The package installs the native binary for your CPU and configures <code class="rounded bg-muted px-1.5 py-0.5 text-xs">sadou</code> and <code class="rounded bg-muted px-1.5 py-0.5 text-xs">sadou-mcp</code>.</li>
+        <li>Launch Sadou from Applications with Chrome, Edge, or Brave installed.</li>
+      </ol>
+    </div>
+
+    <div class="rounded-2xl border border-border bg-card p-6 shadow-2xs">
+      <span class="font-mono text-xs font-semibold text-[var(--brand)]">STEP 02</span>
+      <h3 class="mt-2 text-lg font-semibold text-foreground">Windows (10 / 11 x64)</h3>
+      <ol class="mt-3 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-muted-foreground">
+        <li>Download <code class="rounded bg-muted px-1.5 py-0.5 text-xs">Sadou-Setup-&lt;version&gt;.exe</code> from <a href={LINKS.releases} target="_blank" rel="noopener noreferrer" class="text-foreground underline underline-offset-4">GitHub Releases</a>.</li>
+        <li>Run the setup wizard. Upgrading in place preserves everything inside <code class="rounded bg-muted px-1.5 py-0.5 text-xs">~/.sadou</code>.</li>
+        <li>Connect accounts in Accounts (X supports official API v2 + OAuth 2.0 PKCE without cookies).</li>
+      </ol>
+    </div>
+
+    <div class="rounded-2xl border border-border bg-card p-6 shadow-2xs">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span class="font-mono text-xs font-semibold text-[var(--brand)]">STEP 03</span>
+          <h3 class="mt-2 text-lg font-semibold text-foreground">Optional CLI health check</h3>
+        </div>
+        <button
+          type="button"
+          data-copy-btn
+          data-copy-target="install-cli-cmd-en"
+          data-copy-label="Copy"
+          data-copied-label="Copied"
+          class="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+        >
+          Copy
+        </button>
+      </div>
+      <pre class="mt-3 overflow-x-auto rounded-xl border border-border bg-surface-subtle p-4 font-mono text-xs text-foreground"><code id="install-cli-cmd-en">sadou --json health
+sadou --json accounts list</code></pre>
+    </div>
+  </section>
+
+  <section class="mb-10">
+    <h2 class="text-xl font-semibold tracking-tight text-foreground">Installation FAQ</h2>
+    <div class="mt-4 space-y-3">
+      {faqItems.map((item) => (
+        <details class="group rounded-2xl border border-border bg-card px-5 py-4 shadow-2xs open:bg-surface-subtle/50">
+          <summary class="flex cursor-pointer items-center justify-between gap-4 text-sm font-medium text-foreground">
+            <span>{item.q}</span>
+            <svg class="faq-chevron h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </summary>
+          <p class="mt-3 text-sm leading-relaxed text-muted-foreground">{item.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <section class="rounded-2xl border border-border bg-surface-subtle/60 p-6">
+    <h2 class="text-base font-semibold text-foreground">Next steps</h2>
+    <div class="mt-3 flex flex-wrap gap-4 text-sm">
+      <a href="/en/batch-publish/" class="text-[var(--brand)] underline underline-offset-4 hover:opacity-80">
+        Free Open-Source Bulk Publisher Comparison →
+      </a>
+      <a href="/en/mcp/" class="text-[var(--brand)] underline underline-offset-4 hover:opacity-80">
+        MCP Server &amp; CLI Guide →
+      </a>
+    </div>
+  </section>
+</GuidePageLayout>

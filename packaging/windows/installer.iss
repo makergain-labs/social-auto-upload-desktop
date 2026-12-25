@@ -34,6 +34,7 @@ DefaultDirName={autopf}\{#MyAppShortName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 DisableDirPage=no
+SetupIconFile=..\..\desktop\src-tauri\icons\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 OutputDir={#OutputDir}
 OutputBaseFilename=Sadou-Setup-{#AppVersion}

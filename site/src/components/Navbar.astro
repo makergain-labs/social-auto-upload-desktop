@@ -1,18 +1,35 @@
 ---
+import BrandLogo from "./BrandLogo.astro";
 import { LINKS, type SiteCopy } from "../i18n/types";
 
 interface Props {
   copy: SiteCopy;
+  isSubpage?: boolean;
+  otherLocaleHref?: string;
 }
 
-const { copy } = Astro.props;
+const { copy, isSubpage = false, otherLocaleHref } = Astro.props;
 const homeHref = copy.locale === "zh" ? "/" : "/en/";
+const anchorPrefix = isSubpage ? homeHref : "";
+const langHref = otherLocaleHref ?? copy.otherLocaleHref;
+const guideLinks =
+  copy.locale === "zh"
+    ? [
+        { label: "安装教程", href: "/install/" },
+        { label: "批量对比", href: "/batch-publish/" },
+        { label: "AI / MCP", href: "/mcp/" },
+      ]
+    : [
+        { label: "Install", href: "/en/install/" },
+        { label: "Comparison", href: "/en/batch-publish/" },
+        { label: "AI & MCP", href: "/en/mcp/" },
+      ];
 ---
 
 <header class="sticky top-0 z-50 border-b border-border/70 bg-background/80 backdrop-blur-xl supports-[backdrop-filter]:bg-background/65">
   <div class="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
     <a href={homeHref} class="flex shrink-0 items-center gap-2.5 text-foreground no-underline">
-      <img src="/favicon.svg" alt="" width="30" height="30" class="h-7.5 w-7.5 shrink-0" />
+      <BrandLogo size={30} />
       <span class="flex items-baseline gap-1.5">
         <span class="text-sm font-semibold tracking-tight sm:text-[15px]">{copy.nav.brandName}</span>
         <span class="hidden text-xs font-medium text-muted-foreground sm:inline">{copy.nav.brandSub}</span>
@@ -20,21 +37,17 @@ const homeHref = copy.locale === "zh" ? "/" : "/en/";
     </a>
 
     <nav class="hidden items-center gap-1 md:flex" aria-label="Primary">
-      <a href="#features" class="rounded-lg px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+      <a href={`${anchorPrefix}#features`} class="rounded-lg px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
         {copy.nav.features}
       </a>
-      <a href="#platforms" class="rounded-lg px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+      <a href={`${anchorPrefix}#platforms`} class="rounded-lg px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
         {copy.nav.platforms}
       </a>
-      <a href="#agent" class="rounded-lg px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
-        {copy.nav.agent}
-      </a>
-      <a href="#privacy" class="rounded-lg px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
-        {copy.nav.privacy}
-      </a>
-      <a href="#faq" class="rounded-lg px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
-        {copy.nav.faq}
-      </a>
+      {guideLinks.map((item) => (
+        <a href={item.href} class="rounded-lg px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+          {item.label}
+        </a>
+      ))}
     </nav>
 
     <div class="flex shrink-0 items-center gap-2">
@@ -52,7 +65,7 @@ const homeHref = copy.locale === "zh" ? "/" : "/en/";
       </a>
 
       <a
-        href={copy.otherLocaleHref}
+        href={langHref}
         class="inline-flex h-8 items-center justify-center rounded-lg border border-border bg-card/70 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         hreflang={copy.locale === "zh" ? "en" : "zh-CN"}
       >
@@ -117,11 +130,12 @@ const homeHref = copy.locale === "zh" ? "/" : "/en/";
 
   <div data-mobile-menu class="hidden border-t border-border/70 bg-background/95 px-4 pb-4 pt-2 backdrop-blur-xl md:hidden">
     <div class="flex flex-col gap-1">
-      <a href="#features" data-mobile-nav-link class="rounded-lg px-3 py-2 text-sm text-foreground hover:bg-accent">{copy.nav.features}</a>
-      <a href="#platforms" data-mobile-nav-link class="rounded-lg px-3 py-2 text-sm text-foreground hover:bg-accent">{copy.nav.platforms}</a>
-      <a href="#agent" data-mobile-nav-link class="rounded-lg px-3 py-2 text-sm text-foreground hover:bg-accent">{copy.nav.agent}</a>
-      <a href="#privacy" data-mobile-nav-link class="rounded-lg px-3 py-2 text-sm text-foreground hover:bg-accent">{copy.nav.privacy}</a>
-      <a href="#faq" data-mobile-nav-link class="rounded-lg px-3 py-2 text-sm text-foreground hover:bg-accent">{copy.nav.faq}</a>
+      <a href={`${anchorPrefix}#features`} data-mobile-nav-link class="rounded-lg px-3 py-2 text-sm text-foreground hover:bg-accent">{copy.nav.features}</a>
+      <a href={`${anchorPrefix}#platforms`} data-mobile-nav-link class="rounded-lg px-3 py-2 text-sm text-foreground hover:bg-accent">{copy.nav.platforms}</a>
+      {guideLinks.map((item) => (
+        <a href={item.href} data-mobile-nav-link class="rounded-lg px-3 py-2 text-sm text-foreground hover:bg-accent">{item.label}</a>
+      ))}
+      <a href={`${anchorPrefix}#faq`} data-mobile-nav-link class="rounded-lg px-3 py-2 text-sm text-foreground hover:bg-accent">{copy.nav.faq}</a>
       <a href={LINKS.status} target="_blank" rel="noopener noreferrer" data-mobile-nav-link class="rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground">
         {copy.nav.status} ↗
       </a>

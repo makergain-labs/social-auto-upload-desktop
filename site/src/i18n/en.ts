@@ -6,15 +6,15 @@ export const enCopy: SiteCopy = {
   otherLocaleLabel: "中文",
   otherLocaleHref: "/",
   meta: {
-    title: "Sadou — Local-First Auto-Publisher Desktop App, CLI & MCP for 21 Platforms",
+    title: "Sadou (social-auto-upload-desktop) — Free Open-Source Bulk Video Publisher for 23 Platforms",
     description:
-      "Zero-setup, open-source desktop workspace, CLI & MCP server for multi-platform publishing across YouTube, TikTok, X, Instagram, Bilibili, Douyin & 15 more. Cookies stay local.",
+      "Free MIT open-source desktop app for social-auto-upload (social-auto-upload-desktop). Double-click macOS & Windows installer with zero Python/Playwright setup. Cross-post & schedule to YouTube, TikTok, X, Bilibili, Douyin & 18 more locally with CLI & MCP.",
   },
   nav: {
     brandName: "Sadou",
     brandSub: "撒豆自动投稿",
     features: "Features",
-    platforms: "21 Platforms",
+    platforms: "23 Platforms",
     agent: "AI & MCP",
     privacy: "Privacy",
     faq: "FAQ",
@@ -24,11 +24,11 @@ export const enCopy: SiteCopy = {
     openMenu: "Open menu",
   },
   hero: {
-    alphaBadge: `Alpha Preview · ${APP_VERSION} · MIT Open Source`,
+    alphaBadge: `Free & MIT Open Source · social-auto-upload-desktop ${APP_VERSION}`,
     titleLine1: "One piece of content,",
-    titleHighlight: "scattered to 21 platforms",
+    titleHighlight: "scattered to 23 platforms",
     subtitle:
-      "A zero-setup, local-first desktop workspace with built-in CLI and MCP server. Bundled Python runtime, reuses your local Chrome, keeps cookies on-device, and shares one anti-duplicate workflow across humans and AI agents.",
+      "The free, open-source social-auto-upload desktop app (social-auto-upload-desktop) with zero Python or Playwright setup. A local-first bulk multi-platform publisher for 23 global & China platforms that reuses your local Chrome, keeps cookies on-device, and ships built-in CLI & MCP.",
     ctaPrimary: "Download on GitHub Releases",
     ctaMacHint: "Detected macOS: grab Sadou-mac-*.pkg (Apple Silicon & Intel Universal)",
     ctaWinHint: "Detected Windows: grab Sadou-Setup-*.exe (x64)",
@@ -49,7 +49,7 @@ export const enCopy: SiteCopy = {
       {
         key: "composer",
         label: "Composer",
-        caption: "Video, image-note, and article publishing with auto cover ratio & SHA-256 detection",
+        caption: "Video, image-note, article, and audio publishing with auto cover ratio & SHA-256 detection",
         alt: "Sadou multi-platform composer preview",
       },
       {
@@ -61,7 +61,7 @@ export const enCopy: SiteCopy = {
       {
         key: "accounts",
         label: "Accounts",
-        caption: "21 platforms organized in groups with isolated per-account browser profiles",
+        caption: "23 platforms organized in groups with isolated per-account browser profiles",
         alt: "Sadou accounts and groups view preview",
       },
       {
@@ -74,20 +74,21 @@ export const enCopy: SiteCopy = {
   },
   platforms: {
     eyebrow: "PLATFORM MATRIX",
-    title: "21 major domestic & global platforms",
+    title: "23 major domestic & global platforms",
     subtitle:
-      "14 Chinese + 7 international platforms across video, image notes, and articles. Status dots sync read-only from our public status page — zero personal data uploaded.",
-    domesticTitle: "China Platforms (14)",
+      "16 Chinese + 7 international platforms across video, image notes, articles, and audio. Status dots sync read-only from our public status page — zero personal data uploaded.",
+    domesticTitle: "China Platforms (16)",
     overseasTitle: "Global Platforms (7)",
     contentTypeLabels: {
       video: "Video",
       image_note: "Image",
       article: "Article",
+      audio: "Audio",
     },
     highRiskBadge: "High-risk guard",
     officialApiBadge: "Official API",
     statusBanner: {
-      loading: "Syncing 24h community health for 21 platforms…",
+      loading: "Syncing 24h community health for 23 platforms…",
       liveLabel: "Live status synced",
       fallbackLabel: "Read-only public status page",
       operational: "Operational",
@@ -149,7 +150,7 @@ export const enCopy: SiteCopy = {
         description:
           "Everything from Dashboard, Composer, Batch Publish, Drafts, and Calendar to publish templates and multi-channel notifications in one desktop app.",
         bullets: [
-          "Video, image note, and article publishing with cover detection",
+          "Video, image note, article, and audio publishing with cover detection",
           "Auto-detects Feishu, WeCom, DingTalk, Discord, Slack, Bark & ServerChan",
           "Ed25519 + SHA-256 signed updates deferred while jobs are running",
         ],
@@ -171,7 +172,7 @@ export const enCopy: SiteCopy = {
     syncNote: "When an AI agent queues or retries a batch, progress and logs stream live inside the desktop UI over SSE.",
     toolsTitle: "Key MCP tools",
     tools: [
-      { name: "sau_platform_status", desc: "Read-only 21-platform health check" },
+      { name: "sau_platform_status", desc: "Read-only 23-platform health check" },
       { name: "sau_plan_publish", desc: "Pre-flight check for covers, AI labels & limits" },
       { name: "sau_publish_video", desc: "Submit multi-account batch (schedule / dry_run)" },
       { name: "sau_retry_failed_batch", desc: "Retry only failed jobs (skips success & unknown)" },
@@ -227,6 +228,14 @@ export const enCopy: SiteCopy = {
     title: "Frequently asked questions",
     items: [
       {
+        q: "How do I install the social-auto-upload desktop app without Python or Playwright?",
+        a: "Download the macOS Universal (.pkg) or Windows x64 (.exe) installer from GitHub Releases and double-click to install. Sadou bundles a trimmed Python runtime and reuses your local Chrome, Edge, or Brave — no git, pip, uv, or 300 MB Chromium download required. See /en/install/ for the full guide.",
+      },
+      {
+        q: "Is Sadou a free open-source bulk video publisher? How does it differ from cloud SaaS tools?",
+        a: "Yes — Sadou is MIT-licensed and free with no account cap. Unlike cloud schedulers (such as Buffer, Hootsuite, or hosted tools), cookies and browser profiles stay locally inside ~/.sadou/, paired with an anti-duplicate state machine, 23 China + global platforms, and native CLI/MCP control.",
+      },
+      {
         q: "What should I keep in mind during the Alpha preview?",
         a: "Sadou is actively iterating and platform web layouts change frequently. Start with Dry-Run mode when testing a platform for the first time, and share feedback or redacted diagnostic zips on GitHub Issues.",
       },
@@ -244,7 +253,7 @@ export const enCopy: SiteCopy = {
       },
       {
         q: "How does Sadou relate to dreammis/social-auto-upload?",
-        a: "Sadou is an unofficial MIT-licensed community desktop app, CLI, and MCP server built on top of dreammis/social-auto-upload, adding a single-writer daemon, anti-duplicate state machine, 21-platform adapters, desktop UI, and signed cross-platform installers.",
+        a: "Sadou is an unofficial MIT-licensed community desktop app, CLI, and MCP server built on top of dreammis/social-auto-upload, adding a single-writer daemon, anti-duplicate state machine, 23-platform adapters, desktop UI, and signed cross-platform installers.",
       },
       {
         q: "Where can I find older versions or verify checksums?",
@@ -262,12 +271,13 @@ export const enCopy: SiteCopy = {
     tagline: "Named after “scattering beans into soldiers” — turning multi-platform distribution into a calm, local workflow.",
     columns: [
       {
-        title: "Product",
+        title: "Product & Guides",
         links: [
           { label: "GitHub Releases", href: LINKS.releases, external: true },
-          { label: "21-Platform Live Status", href: LINKS.status, external: true },
-          { label: "Core Features", href: "#features" },
-          { label: "FAQ", href: "#faq" },
+          { label: "Desktop Install Guide", href: "/en/install/" },
+          { label: "Open-Source Bulk Publisher Comparison", href: "/en/batch-publish/" },
+          { label: "MCP Server & CLI Guide", href: "/en/mcp/" },
+          { label: "23-Platform Live Status", href: LINKS.status, external: true },
         ],
       },
       {

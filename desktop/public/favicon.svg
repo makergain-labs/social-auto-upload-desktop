@@ -1,41 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
-  <defs>
-    <radialGradient id="bean-grad" cx="34%" cy="24%" r="74%" fx="30%" fy="20%">
-      <stop offset="0%" stop-color="#DCFCE7" />
-      <stop offset="24%" stop-color="#4ADE80" />
-      <stop offset="58%" stop-color="#16A34A" />
-      <stop offset="85%" stop-color="#15803D" />
-      <stop offset="100%" stop-color="#14532D" />
-    </radialGradient>
-  </defs>
-
-  <!-- Restrained detached scattering motion cues -->
-  <path d="M 42,10 C 46.5,11 50,14 52,18" fill="none" stroke="#4ADE80" stroke-opacity="0.82" stroke-width="1.8" stroke-linecap="round" />
-  <path d="M 41,54 C 45.5,52.5 49,49.5 51.5,46" fill="none" stroke="#22C55E" stroke-opacity="0.68" stroke-width="1.65" stroke-linecap="round" />
-  <circle cx="54" cy="12" r="2.0" fill="#4ADE80" />
-  <circle cx="8.5" cy="27.5" r="1.65" fill="#22C55E" opacity="0.9" />
-
-  <!-- Hero bean (bottom-left) -->
-  <g transform="translate(21, 45) rotate(28) scale(1.42)">
-    <path d="M 0,-6.6 C 5.6,-6.6 9.6,-3.2 9.4,1.4 C 9.2,5.4 5.8,7.0 2.8,5.0 C 1.0,3.8 -1.0,3.8 -2.8,5.0 C -5.8,7.0 -9.2,5.4 -9.4,1.4 C -9.6,-3.2 -5.6,-6.6 0,-6.6 Z" fill="url(#bean-grad)" />
-    <path d="M -4.8,-3.3 C -2.0,-4.7 1.8,-4.7 4.4,-3.4" fill="none" stroke="#F0FDF4" stroke-opacity="0.82" stroke-width="1.75" stroke-linecap="round" />
-    <ellipse cx="0" cy="4.0" rx="2.7" ry="1.05" fill="#14532D" fill-opacity="0.52" />
-    <ellipse cx="0" cy="4.1" rx="1.75" ry="0.58" fill="#F7FEE7" fill-opacity="0.96" />
-  </g>
-
-  <!-- Right bean (mid-right) -->
-  <g transform="translate(46, 33) rotate(-42) scale(1.24)">
-    <path d="M 0,-6.6 C 5.6,-6.6 9.6,-3.2 9.4,1.4 C 9.2,5.4 5.8,7.0 2.8,5.0 C 1.0,3.8 -1.0,3.8 -2.8,5.0 C -5.8,7.0 -9.2,5.4 -9.4,1.4 C -9.6,-3.2 -5.6,-6.6 0,-6.6 Z" fill="url(#bean-grad)" />
-    <path d="M -4.8,-3.3 C -2.0,-4.7 1.8,-4.7 4.4,-3.4" fill="none" stroke="#F0FDF4" stroke-opacity="0.82" stroke-width="1.75" stroke-linecap="round" />
-    <ellipse cx="0" cy="4.0" rx="2.7" ry="1.05" fill="#14532D" fill-opacity="0.52" />
-    <ellipse cx="0" cy="4.1" rx="1.75" ry="0.58" fill="#F7FEE7" fill-opacity="0.96" />
-  </g>
-
-  <!-- Top bean (upper-left/center) -->
-  <g transform="translate(25, 16) rotate(-20) scale(1.12)">
-    <path d="M 0,-6.6 C 5.6,-6.6 9.6,-3.2 9.4,1.4 C 9.2,5.4 5.8,7.0 2.8,5.0 C 1.0,3.8 -1.0,3.8 -2.8,5.0 C -5.8,7.0 -9.2,5.4 -9.4,1.4 C -9.6,-3.2 -5.6,-6.6 0,-6.6 Z" fill="url(#bean-grad)" />
-    <path d="M -4.8,-3.3 C -2.0,-4.7 1.8,-4.7 4.4,-3.4" fill="none" stroke="#F0FDF4" stroke-opacity="0.82" stroke-width="1.75" stroke-linecap="round" />
-    <ellipse cx="0" cy="4.0" rx="2.7" ry="1.05" fill="#14532D" fill-opacity="0.52" />
-    <ellipse cx="0" cy="4.1" rx="1.75" ry="0.58" fill="#F7FEE7" fill-opacity="0.96" />
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+<linearGradient id="tile" x1=".4" y1="0" x2=".62" y2="1">
+<stop stop-color="#074332"/>
+<stop offset="1" stop-color="#02291F"/>
+</linearGradient>
+<linearGradient id="front" x1=".4" y1="0" x2=".62" y2="1">
+<stop stop-color="#6BFFAC"/>
+<stop offset="1" stop-color="#40F58F"/>
+</linearGradient>
+<linearGradient id="edge" x2="0" y2="1">
+<stop stop-color="#fff" stop-opacity=".33"/>
+<stop offset=".45" stop-color="#ffffff" stop-opacity=".03"/>
+<stop offset="1" stop-color="#000" stop-opacity=".12"/>
+</linearGradient>
+<filter id="lift" x="-25%" width="150%" y="-25%" height="155%">
+<feGaussianBlur stdDeviation="14"/>
+</filter>
+</defs>
+<path transform="translate(0 13)" d="M512 100H379C293 100 255 105 211 129C175 149 149 175 129 211C105 255 100 293 100 379V645C100 731 105 769 129 813C149 849 175 875 211 895C255 919 293 924 379 924H645C731 924 769 919 813 895C849 875 875 849 895 813C919 769 924 731 924 645V379C924 293 919 255 895 211C875 175 849 149 813 129C769 105 731 100 645 100Z" filter="url(#lift)" fill="#061027" opacity=".21"/>
+<path d="M512 100H379C293 100 255 105 211 129C175 149 149 175 129 211C105 255 100 293 100 379V645C100 731 105 769 129 813C149 849 175 875 211 895C255 919 293 924 379 924H645C731 924 769 919 813 895C849 875 875 849 895 813C919 769 924 731 924 645V379C924 293 919 255 895 211C875 175 849 149 813 129C769 105 731 100 645 100Z" fill="url(#tile)" stroke="url(#edge)" stroke-width="5"/>
+<g transform="translate(153 155) scale(.733)">
+<path fill="url(#front)" fill-rule="evenodd" d="M58 614 C58 446 273 274 464 274 C556 274 587 306 607 362 C626 417 670 437 721 399 C810 334 904 405 904 527 C904 734 648 930 398 930 C201 930 58 789 58 614ZM338 494 C338 458 374 438 406 456 L613 575 C644 593 644 632 613 650 L406 769 C374 787 338 767 338 731 Z"/>
+<ellipse rx="82" ry="134" fill="#D1FC56" transform="translate(712 164) rotate(36)"/>
+<ellipse rx="86" ry="53" fill="#D1FC56" transform="translate(875 290) rotate(-24)"/>
+</g>
 </svg>

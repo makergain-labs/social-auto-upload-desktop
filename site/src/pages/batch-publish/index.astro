@@ -1,0 +1,216 @@
+---
+import GuidePageLayout from "../../components/GuidePageLayout.astro";
+import { APP_VERSION, LINKS } from "../../i18n/types";
+
+const siteOrigin = "https://sadou.makergain.com";
+const title = "开源免费的批量投稿软件：23 平台一键发布与本地定时排期 — 撒豆自动投稿 (social-auto-upload-desktop)";
+const description =
+  "寻找开源免费的批量投稿软件或蚁小二/融媒宝/易媒助手的本地开源替代？撒豆自动投稿（social-auto-upload-desktop）MIT 开源免费，不限账号数，Cookie 零上云，原生支持 macOS 与 Windows，一键定时分发抖音、视频号、B 站、YouTube、TikTok、X 等 23 平台。";
+const keywords =
+  "开源免费的批量投稿软件,批量投稿软件,多平台一键发布工具,自媒体一键分发软件,蚁小二开源替代,融媒宝免费替代,易媒助手免费替代,Mac 多平台发布软件,多账号定时发布,免费多平台分发工具";
+
+const faqItems = [
+  {
+    q: "撒豆自动投稿真的免费、不限制账号数量吗？",
+    a: "是的。撒豆自动投稿采用 MIT 开源协议，源代码公开透明，没有会员墙、按账号收费或导出限制；你只需在自己的电脑本地运行。",
+  },
+  {
+    q: "和云端商业多平台分发软件相比，本地运行最大的优势是什么？",
+    a: "最大的差异在于隐私与可控性：账号 Cookie 与浏览器 Profile 全部留在 ~/.sadou/ 本地目录，不经过第三方服务器；同时提供防重投状态机（unknown 永不盲目重投），避免因网络波动重复发片。",
+  },
+  {
+    q: "支持 macOS 吗？",
+    a: "支持。撒豆提供 macOS 14.0+ 通用安装包（.pkg），原生适配 Apple Silicon（M1/M2/M3/M4）和 2018+ Intel Mac，同时也提供 Windows 10/11 x64 安装包（.exe）。",
+  },
+];
+
+const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "撒豆自动投稿",
+    alternateName: ["social-auto-upload-desktop", "Sadou", "开源免费批量投稿软件"],
+    applicationCategory: "MultimediaApplication",
+    operatingSystem: "macOS 14+, Windows 10, Windows 11",
+    softwareVersion: APP_VERSION,
+    url: `${siteOrigin}/batch-publish/`,
+    downloadUrl: LINKS.releases,
+    license: LINKS.license,
+    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "首页", item: `${siteOrigin}/` },
+      { "@type": "ListItem", position: 2, name: "开源免费批量投稿软件对比", item: `${siteOrigin}/batch-publish/` },
+    ],
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: faqItems.map((item) => ({
+      "@type": "Question",
+      name: item.q,
+      acceptedAnswer: { "@type": "Answer", text: item.a },
+    })),
+  },
+];
+---
+
+<GuidePageLayout
+  locale="zh"
+  canonicalPath="/batch-publish/"
+  otherLocaleHref="/en/batch-publish/"
+  title={title}
+  description={description}
+  keywords={keywords}
+  alternates={[
+    { hreflang: "zh-CN", path: "/batch-publish/" },
+    { hreflang: "en", path: "/en/batch-publish/" },
+    { hreflang: "x-default", path: "/batch-publish/" },
+  ]}
+  jsonLd={jsonLd}
+  breadcrumbs={[
+    { label: "首页", href: "/" },
+    { label: "开源免费批量投稿软件对比" },
+  ]}
+>
+  <header class="mb-10">
+    <div class="mb-4 inline-flex items-center gap-2 rounded-full border border-border bg-card/85 px-3 py-1 text-xs font-medium text-foreground">
+      <span class="h-2 w-2 rounded-full bg-[var(--brand)]"></span>
+      <span>MIT 开源免费 · Cookie 零上云 · 23 平台</span>
+    </div>
+    <h1 class="text-balance text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+      开源免费的批量投稿软件：23 平台一键发布与定时排期
+    </h1>
+    <p class="mt-4 text-pretty text-base leading-relaxed text-muted-foreground">
+      市面上常见的多平台一键发布工具多为收费云端 SaaS，常伴有账号数阶梯定价、云端托管登录态以及对 macOS 支持不足等问题。
+      <strong>撒豆自动投稿（social-auto-upload-desktop）</strong>以本地优先、开源免费的方式，为个人创作者与小团队提供更透明可控的替代方案。
+    </p>
+    <div class="mt-6 flex flex-wrap gap-3">
+      <a
+        href={LINKS.releases}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-flex h-10 items-center justify-center rounded-xl bg-primary px-5 text-sm font-medium text-primary-foreground shadow-sm transition-opacity hover:opacity-92"
+      >
+        免费下载桌面版
+      </a>
+      <a
+        href="/install/"
+        class="inline-flex h-10 items-center justify-center rounded-xl border border-border bg-card px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+      >
+        查看安装教程
+      </a>
+    </div>
+  </header>
+
+  <section class="mb-12">
+    <h2 class="text-xl font-semibold tracking-tight text-foreground">
+      架构对比：本地开源软件 vs 常见商业分发 SaaS
+    </h2>
+    <p class="mt-2 text-xs text-muted-foreground">
+      注：以下对比聚焦“本地 MIT 开源桌面端”与常见云端商业分发工具（如蚁小二、融媒宝、易媒助手等典型 SaaS 模式）的架构差异，各商业产品具体套餐以官方最新说明为准。
+    </p>
+    <div class="mt-4 overflow-x-auto rounded-2xl border border-border bg-card shadow-2xs">
+      <table class="w-full min-w-[580px] text-left text-sm">
+        <thead class="border-b border-border bg-surface-subtle text-xs text-muted-foreground">
+          <tr>
+            <th class="px-4 py-3 font-medium">维度</th>
+            <th class="px-4 py-3 font-medium text-foreground">撒豆自动投稿（本地开源）</th>
+            <th class="px-4 py-3 font-medium">典型商业云端分发 SaaS</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border/70 text-xs sm:text-sm">
+          <tr>
+            <td class="px-4 py-3 font-medium text-foreground">授权与费用</td>
+            <td class="px-4 py-3 text-foreground">MIT 协议永久免费、代码公开可审计</td>
+            <td class="px-4 py-3 text-muted-foreground">多按月/年订阅，常见账号数与并发限制</td>
+          </tr>
+          <tr>
+            <td class="px-4 py-3 font-medium text-foreground">Cookie 与登录态</td>
+            <td class="px-4 py-3 text-foreground">仅存本机 ~/.sadou/（0700/0600），零上云</td>
+            <td class="px-4 py-3 text-muted-foreground">部分模式需云端保存或同步账号凭证</td>
+          </tr>
+          <tr>
+            <td class="px-4 py-3 font-medium text-foreground">防重投安全机制</td>
+            <td class="px-4 py-3 text-foreground">显式状态机（waiting_human / unknown 人工核对）</td>
+            <td class="px-4 py-3 text-muted-foreground">依赖后台重试策略，黑盒程度较高</td>
+          </tr>
+          <tr>
+            <td class="px-4 py-3 font-medium text-foreground">系统兼容</td>
+            <td class="px-4 py-3 text-foreground">macOS 14+ 原生通用包 + Windows 10/11 x64</td>
+            <td class="px-4 py-3 text-muted-foreground">部分产品偏重 Windows，Mac 支持较弱</td>
+          </tr>
+          <tr>
+            <td class="px-4 py-3 font-medium text-foreground">平台覆盖</td>
+            <td class="px-4 py-3 text-foreground">国内 16 + 海外 7（含爱奇艺、小宇宙、YouTube、TikTok、X）</td>
+            <td class="px-4 py-3 text-muted-foreground">多数集中于国内自媒体平台</td>
+          </tr>
+          <tr>
+            <td class="px-4 py-3 font-medium text-foreground">AI Agent / MCP</td>
+            <td class="px-4 py-3 text-foreground">原生内置 sadou CLI 与 sadou-mcp</td>
+            <td class="px-4 py-3 text-muted-foreground">通常无公开本地 MCP Server</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="mb-12">
+    <h2 class="text-xl font-semibold tracking-tight text-foreground">三大高频批量投稿场景</h2>
+    <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div class="rounded-2xl border border-border bg-card p-5 shadow-2xs">
+        <span class="text-xs font-semibold text-[var(--brand)]">国内短视频矩阵</span>
+        <h3 class="mt-2 text-base font-semibold text-foreground">抖音 / 快手 / B 站 / 视频号一键发布</h3>
+        <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
+          支持多账号分组管理、独立浏览器 Profile 隔离、封面比例自动识别（16:9 / 4:3 / 3:4）与平台原生定时排期。
+        </p>
+      </div>
+      <div class="rounded-2xl border border-border bg-card p-5 shadow-2xs">
+        <span class="text-xs font-semibold text-[var(--brand)]">图文、专栏与播客</span>
+        <h3 class="mt-2 text-base font-semibold text-foreground">头条 / 百家号 / 公众号 / 知乎 / 小宇宙</h3>
+        <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
+          一套工作台覆盖视频、图文、文章与音频四种内容形态，搭配发布模板与草稿箱减少重复填写。
+        </p>
+      </div>
+      <div class="rounded-2xl border border-border bg-card p-5 shadow-2xs">
+        <span class="text-xs font-semibold text-[var(--brand)]">出海内容分发</span>
+        <h3 class="mt-2 text-base font-semibold text-foreground">YouTube / TikTok / X / Threads / Instagram</h3>
+        <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
+          一次导入视频素材即可同时分发国内外 23 个平台；X 平台支持官方 API v2 + OAuth 2.0 PKCE 一键授权，无需 Cookie。
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="mb-10">
+    <h2 class="text-xl font-semibold tracking-tight text-foreground">常见问题</h2>
+    <div class="mt-4 space-y-3">
+      {faqItems.map((item) => (
+        <details class="group rounded-2xl border border-border bg-card px-5 py-4 shadow-2xs open:bg-surface-subtle/50">
+          <summary class="flex cursor-pointer items-center justify-between gap-4 text-sm font-medium text-foreground">
+            <span>{item.q}</span>
+            <svg class="faq-chevron h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </summary>
+          <p class="mt-3 text-sm leading-relaxed text-muted-foreground">{item.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <section class="rounded-2xl border border-border bg-surface-subtle/60 p-6">
+    <h2 class="text-base font-semibold text-foreground">下一步</h2>
+    <div class="mt-3 flex flex-wrap gap-3 text-sm">
+      <a href="/install/" class="text-[var(--brand)] underline underline-offset-4 hover:opacity-80">
+        前往 social-auto-upload 桌面版安装教程 →
+      </a>
+      <a href="/mcp/" class="text-[var(--brand)] underline underline-offset-4 hover:opacity-80">
+        了解 AI Agent / MCP 自动投稿指南 →
+      </a>
+    </div>
+  </section>
+</GuidePageLayout>

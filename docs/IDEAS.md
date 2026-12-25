@@ -83,3 +83,48 @@
 - 批量投稿：`desktop/src/components/BatchPublishView.tsx`
 - 实时校验与提交确认回显：`desktop/src/lib/publishValidation.ts`、`desktop/src/components/composer/PlatformPreviewPanel.tsx`、`desktop/src/components/composer/SubmitConfirmDialog.tsx`
 - 平台标签策略与后端校验：`backend/src/sadou/policies.py`、`backend/src/sadou/schemas.py`、`backend/src/sadou/upstream_bridge.py`
+
+---
+
+## 2. 各平台原生定时发布接入清单（Platform Native Scheduling Backlog）
+
+- **记录日期**：2026-12-26
+- **背景**：平台定时能力必须严格区分「**平台本身无此功能**」与「**平台有此功能，但当前代码尚未接入**」。以下记录当前所有平台的原生定时接入状态，便于后续有空逐项补齐。
+
+### 2.1 已接入原生平台定时
+
+| 平台 | 内容类型 | 定时窗口 / 规则 | 接入通道 |
+| --- | --- | --- | --- |
+| 抖音（`douyin`） | 视频 / 图文 | 提前 2 小时 – 14 天 | 浏览器自动化 |
+| 视频号（`tencent`） | 视频 | 提前 2 小时 – 1 个自然月 | 浏览器自动化 |
+| B 站（`bilibili`） | 视频 | 提前 2 小时 – 15 天 | 原生 API |
+| 快手（`kuaishou`） | 视频 / 图文 | 提前 2 小时 – 14 天 | 浏览器自动化 |
+| **百家号（`baijiahao`）** | 视频 | 提前 1 小时 – 7 天（2026-12-26 已接通） | 浏览器自动化（弹窗三下拉回读校验） |
+| 今日头条（`toutiao`） | 仅视频 | 提前 2 小时 – 7 天 | 浏览器自动化 |
+| 大鱼号（`dayu`） | 视频 / 文章 | 提前 2 小时 – 7 天，5 分钟步进 | 浏览器自动化 |
+| 知乎（`zhihu`） | 视频 / 文章 | 提前 30 分钟 – 48 小时 | 浏览器自动化 |
+| 爱奇艺（`iqiyi`） | 视频 | 提前 1 小时 – 14 天 | 浏览器自动化 |
+| 小宇宙（`xiaoyuzhou`） | 音频 | 提前 4 小时 – 14 天 | 浏览器自动化 |
+| TikTok（`tiktok`） | 视频 / 图文 | 提前 15 分钟 – 10 天，5 分钟步进 | 浏览器自动化 |
+| Facebook 专页（`facebook-page`） | 视频 / 图文 | 提前 20 分钟 – 75 天 | 浏览器自动化 |
+| **YouTube（`youtube`）** | 视频 | 提前至少 15 分钟（2026-12-26 已接通） | 官方 Data API v3（`publishAt`）+ 浏览器 YouTube Studio 双通道 |
+
+### 2.2 平台支持或待核实、本项目暂未接入（后续有空补齐）
+
+| 平台 | 涉及内容类型 | 代码现状 | 平台能力 / 接入前置条件 |
+| --- | --- | --- | --- |
+| **微博（`weibo`）** | 视频 | `uploader/weibo_uploader/main.py` 预留 `publish_date=0`，但 CLI / 桥接 / 弹窗逻辑未实现 | 微博创作中心通常支持视频定时；需截取发布页定时控件 DOM 后接入 |
+| **今日头条（`toutiao`）** | 文章 / 微头条 | 仅视频已接入定时，`scheduled_content_types=("video",)` | 需确认微头条与长文章编辑页定时入口及控件 DOM 后扩展 |
+| **微信公众号（`wechat`）** | 文章 | CLI 与上传器均未接入定时 | 公众号后台支持「定时群发」；需确认网页端定时控件及管理员扫码流程 |
+| **Instagram（`instagram`）** | Reels / 图文 | CLI 与上传器均未接入定时 | 专业账号通过 Meta Business Suite 支持排期，需核对当前账号类型与入口 |
+| **Threads（`threads`）** | 视频 / 图文 | 官方 API 与浏览器均未接入定时 | 需核实 Meta Threads API / 网页端是否已开放定时排期接口 |
+| **支付宝生活号（`alipay`）** | 视频 | CLI 与上传器均未接入定时 | 需在创作者后台确认是否开放视频定时发布及对应控件 |
+| **虎扑（`hupu`）** | 视频 | `uploader/hupu_uploader/main.py` 预留 `publish_date=0`，但 CLI / 桥接 / 弹窗逻辑未实现 | 需在创作者后台确认是否支持视频定时及对应控件 |
+| **雪球（`xueqiu`）** | 文章 | CLI 与上传器均未接入定时 | 需在专栏发布页确认是否支持定时发布 |
+
+### 2.3 平台或当前接口本身不支持原生定时
+
+| 平台 | 原因说明 |
+| --- | --- |
+| **Facebook 个人主页（`facebook`）** | 个人主页本身不提供原生定时发布（仅专页 `facebook-page` 支持，且本项目已接入） |
+| **X / Twitter（`x`）** | 当前接入的 X API v2 标准发帖接口不提供 `scheduled_at` 参数；定时需走本机队列调度 |

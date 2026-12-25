@@ -9,7 +9,7 @@ import QuickStartFaqSection from "./QuickStartFaqSection.astro";
 import FooterSection from "./FooterSection.astro";
 import { zhCopy } from "../i18n/zh";
 import { enCopy } from "../i18n/en";
-import { LINKS, type Locale } from "../i18n/types";
+import { APP_VERSION, LINKS, type Locale } from "../i18n/types";
 
 interface Props {
   locale: Locale;
@@ -18,6 +18,52 @@ interface Props {
 const { locale } = Astro.props;
 const copy = locale === "en" ? enCopy : zhCopy;
 const canonicalPath = locale === "en" ? "/en/" : "/";
+const siteOrigin = "https://sadou.makergain.com";
+const keywords =
+  locale === "zh"
+    ? "social-auto-upload-desktop,social-auto-upload 桌面版,social-auto-upload 桌面版本,social-auto-upload 安装,开源免费的批量投稿软件,批量投稿软件,多平台一键发布工具,自媒体一键分发软件,撒豆自动投稿,Sadou,MCP 自动发布视频"
+    : "social-auto-upload-desktop,social-auto-upload desktop,free open-source bulk video uploader,multi-platform publishing tool,cross-post video YouTube TikTok X,social media publishing MCP server,Sadou";
+const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: locale === "zh" ? "撒豆自动投稿" : "Sadou",
+    alternateName: ["social-auto-upload-desktop", "social-auto-upload 桌面版", "Sadou", "撒豆自动投稿"],
+    applicationCategory: "MultimediaApplication",
+    operatingSystem: "macOS 14+, Windows 10, Windows 11",
+    softwareVersion: APP_VERSION,
+    description: copy.meta.description,
+    url: `${siteOrigin}${canonicalPath}`,
+    downloadUrl: LINKS.releases,
+    codeRepository: LINKS.repo,
+    license: LINKS.license,
+    screenshot: `${siteOrigin}/og-cover.png?v=3`,
+    offers: {
+      "@type": "Offer",
+      price: "0",
+      priceCurrency: "USD",
+    },
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: copy.faq.items.map((item) => ({
+      "@type": "Question",
+      name: item.q,
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: item.a,
+      },
+    })),
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: locale === "zh" ? "撒豆自动投稿 · Sadou" : "Sadou · Multi-Platform Auto-Publisher",
+    url: siteOrigin,
+    inLanguage: copy.lang,
+  },
+];
 const statusPayload = JSON.stringify({
   api: LINKS.statusApi,
   labels: copy.statusLabelsJs,
@@ -27,7 +73,7 @@ const statusPayload = JSON.stringify({
 });
 ---
 
-<BaseLayout copy={copy} canonicalPath={canonicalPath}>
+<BaseLayout copy={copy} canonicalPath={canonicalPath} keywords={keywords} jsonLd={jsonLd}>
   <Navbar copy={copy} />
   <main>
     <HeroSection copy={copy} />

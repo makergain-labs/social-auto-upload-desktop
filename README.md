@@ -4,8 +4,9 @@
 
 # 撒豆自动投稿 · Sadou
 
-**`social-auto-upload-desktop`** — 双击即用的多平台自动投稿桌面工作台、CLI 与 MCP Server
+**`social-auto-upload-desktop`** — 开源免费的 23 平台批量投稿软件桌面版、CLI 与 MCP Server
 
+[![Website](https://img.shields.io/badge/Website-sadou.makergain.com-10B981)](https://sadou.makergain.com)
 ![Status: Alpha 预览版](https://img.shields.io/badge/Status-Alpha%20%E9%A2%84%E8%A7%88%E7%89%88-F59E0B)
 [![GitHub Releases](https://img.shields.io/github/v/release/makergain-labs/social-auto-upload-desktop?label=Release&color=111827)](https://github.com/makergain-labs/social-auto-upload-desktop/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -13,7 +14,7 @@
 ![Windows x64](https://img.shields.io/badge/Windows-x64%20(.exe)-0078D4?logo=windows)
 ![CLI & MCP Ready](https://img.shields.io/badge/AI%20Agent-CLI%20%26%20MCP%20Ready-10B981)
 
-[下载安装](#安装与快速开始) · [界面预览](#界面预览) · [核心特性](#核心特性) · [支持平台](#支持平台) · [AI Agent 接入](#ai-agent-接入cli--mcp) · [隐私与数据](#本地数据隐私与日志策略) · [本地开发](#技术架构与本地开发) · [建议与反馈](https://github.com/makergain-labs/social-auto-upload-desktop/issues)
+[官方网站](https://sadou.makergain.com) · [安装教程](https://sadou.makergain.com/install/) · [批量投稿对比](https://sadou.makergain.com/batch-publish/) · [MCP 指南](https://sadou.makergain.com/mcp/) · [下载安装](#安装与快速开始) · [界面预览](#界面预览) · [支持平台](#支持平台) · [建议与反馈](https://github.com/makergain-labs/social-auto-upload-desktop/issues)
 
 <br />
 
@@ -69,7 +70,7 @@
         <img src="docs/assets/screenshots/accounts-light.webp" width="100%" alt="账号与分组界面" />
       </picture>
       <br />
-      <sub><b>账号与分组</b> · 21 平台独立隔离管理</sub>
+      <sub><b>账号与分组</b> · 23 平台独立隔离管理</sub>
     </td>
     <td width="50%" align="center">
       <picture>
@@ -97,7 +98,7 @@
   同平台任务串行执行；显式区分 `waiting_human`（扫码 / 滑块人工接力）与 `unknown`（点击发布后断连或超时，**永不自动盲目重投**），支持 Dry-Run 演练、单平台失败一键补投与人工确认结果。
 - **Cookie 零上云 & 多渠道提醒**
   账号登录态、浏览器 Profile、台账与日志全部保存在你自己的电脑本地；可选开启系统桌面通知，或添加多个免密群机器人 / Webhook（自动识别飞书、企业微信、钉钉、Discord、Slack、Bark、Server酱及通用 Webhook）。
-- **21 平台实时状态页 & 透明匿名共建**
+- **23 平台实时状态页 & 透明匿名共建**
   公开状态页 [`sadou-status.makergain.com`](https://sadou-status.makergain.com)（源码见 [`telemetry-worker/`](telemetry-worker/)）提供近 24h / 7d / 30d 社区平台健康度与版本×平台成功率。桌面端**默认仅只读拉取状态灯**，**匿名贡献投稿结果与脱敏崩溃摘要默认关闭（严格 Opt-in）**，设置页可实时预览实际发送的 JSON 原文。
 - **AI 辅助 & Agent 原生直连**
   内置 BYOK AI 供应商配置；提供 `sadou --json` CLI 与 `sadou-mcp`（`stdio`）MCP Server，与桌面端 100% 状态同源——Claude Code / Codex / Cursor / Antigravity 发起投稿时，桌面界面实时同步进度与日志。
@@ -108,9 +109,9 @@
 
 ## 支持平台
 
-已收录并接入 **21 个国内外主流平台**（国内 14 个、海外 7 个）：
+已收录并接入 **23 个国内外主流平台**（国内 16 个、海外 7 个）：
 
-### 国内平台（14 个）
+### 国内平台（16 个）
 
 | 平台 | 支持形态 | 当前状态 |
 | --- | --- | --- |
@@ -127,6 +128,8 @@
 | 支付宝生活号 | 视频 | ✅ 已支持 |
 | 虎扑 | 视频 | ✅ 已支持 |
 | 雪球 | 文章 | ✅ 已支持 |
+| 爱奇艺 | 视频 | ✅ 已支持 |
+| 小宇宙 | 音频 | ✅ 已支持 |
 | 小红书 | 视频 / 图文 | ⚠️ 默认高风控保护（需在平台策略中手动确认启用） |
 
 ### 海外平台（7 个）
@@ -146,6 +149,8 @@
 ---
 
 ## 安装与快速开始
+
+> 完整图文安装与免部署对比教程请访问官网：**[sadou.makergain.com/install/](https://sadou.makergain.com/install/)**
 
 ### 环境要求
 
@@ -270,7 +275,7 @@ pwsh -ExecutionPolicy Bypass -File packaging/windows/build.ps1 -Version 0.1.0
 | 阶段 | 状态 | 核心范围 |
 | --- | --- | --- |
 | **核心底座与桌面端** | ✅ 已完成 | 纯 Python 单写者控制面、防重投执行器与调度器、Tauri v2 薄壳 + shadcn/ui、CLI / MCP / [`SKILL.md`](SKILL.md)、macOS Universal `.pkg` & Windows x64 `.exe` 自动打包与签名更新 |
-| **创作者工作流增强** | ✅ 已完成 | 21 平台全量接入（含今日头条、TikTok、Threads 及 X 官方 API 密钥模式）、视频 / 图文 / 文章三形态、批量投稿、草稿箱、发布日历、发布模板、BYOK AI 接入、多渠道 Webhook 自动识别通知、7 天日志与孤立媒体缓存清理 |
+| **创作者工作流增强** | ✅ 已完成 | 23 平台全量接入（含今日头条、TikTok、Threads 及 X 官方 API 密钥模式）、视频 / 图文 / 文章三形态、批量投稿、草稿箱、发布日历、发布模板、BYOK AI 接入、多渠道 Webhook 自动识别通知、7 天日志与孤立媒体缓存清理 |
 | **后续规划** | 🚧 规划中 | 官方 API 通道扩展（`NativeApiAdapter`，如 B 站 / YouTube）；多平台发布后数据复盘 |
 
 ---
@@ -280,7 +285,7 @@ pwsh -ExecutionPolicy Bypass -File packaging/windows/build.ps1 -Version 0.1.0
 ### 免责声明
 
 1. **工具定位**：撒豆自动投稿为社区开源的多平台内容发布辅助工具（MIT 协议），仅用于帮助创作者管理自己合法拥有的账号与原创内容，不提供批量营销、代发或绕过平台验证的能力。
-2. **隐私与本地安全**：账号登录状态、浏览器环境、稿件记录及运行日志均仅保存在本机，绝不采集稿件内容或 Cookie；默认仅只读拉取公开的 [21 平台实时状态](https://sadou-status.makergain.com) 与 GitHub 更新检查（均可关闭），匿名投稿成功率与脱敏崩溃摘要默认关闭（严格 Opt-in）。
+2. **隐私与本地安全**：账号登录状态、浏览器环境、稿件记录及运行日志均仅保存在本机，绝不采集稿件内容或 Cookie；默认仅只读拉取公开的 [23 平台实时状态](https://sadou-status.makergain.com) 与 GitHub 更新检查（均可关闭），匿名投稿成功率与脱敏崩溃摘要默认关闭（严格 Opt-in）。
 3. **合规与风险自担**：各内容平台规则与风控策略可能随时调整，请遵守所在平台服务条款与当地法律法规；因违规内容、高频操作或平台规则变化导致的限流、封禁等风险由使用者自行承担。
 
 ### 开源致谢

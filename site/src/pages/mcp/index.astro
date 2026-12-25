@@ -1,0 +1,167 @@
+---
+import GuidePageLayout from "../../components/GuidePageLayout.astro";
+import { LINKS } from "../../i18n/types";
+
+const siteOrigin = "https://sadou.makergain.com";
+const title = "AI Agent 与 MCP 自动投稿指南：Claude Code / Codex / Cursor 批量发布 23 平台 | 撒豆自动投稿";
+const description =
+  "通过原生 built-in sadou-mcp（stdio MCP Server）与 sadou --json CLI，让 Claude Code、Codex、Cursor、Antigravity 安全调用 23 平台自动发布视频、图文、文章与音频。共享桌面端同一套本地守护进程与防重投状态机。";
+const keywords =
+  "MCP 自动发布视频,Claude Code 自动发视频,Cursor MCP 自媒体发布,AI Agent 自动投稿,sadou-mcp,social-auto-upload MCP,CLI 批量投稿,AI 自动多平台分发";
+
+const mcpConfig = `{
+  "mcpServers": {
+    "sadou": {
+      "command": "sadou-mcp"
+    }
+  }
+}`;
+
+const cliSnippet = `sadou --json health
+sadou --json accounts list
+sadou --json status --window 24h
+sadou --json batch create --dry-run --file ./video.mp4`;
+
+const tools = [
+  { name: "sau_platform_status", desc: "只读查询 23 平台近 24h 聚合健康度与波动提示" },
+  { name: "sau_plan_publish", desc: "发片前预检：校验封面比例、AI 声明、标题字数与平台限制" },
+  { name: "sau_publish_video", desc: "提交多账号视频批次，支持北京时间定时排期与 dry_run" },
+  { name: "sau_retry_failed_batch", desc: "安全补投：仅重试 failed，自动跳过 success 与 unknown" },
+  { name: "sau_resolve_unknown_job", desc: "人工确认后台结果后，将 unknown 任务标记为终态" },
+];
+
+const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    headline: "AI Agent 与 MCP 自动投稿指南",
+    description,
+    url: `${siteOrigin}/mcp/`,
+    author: { "@type": "Organization", name: "MakerGain Labs", url: LINKS.org },
+    publisher: { "@type": "Organization", name: "MakerGain Labs", url: siteOrigin },
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "首页", item: `${siteOrigin}/` },
+      { "@type": "ListItem", position: 2, name: "AI Agent 与 MCP 自动投稿指南", item: `${siteOrigin}/mcp/` },
+    ],
+  },
+];
+---
+
+<GuidePageLayout
+  locale="zh"
+  canonicalPath="/mcp/"
+  otherLocaleHref="/en/mcp/"
+  title={title}
+  description={description}
+  keywords={keywords}
+  alternates={[
+    { hreflang: "zh-CN", path: "/mcp/" },
+    { hreflang: "en", path: "/en/mcp/" },
+    { hreflang: "x-default", path: "/mcp/" },
+  ]}
+  jsonLd={jsonLd}
+  breadcrumbs={[
+    { label: "首页", href: "/" },
+    { label: "AI Agent 与 MCP 自动投稿指南" },
+  ]}
+>
+  <header class="mb-10">
+    <div class="mb-4 inline-flex items-center gap-2 rounded-full border border-border bg-card/85 px-3 py-1 text-xs font-medium text-foreground">
+      <span class="h-2 w-2 rounded-full bg-emerald-500"></span>
+      <span>sadou-mcp · stdio MCP Server · sadou --json CLI</span>
+    </div>
+    <h1 class="text-balance text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+      AI Agent 与 MCP 自动投稿指南
+    </h1>
+    <p class="mt-4 text-pretty text-base leading-relaxed text-muted-foreground">
+      撒豆自动投稿原生内置 <strong>sadou-mcp</strong>（stdio）与 <strong>sadou --json CLI</strong>。
+      让 <strong>Claude Code、Codex、Cursor、Antigravity</strong> 直接把剪好的视频、图文或文章分发到抖音、B 站、YouTube、TikTok、X 等 23 个平台，同时与桌面端 100% 实时同步。
+    </p>
+  </header>
+
+  <section class="mb-10 grid grid-cols-1 gap-4 md:grid-cols-2">
+    <div class="rounded-2xl border border-border bg-card p-5 shadow-2xs">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-base font-semibold text-foreground">1. 一键接入 MCP 配置</h2>
+        <button
+          type="button"
+          data-copy-btn
+          data-copy-target="mcp-json-zh"
+          data-copy-label="复制"
+          data-copied-label="已复制"
+          class="rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent"
+        >
+          复制
+        </button>
+      </div>
+      <p class="mt-2 text-xs text-muted-foreground">
+        安装包会自动把 <code class="rounded bg-muted px-1 py-0.5">sadou-mcp</code> 加入系统路径，你也可以在桌面端「设置 → 开发者与 AI 接入」一键复制带真实绝对路径的配置。
+      </p>
+      <pre class="mt-3 overflow-x-auto rounded-xl border border-border bg-surface-subtle p-4 font-mono text-xs text-foreground"><code id="mcp-json-zh">{mcpConfig}</code></pre>
+    </div>
+
+    <div class="rounded-2xl border border-border bg-card p-5 shadow-2xs">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-base font-semibold text-foreground">2. 命令行 CLI 调用</h2>
+        <button
+          type="button"
+          data-copy-btn
+          data-copy-target="cli-cmd-zh"
+          data-copy-label="复制"
+          data-copied-label="已复制"
+          class="rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent"
+        >
+          复制
+        </button>
+      </div>
+      <p class="mt-2 text-xs text-muted-foreground">
+        所有 CLI 命令均通过本机 Bearer Token 鉴权并连接同一守护进程，绝不直接写入 SQLite。
+      </p>
+      <pre class="mt-3 overflow-x-auto rounded-xl border border-border bg-surface-subtle p-4 font-mono text-xs text-foreground"><code id="cli-cmd-zh">{cliSnippet}</code></pre>
+    </div>
+  </section>
+
+  <section class="mb-10">
+    <h2 class="text-xl font-semibold tracking-tight text-foreground">核心 MCP 工具与安全护栏</h2>
+    <div class="mt-4 overflow-x-auto rounded-2xl border border-border bg-card shadow-2xs">
+      <table class="w-full min-w-[520px] text-left text-sm">
+        <thead class="border-b border-border bg-surface-subtle text-xs text-muted-foreground">
+          <tr>
+            <th class="px-4 py-3 font-medium">工具名</th>
+            <th class="px-4 py-3 font-medium">用途说明</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border/70 text-xs sm:text-sm">
+          {tools.map((tool) => (
+            <tr>
+              <td class="px-4 py-3 font-mono text-xs font-medium text-foreground">{tool.name}</td>
+              <td class="px-4 py-3 text-muted-foreground">{tool.desc}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+    <p class="mt-3 text-xs leading-relaxed text-muted-foreground">
+      当 AI Agent 提交任务时，桌面端会通过 SSE 实时展示进度条与日志；若某个平台在点击发布后超时，任务会被锁定在 <code class="rounded bg-muted px-1 py-0.5">unknown</code> 状态，避免 Agent 自动重投造成重复发布。
+    </p>
+  </section>
+
+  <section class="rounded-2xl border border-border bg-surface-subtle/60 p-6">
+    <h2 class="text-base font-semibold text-foreground">更多资源</h2>
+    <div class="mt-3 flex flex-wrap gap-4 text-sm">
+      <a href={LINKS.skill} target="_blank" rel="noopener noreferrer" class="text-[var(--brand)] underline underline-offset-4 hover:opacity-80">
+        阅读完整 SKILL.md 规范 ↗
+      </a>
+      <a href="/install/" class="text-[var(--brand)] underline underline-offset-4 hover:opacity-80">
+        下载与安装桌面版 →
+      </a>
+      <a href="/batch-publish/" class="text-[var(--brand)] underline underline-offset-4 hover:opacity-80">
+        查看 23 平台批量投稿对比 →
+      </a>
+    </div>
+  </section>
+</GuidePageLayout>

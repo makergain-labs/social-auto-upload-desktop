@@ -11,3 +11,8 @@
 - README 界面截图统一存放在 `docs/assets/screenshots/`，必须通过 `uv run --directory backend python ../scripts/capture_readme_screenshots.py` 自动生成（隔离临时目录、全脱敏演示数据、亮暗双主题 WebP 与本机路径泄露自动断言），严禁手动截取包含真实账号或本机绝对路径的图片提交到仓库。
 - 后续如有较大界面布局或主题改版，应重新运行该脚本刷新对应视图截图（支持 `--views` / `--themes` 参数按需重截），并同步检查 README 预览效果。
 - **主动提醒约定**：每当完成涉及 5 个已截图视图（工作台、新建投稿、任务中心、账号与分组、设置-AI 接入）的较大 UI/布局/主题改动，或准备发版前，主动提醒用户运行 `uv run --directory backend python ../scripts/capture_readme_screenshots.py`（或按需 `--views`）刷新 README 界面截图，避免文档截图滞后。
+
+## Platform Capabilities
+
+- 遇到平台能力差异（如定时发布、草稿、AI 声明、核验、删除等）时，必须先区分是「**平台本身无此功能**」还是「**当前项目代码尚未接入**」；严禁把「未接入」表述为「平台不支持」。
+- 若发现平台有原生能力但代码未接入，应主动尝试接入或提醒用户确认（必要时请用户提供真实页面截图/DOM）；暂未接入的平台能力统一记录在 `docs/IDEAS.md` 中，便于后续排期补齐。

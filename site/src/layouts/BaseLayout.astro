@@ -2,15 +2,44 @@
 import "../styles/global.css";
 import type { SiteCopy } from "../i18n/types";
 
+export interface AlternateLink {
+  hreflang: string;
+  path: string;
+}
+
 interface Props {
   copy: SiteCopy;
   canonicalPath: string;
+  title?: string;
+  description?: string;
+  keywords?: string;
+  alternates?: AlternateLink[];
+  jsonLd?: Record<string, unknown> | Array<Record<string, unknown>>;
+  noindex?: boolean;
 }
 
-const { copy, canonicalPath } = Astro.props;
+const {
+  copy,
+  canonicalPath,
+  title,
+  description,
+  keywords,
+  alternates,
+  jsonLd,
+  noindex = false,
+} = Astro.props;
 const siteOrigin = "https://sadou.makergain.com";
 const canonicalUrl = `${siteOrigin}${canonicalPath}`;
-const ogImageUrl = `${siteOrigin}/og-cover.png`;
+const pageTitle = title ?? copy.meta.title;
+const pageDescription = description ?? copy.meta.description;
+const ogImageUrl = `${siteOrigin}/og-cover.png?v=3`;
+const effectiveAlternates: AlternateLink[] =
+  alternates ?? [
+    { hreflang: "zh-CN", path: "/" },
+    { hreflang: "en", path: "/en/" },
+    { hreflang: "x-default", path: "/" },
+  ];
+const schemas = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
 ---
 
 <!doctype html>
@@ -18,21 +47,23 @@ const ogImageUrl = `${siteOrigin}/og-cover.png`;
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>{copy.meta.title}</title>
-    <meta name="description" content={copy.meta.description} />
+    <title>{pageTitle}</title>
+    <meta name="description" content={pageDescription} />
+    {keywords && <meta name="keywords" content={keywords} />}
+    <meta name="robots" content={noindex ? "noindex, nofollow" : "index, follow, max-image-preview:large"} />
     <link rel="canonical" href={canonicalUrl} />
-    <link rel="alternate" hreflang="zh-CN" href={`${siteOrigin}/`} />
-    <link rel="alternate" hreflang="en" href={`${siteOrigin}/en/`} />
-    <link rel="alternate" hreflang="x-default" href={`${siteOrigin}/`} />
+    {effectiveAlternates.map((alt) => (
+      <link rel="alternate" hreflang={alt.hreflang} href={`${siteOrigin}${alt.path}`} />
+    ))}
 
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="icon" type="image/png" href="/favicon.png" />
-    <link rel="apple-touch-icon" href="/favicon.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=3" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg?v=3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="撒豆自动投稿 · Sadou" />
-    <meta property="og:title" content={copy.meta.title} />
-    <meta property="og:description" content={copy.meta.description} />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={pageDescription} />
     <meta property="og:url" content={canonicalUrl} />
     <meta property="og:image" content={ogImageUrl} />
     <meta property="og:image:width" content="1200" />
@@ -40,12 +71,16 @@ const ogImageUrl = `${siteOrigin}/og-cover.png`;
     <meta property="og:locale" content={copy.locale === "zh" ? "zh_CN" : "en_US"} />
 
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content={copy.meta.title} />
-    <meta name="twitter:description" content={copy.meta.description} />
+    <meta name="twitter:title" content={pageTitle} />
+    <meta name="twitter:description" content={pageDescription} />
     <meta name="twitter:image" content={ogImageUrl} />
 
     <meta name="theme-color" content="#f9fafc" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#14151c" media="(prefers-color-scheme: dark)" />
+
+    {schemas.map((schema) => (
+      <script type="application/ld+json" set:html={JSON.stringify(schema)} />
+    ))}
 
     <script is:inline>
       (function () {

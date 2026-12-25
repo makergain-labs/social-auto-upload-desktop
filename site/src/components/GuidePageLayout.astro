@@ -1,0 +1,132 @@
+---
+import BaseLayout, { type AlternateLink } from "../layouts/BaseLayout.astro";
+import Navbar from "./Navbar.astro";
+import FooterSection from "./FooterSection.astro";
+import { zhCopy } from "../i18n/zh";
+import { enCopy } from "../i18n/en";
+import type { Locale } from "../i18n/types";
+
+interface BreadcrumbItem {
+  label: string;
+  href?: string;
+}
+
+interface Props {
+  locale: Locale;
+  canonicalPath: string;
+  otherLocaleHref: string;
+  title: string;
+  description: string;
+  keywords: string;
+  alternates: AlternateLink[];
+  jsonLd: Array<Record<string, unknown>>;
+  breadcrumbs: BreadcrumbItem[];
+}
+
+const {
+  locale,
+  canonicalPath,
+  otherLocaleHref,
+  title,
+  description,
+  keywords,
+  alternates,
+  jsonLd,
+  breadcrumbs,
+} = Astro.props;
+
+const copy = locale === "en" ? enCopy : zhCopy;
+---
+
+<BaseLayout
+  copy={copy}
+  canonicalPath={canonicalPath}
+  title={title}
+  description={description}
+  keywords={keywords}
+  alternates={alternates}
+  jsonLd={jsonLd}
+>
+  <Navbar copy={copy} isSubpage={true} otherLocaleHref={otherLocaleHref} />
+  <main class="relative">
+    <div class="bg-studio-canvas bg-studio-fade pointer-events-none absolute inset-x-0 top-0 h-[420px]" aria-hidden="true"></div>
+    <div class="relative mx-auto max-w-4xl px-4 pb-12 pt-8 sm:px-6 sm:pt-12 lg:px-8">
+      <nav aria-label="Breadcrumb" class="mb-6 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+        {breadcrumbs.map((crumb, idx) => (
+          <>
+            {idx > 0 && <span aria-hidden="true">/</span>}
+            {crumb.href ? (
+              <a href={crumb.href} class="transition-colors hover:text-foreground">
+                {crumb.label}
+              </a>
+            ) : (
+              <span class="text-foreground/85">{crumb.label}</span>
+            )}
+          </>
+        ))}
+      </nav>
+      <slot />
+    </div>
+  </main>
+  <FooterSection copy={copy} />
+
+  <script is:inline>
+    (function () {
+      var themeBtn = document.querySelector("[data-theme-toggle]");
+      if (themeBtn) {
+        themeBtn.addEventListener("click", function () {
+          var isDark = document.documentElement.classList.toggle("dark");
+          try {
+            localStorage.setItem("sadou-theme", isDark ? "dark" : "light");
+          } catch (_e) {}
+        });
+      }
+
+      var menuToggle = document.querySelector("[data-mobile-menu-toggle]");
+      var mobileMenu = document.querySelector("[data-mobile-menu]");
+      if (menuToggle && mobileMenu) {
+        menuToggle.addEventListener("click", function () {
+          var open = mobileMenu.classList.toggle("hidden") === false;
+          menuToggle.setAttribute("aria-expanded", String(open));
+        });
+        document.querySelectorAll("[data-mobile-nav-link]").forEach(function (link) {
+          link.addEventListener("click", function () {
+            mobileMenu.classList.add("hidden");
+            menuToggle.setAttribute("aria-expanded", "false");
+          });
+        });
+      }
+
+      var osHint = document.querySelector("[data-os-hint]");
+      if (osHint) {
+        var ua = (navigator.userAgent || "").toLowerCase();
+        var uaData = navigator.userAgentData;
+        var plat = (uaData && uaData.platform ? uaData.platform : "").toLowerCase();
+        var hint = osHint.getAttribute("data-default-hint") || "";
+        if (plat.indexOf("mac") !== -1 || ua.indexOf("mac os x") !== -1 || ua.indexOf("macintosh") !== -1) {
+          hint = osHint.getAttribute("data-mac-hint") || hint;
+        } else if (plat.indexOf("win") !== -1 || ua.indexOf("windows") !== -1) {
+          hint = osHint.getAttribute("data-win-hint") || hint;
+        }
+        osHint.textContent = hint;
+      }
+
+      document.querySelectorAll("[data-copy-btn]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var targetId = btn.getAttribute("data-copy-target");
+          var el = targetId ? document.getElementById(targetId) : null;
+          var text = el ? el.textContent || "" : "";
+          if (!text || !navigator.clipboard) return;
+          var orig = btn.getAttribute("data-copy-label") || btn.textContent || "Copy";
+          var done = btn.getAttribute("data-copied-label") || "Copied";
+          navigator.clipboard.writeText(text).then(function () {
+            btn.textContent = done;
+            setTimeout(function () {
+              btn.textContent = orig;
+            }, 1600);
+          }).catch(function () {});
+        });
+      });
+    })();
+  </script>
+</BaseLayout>

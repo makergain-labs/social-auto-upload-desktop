@@ -1,0 +1,167 @@
+---
+import GuidePageLayout from "../../../components/GuidePageLayout.astro";
+import { LINKS } from "../../../i18n/types";
+
+const siteOrigin = "https://sadou.makergain.com";
+const title = "Social Media Publishing MCP Server & CLI for Claude Code, Codex & Cursor | Sadou";
+const description =
+  "Connect Claude Code, Codex, Cursor, and Antigravity to 23 publishing platforms via the built-in sadou-mcp stdio server and sadou --json CLI. Shares the same local daemon and anti-duplicate state machine as the desktop UI.";
+const keywords =
+  "social media publishing MCP server,Claude Code MCP video uploader,AI agent cross-post YouTube TikTok X,CLI video uploader,sadou-mcp,social-auto-upload MCP";
+
+const mcpConfig = `{
+  "mcpServers": {
+    "sadou": {
+      "command": "sadou-mcp"
+    }
+  }
+}`;
+
+const cliSnippet = `sadou --json health
+sadou --json accounts list
+sadou --json status --window 24h
+sadou --json batch create --dry-run --file ./video.mp4`;
+
+const tools = [
+  { name: "sau_platform_status", desc: "Read-only 23-platform 24h health check" },
+  { name: "sau_plan_publish", desc: "Pre-flight check for covers, AI labels & platform limits" },
+  { name: "sau_publish_video", desc: "Submit multi-account batches with schedule & dry_run" },
+  { name: "sau_retry_failed_batch", desc: "Retry only failed jobs (skips success & unknown)" },
+  { name: "sau_resolve_unknown_job", desc: "Record final status for unknown jobs after manual review" },
+];
+
+const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    headline: "Social Media Publishing MCP Server & CLI Guide",
+    description,
+    url: `${siteOrigin}/en/mcp/`,
+    author: { "@type": "Organization", name: "MakerGain Labs", url: LINKS.org },
+    publisher: { "@type": "Organization", name: "MakerGain Labs", url: siteOrigin },
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: `${siteOrigin}/en/` },
+      { "@type": "ListItem", position: 2, name: "MCP Server & CLI Guide", item: `${siteOrigin}/en/mcp/` },
+    ],
+  },
+];
+---
+
+<GuidePageLayout
+  locale="en"
+  canonicalPath="/en/mcp/"
+  otherLocaleHref="/mcp/"
+  title={title}
+  description={description}
+  keywords={keywords}
+  alternates={[
+    { hreflang: "zh-CN", path: "/mcp/" },
+    { hreflang: "en", path: "/en/mcp/" },
+    { hreflang: "x-default", path: "/mcp/" },
+  ]}
+  jsonLd={jsonLd}
+  breadcrumbs={[
+    { label: "Home", href: "/en/" },
+    { label: "MCP Server & CLI Guide" },
+  ]}
+>
+  <header class="mb-10">
+    <div class="mb-4 inline-flex items-center gap-2 rounded-full border border-border bg-card/85 px-3 py-1 text-xs font-medium text-foreground">
+      <span class="h-2 w-2 rounded-full bg-emerald-500"></span>
+      <span>sadou-mcp · stdio MCP Server · sadou --json CLI</span>
+    </div>
+    <h1 class="text-balance text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+      Social Media Publishing MCP Server &amp; CLI
+    </h1>
+    <p class="mt-4 text-pretty text-base leading-relaxed text-muted-foreground">
+      Sadou ships with built-in <strong>sadou-mcp</strong> (stdio) and <strong>sadou --json CLI</strong> so
+      <strong>Claude Code, Codex, Cursor, and Antigravity</strong> can safely cross-post video, images, articles, and audio to 23 platforms in sync with the desktop app.
+    </p>
+  </header>
+
+  <section class="mb-10 grid grid-cols-1 gap-4 md:grid-cols-2">
+    <div class="rounded-2xl border border-border bg-card p-5 shadow-2xs">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-base font-semibold text-foreground">1. MCP Configuration</h2>
+        <button
+          type="button"
+          data-copy-btn
+          data-copy-target="mcp-json-en"
+          data-copy-label="Copy"
+          data-copied-label="Copied"
+          class="rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent"
+        >
+          Copy
+        </button>
+      </div>
+      <p class="mt-2 text-xs text-muted-foreground">
+        Installers register <code class="rounded bg-muted px-1 py-0.5">sadou-mcp</code> automatically. Settings → Developer &amp; AI Connect also copies the exact absolute path.
+      </p>
+      <pre class="mt-3 overflow-x-auto rounded-xl border border-border bg-surface-subtle p-4 font-mono text-xs text-foreground"><code id="mcp-json-en">{mcpConfig}</code></pre>
+    </div>
+
+    <div class="rounded-2xl border border-border bg-card p-5 shadow-2xs">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-base font-semibold text-foreground">2. CLI Usage</h2>
+        <button
+          type="button"
+          data-copy-btn
+          data-copy-target="cli-cmd-en"
+          data-copy-label="Copy"
+          data-copied-label="Copied"
+          class="rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent"
+        >
+          Copy
+        </button>
+      </div>
+      <p class="mt-2 text-xs text-muted-foreground">
+        Authenticated via local Bearer token against the single-writer daemon — never writes to SQLite directly.
+      </p>
+      <pre class="mt-3 overflow-x-auto rounded-xl border border-border bg-surface-subtle p-4 font-mono text-xs text-foreground"><code id="cli-cmd-en">{cliSnippet}</code></pre>
+    </div>
+  </section>
+
+  <section class="mb-10">
+    <h2 class="text-xl font-semibold tracking-tight text-foreground">Core MCP Tools</h2>
+    <div class="mt-4 overflow-x-auto rounded-2xl border border-border bg-card shadow-2xs">
+      <table class="w-full min-w-[500px] text-left text-sm">
+        <thead class="border-b border-border bg-surface-subtle text-xs text-muted-foreground">
+          <tr>
+            <th class="px-4 py-3 font-medium">Tool</th>
+            <th class="px-4 py-3 font-medium">Description</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border/70 text-xs sm:text-sm">
+          {tools.map((tool) => (
+            <tr>
+              <td class="px-4 py-3 font-mono text-xs font-medium text-foreground">{tool.name}</td>
+              <td class="px-4 py-3 text-muted-foreground">{tool.desc}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+    <p class="mt-3 text-xs leading-relaxed text-muted-foreground">
+      Progress streams live to the desktop UI over SSE. Post-click timeouts enter <code class="rounded bg-muted px-1 py-0.5">unknown</code> so agents never double-post.
+    </p>
+  </section>
+
+  <section class="rounded-2xl border border-border bg-surface-subtle/60 p-6">
+    <h2 class="text-base font-semibold text-foreground">More resources</h2>
+    <div class="mt-3 flex flex-wrap gap-4 text-sm">
+      <a href={LINKS.skill} target="_blank" rel="noopener noreferrer" class="text-[var(--brand)] underline underline-offset-4 hover:opacity-80">
+        Read full SKILL.md guide ↗
+      </a>
+      <a href="/en/install/" class="text-[var(--brand)] underline underline-offset-4 hover:opacity-80">
+        Desktop Install Guide →
+      </a>
+      <a href="/en/batch-publish/" class="text-[var(--brand)] underline underline-offset-4 hover:opacity-80">
+        23-Platform Bulk Publisher Comparison →
+      </a>
+    </div>
+  </section>
+</GuidePageLayout>

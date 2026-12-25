@@ -191,3 +191,26 @@ Python Daemon 拉起独立短命子进程 `sau_runner.py`，通过 `stdin` 传�
 | **Stage 3：Tauri v2 极薄壳 + React UI** | 安装 Rust (`rustup`) 初始化 Tauri v2 极薄壳（<200 行 Rust：开窗、托盘、托管 Python Daemon 启停）+ React 19 + TS + Tailwind 前端（欢迎/Chrome 检测、账号分组与状态灯、投稿表单与多封面、实时并发看板与日志抽屉、单平台补投 & `unknown` 人工核对） | 全链路可在桌面 GUI 顺畅完成，关窗退至托盘，退出时干净回收 Daemon |
 | **Stage 4：Agent 一等公民接口** | Python 实现 `sadou` CLI（全命令 `--json`）+ `stdio` MCP Server（Daemon 未开则自动无界面拉起，绝不直写 SQLite）+ 标准 `SKILL.md` | Agent 发起投稿时桌面 UI 实时跳进度；CLI/MCP 与 GUI 共享同一台账无锁冲突 |
 | **Stage 5：内嵌打包与 Apple 公证** | 构建精简嵌入式 Python 包、递归 `codesign` 与 `notarytool` 公证 `.dmg`、GitHub Actions CI、多平台冒烟测试 | 干净环境双击 `.dmg` 无“已损坏”警告、零联网装 Python 直接跑通 2–3 个平台 |
+
+---
+
+## 10. 架构演进记录（P0–P1）
+
+1. **桌面外壳路线（Tauri v2 唯一桌面壳 + 本机原生 Chrome/Edge/Brave）**：
+   - 桌面端统一使用 **Tauri v2 极薄壳**（`desktop/src-tauri/src/*.rs` < 200 行 Rust），不内置浏览器；登录与后台访问均直接复用用户本机 Chrome / Edge / Brave（Chrome Hub），若未检测到浏览器则在顶部横幅与设置页明确提示用户自行安装并提供下载入口。
+   - Electron 壳（原 `desktop/electron/`）与内嵌多账号浏览器标签页逻辑已正式退役。
+   - 浏览器探测支持环境变量 `SAU_CHROME_PATH`、持久化自定义路径（`browser_config.json` / 设置页手动指定 `.app`、`.exe` 或安装目录）以及 Windows 注册表 / macOS Spotlight 兜底发现。
+   - 前端通过 `desktop/src/lib/runtime/`（`DesktopHost`：`tauriHost`、`webHost`）统一抽象宿主能力。
+2. **后端控制面模块化**：
+   - 原 `sadou/service.py` 拆分为 `sadou/services/`（`common`、`identity`、`accounts`、`credentials`、`publishing`、`ai`、`analytics`、`maintenance`、`drafts_templates`、`settings_store`），`service.py` 保留薄组合 Facade。
+   - 原 `sadou/app.py` 拆分为 `sadou/routers/`（`system`、`embedded_browser`、`accounts`、`oauth`、`media`、`settings_ops`、`publishing`、`ai`、`drafts_templates` + `deps.py`），并保持 129 条既有路由 100% 契约兼容。
+3. **单一平台注册表（Single Source of Truth）**：
+   - `sadou/platforms/registry.py`（`PLATFORM_REGISTRY`）统一声明 23 个平台的基础信息、风险等级、认证模式、执行通道、Cookie 域名与运行时参数；所有后端模块均从此处派生。
+   - `scripts/sync_platform_registry.py --check/--write` 自动校验并同步 `engine-manifest.json` 与 `telemetry-worker/src/worker.js`，并由 `backend/tests/test_platform_registry.py` 守卫。
+4. **执行链路压平与 `NativeApiAdapter` 落地**：
+   - 原 `sadou/sau_runner.py` 拆分为 `sadou/runner/`（`events`、`error_classifier`、`bilibili_login`、`clean_login`、`profile_browser`、`engine_exec`）。
+   - `vendor/upstream_sau/utils/sau_events.py` 支持线程本地直连回调（`set_event_sink`）；`SauAdapter` 默认注入 `SAU_RUNNER_INPROCESS=1`，在短命隔离的 `sau_runner` 子进程内直接调用内嵌引擎（消除双层 Python 子进程开销，保留 `subprocess.Popen` 兼容回退）。
+   - `sadou/adapters/native_api.py`（`NativeApiAdapter`）已真实接入 X API v2、YouTube Data API v3（配置 API 凭据时）与 Threads 官方 API（配置 Token + `media_base_url` 时），在不可逆发布请求前显式发出 `commit_point` 事件；由 `CompositeAdapter`（`sadou/adapters/router.py`）与 `SauAdapter` 统一路由。
+5. **契约生成与密钥存储口径校准**：
+   - `scripts/generate_openapi_types.py` 从 FastAPI OpenAPI Schema 自动生成 `desktop/src/lib/api/generated.ts`，配合 `backend/tests/test_openapi_contract.py` 防止前后端类型漂移。
+   - 密钥存储实际采用双轨：BYOK AI Key 落盘于 `~/.sadou/ai_secrets.json`（`0600` 权限，保证无头 CLI / MCP 可直接读取），桌面宿主同时提供系统 Keychain 桥接能力。

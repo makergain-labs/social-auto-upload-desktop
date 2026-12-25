@@ -6,16 +6,16 @@ export const zhCopy: SiteCopy = {
   otherLocaleLabel: "EN",
   otherLocaleHref: "/en/",
   meta: {
-    title: "撒豆自动投稿 · Sadou — 21 平台本地多账号自动投稿桌面端、CLI 与 MCP",
+    title: "撒豆自动投稿 (social-auto-upload-desktop) — 开源免费的 23 平台批量投稿软件桌面版、CLI 与 MCP",
     description:
-      "双击即用的开源多平台自动投稿桌面工作台、CLI 与 MCP Server。支持抖音、视频号、B 站、YouTube、TikTok、X 等 21 个平台，Cookie 零上云，防重投安全状态机。",
+      "免费开源的 social-auto-upload 桌面版本（social-auto-upload-desktop），免配 Python 与 Playwright 双击安装。支持抖音、视频号、B 站、快手、YouTube、TikTok、X 等 23 平台批量定时发布，Cookie 零上云，原生支持 Claude Code / Cursor MCP 自动投稿。",
   },
   nav: {
     brandName: "撒豆自动投稿",
     brandSub: "Sadou",
     features: "核心特性",
-    platforms: "21 平台",
-    agent: "AI 接入",
+    platforms: "23 平台",
+    agent: "AI / MCP",
     privacy: "隐私安全",
     faq: "常见问题",
     status: "实时状态",
@@ -24,11 +24,11 @@ export const zhCopy: SiteCopy = {
     openMenu: "展开菜单",
   },
   hero: {
-    alphaBadge: `Alpha 预览版 · ${APP_VERSION} · MIT 开源`,
+    alphaBadge: `开源免费 · MIT · social-auto-upload-desktop ${APP_VERSION}`,
     titleLine1: "一条内容，",
-    titleHighlight: "撒豆分发 21 个平台",
+    titleHighlight: "撒豆分发 23 个平台",
     subtitle:
-      "双击即用的本地多平台自动投稿桌面工作台，原生内置 CLI 与 MCP Server。内嵌 Python 运行时、复用本机 Chrome、Cookie 零上云，让创作者与 AI Agent 共享同一套防重投发布流。",
+      "开源免费的 social-auto-upload 桌面版（social-auto-upload-desktop），免配 Python 与 Playwright 双击安装。这款本地多平台批量投稿软件内嵌 Python 运行时、复用本机 Chrome、Cookie 零上云，支持 23 个国内外平台批量定时发布，并内置 CLI 与 MCP Server。",
     ctaPrimary: "前往 GitHub Releases 下载",
     ctaMacHint: "已为你识别 macOS：推荐下载 Sadou-mac-*.pkg（Apple Silicon / Intel 通用）",
     ctaWinHint: "已为你识别 Windows：推荐下载 Sadou-Setup-*.exe（x64）",
@@ -49,7 +49,7 @@ export const zhCopy: SiteCopy = {
       {
         key: "composer",
         label: "新建投稿",
-        caption: "支持视频、图文、文章三形态，自动识别封面比例与 SHA-256",
+        caption: "支持视频、图文、文章、音频四形态，自动识别封面比例与 SHA-256",
         alt: "撒豆自动投稿新建投稿界面预览",
       },
       {
@@ -61,7 +61,7 @@ export const zhCopy: SiteCopy = {
       {
         key: "accounts",
         label: "账号与分组",
-        caption: "21 平台独立浏览器 Profile 隔离管理，多分组互不串号",
+        caption: "23 平台独立浏览器 Profile 隔离管理，多分组互不串号",
         alt: "撒豆自动投稿账号与分组管理界面预览",
       },
       {
@@ -74,19 +74,20 @@ export const zhCopy: SiteCopy = {
   },
   platforms: {
     eyebrow: "PLATFORM MATRIX",
-    title: "覆盖 21 个国内外主流平台",
-    subtitle: "国内 14 个 + 海外 7 个，涵盖视频、图文与文章三种内容形态。状态灯实时联动公开平台气象台，不上报任何个人数据。",
-    domesticTitle: "国内平台（14）",
+    title: "覆盖 23 个国内外主流平台",
+    subtitle: "国内 16 个 + 海外 7 个，涵盖视频、图文、文章与音频四种内容形态。状态灯实时联动公开平台气象台，不上报任何个人数据。",
+    domesticTitle: "国内平台（16）",
     overseasTitle: "海外平台（7）",
     contentTypeLabels: {
       video: "视频",
       image_note: "图文",
       article: "文章",
+      audio: "音频",
     },
     highRiskBadge: "高风控保护",
     officialApiBadge: "官方 API",
     statusBanner: {
-      loading: "正在同步 21 平台近 24 小时实时状态…",
+      loading: "正在同步 23 平台近 24 小时实时状态…",
       liveLabel: "实时状态已同步",
       fallbackLabel: "默认只读拉取公开气象台",
       operational: "正常",
@@ -147,7 +148,7 @@ export const zhCopy: SiteCopy = {
         description:
           "完整提供工作台、新建投稿、批量投稿、草稿箱、发布日历、投稿记录与发布模板，覆盖日常创作者全流程。",
         bullets: [
-          "支持视频 / 图文 / 文章三形态与多比例封面自动识别",
+          "支持视频 / 图文 / 文章 / 音频四形态与多比例封面自动识别",
           "自动识别飞书、企微、钉钉、Discord、Slack、Bark、Server酱 Webhook",
           "Ed25519 + SHA-256 签名更新，发片期间自动延后安装",
         ],
@@ -169,7 +170,7 @@ export const zhCopy: SiteCopy = {
     syncNote: "当你让 AI Agent 发起投稿或补投时，桌面端界面会通过 SSE 实时同步任务进度与日志。",
     toolsTitle: "核心 MCP 工具一览",
     tools: [
-      { name: "sau_platform_status", desc: "只读查询 21 平台聚合健康度" },
+      { name: "sau_platform_status", desc: "只读查询 23 平台聚合健康度" },
       { name: "sau_plan_publish", desc: "发布前预检：封面、AI 声明与平台限制" },
       { name: "sau_publish_video", desc: "提交多账号视频批次（支持定时与 dry_run）" },
       { name: "sau_retry_failed_batch", desc: "仅补投 failed，跳过 success 与 unknown" },
@@ -225,6 +226,14 @@ export const zhCopy: SiteCopy = {
     title: "常见问题",
     items: [
       {
+        q: "social-auto-upload 桌面版怎么安装？还需要配置 Python 和 Playwright 吗？",
+        a: "不需要。撒豆自动投稿（social-auto-upload-desktop）安装包已内嵌独立裁剪的 Python 运行时，并直接复用你本机已安装的 Chrome / Edge / Brave。前往 GitHub Releases 下载 macOS 通用包（.pkg）或 Windows x64 安装包（.exe）双击即可安装，无需 git、pip、uv 或额外下载 300 MB 浏览器。完整图文步骤见 /install/ 安装教程页。",
+      },
+      {
+        q: "撒豆自动投稿是完全免费的批量投稿软件吗？和商业多平台分发工具有什么区别？",
+        a: "是的，撒豆自动投稿采用 MIT 开源协议，永久免费且不限制本地账号数量。与传统商业云端分发 SaaS 相比，所有 Cookie 与浏览器 Profile 仅保存在你的电脑本地（~/.sadou/），不经第三方云端中转；同时提供防重投状态机、macOS/Windows 原生桌面端、国内与出海 23 平台覆盖，以及 CLI / MCP 自动投稿能力。",
+      },
+      {
         q: "目前处于 Alpha 预览版，日常使用要注意什么？",
         a: "项目正在快速迭代，界面与部分平台适配可能随平台网页改版持续调整。首次上手某个平台时，建议先开启内置的 Dry-Run 演练模式；遇到问题欢迎到 GitHub Issues 反馈并附上脱敏日志包。",
       },
@@ -234,7 +243,7 @@ export const zhCopy: SiteCopy = {
       },
       {
         q: "我的 Cookie、账号密码和稿件会上传吗？",
-        a: "不会。账号登录态、浏览器 Profile、台账与运行日志全部保存在你电脑本地的 ~/.sadou/ 目录（0700/0600 权限）。桌面端默认仅只读拉取公开的 21 平台状态灯；匿名投稿结果与脱敏崩溃摘要上报默认关闭，需你主动开启（严格 Opt-in）。",
+        a: "不会。账号登录态、浏览器 Profile、台账与运行日志全部保存在你电脑本地的 ~/.sadou/ 目录（0700/0600 权限）。桌面端默认仅只读拉取公开的 23 平台状态灯；匿名投稿结果与脱敏崩溃摘要上报默认关闭，需你主动开启（严格 Opt-in）。",
       },
       {
         q: "为什么小红书默认处于「高风控保护」状态？",
@@ -260,12 +269,13 @@ export const zhCopy: SiteCopy = {
     tagline: "取意“撒豆成兵”——把一次多平台分发变成轻松、透明、可控的本地工作流。",
     columns: [
       {
-        title: "产品",
+        title: "产品与指南",
         links: [
           { label: "GitHub Releases 下载", href: LINKS.releases, external: true },
-          { label: "21 平台实时状态", href: LINKS.status, external: true },
-          { label: "核心特性", href: "#features" },
-          { label: "常见问题", href: "#faq" },
+          { label: "social-auto-upload 桌面版安装教程", href: "/install/" },
+          { label: "开源免费批量投稿软件对比", href: "/batch-publish/" },
+          { label: "AI Agent 与 MCP 自动投稿指南", href: "/mcp/" },
+          { label: "23 平台实时状态", href: LINKS.status, external: true },
         ],
       },
       {

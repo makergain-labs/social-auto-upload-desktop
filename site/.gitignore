@@ -7,4 +7,6 @@ src/assets/_synced/
 public/og-cover.png
 public/favicon.svg
 public/favicon.png
+public/favicon.ico
+public/apple-touch-icon.png
 .DS_Store
