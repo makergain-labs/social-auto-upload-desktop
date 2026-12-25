@@ -244,6 +244,67 @@ async def _find_first_visible(page: Page, selectors: tuple[str, ...], timeout_ms
     return None
 
 
+def _extract_podcast_id(href_or_url: str) -> str | None:
+    """Extract podcast ID from /podcast/<id>..., ignoring /podcast/create."""
+    if not href_or_url:
+        return None
+    m = re.search(r"/podcast/([a-zA-Z0-9_-]+)", href_or_url)
+    if not m:
+        return None
+    pid = m.group(1)
+    if pid.lower() in {"create", "new", "edit", "setting"}:
+        return None
+    return pid
+
+
+async def _dismiss_xiaoyuzhou_popups(page: Page) -> list[str]:
+    """Dismiss non-blocking Xiaoyuzhou popups/QR help cards that can obscure footer controls."""
+    dismissed: list[str] = []
+    for sel in ("button:has-text('稍后再说')", "button:has-text('我知道了')"):
+        try:
+            loc = page.locator(sel).first
+            if await loc.count() > 0 and await loc.is_visible(timeout=800):
+                await loc.click(timeout=2000)
+                dismissed.append(sel)
+                await page.wait_for_timeout(300)
+        except Exception:
+            continue
+    return dismissed
+
+
+async def _resolve_episode_create_url(page: Page, channel_name: str | None) -> str | None:
+    """Resolve https://podcaster.xiaoyuzhoufm.com/podcast/<pid>/episode/create from current page."""
+    cur_pid = _extract_podcast_id(str(getattr(page, "url", "") or ""))
+    if cur_pid:
+        return f"https://podcaster.xiaoyuzhoufm.com/podcast/{cur_pid}/episode/create"
+
+    # Prefer named podcast card if channel_name is specified.
+    if channel_name:
+        try:
+            named_links = page.locator(f"a[href*='/podcast/']:has-text('{channel_name}')")
+            cnt = await named_links.count()
+            for idx in range(cnt):
+                href = (await named_links.nth(idx).get_attribute("href")) or ""
+                pid = _extract_podcast_id(href)
+                if pid:
+                    return f"https://podcaster.xiaoyuzhoufm.com/podcast/{pid}/episode/create"
+        except Exception:
+            pass
+
+    # Otherwise pick the first podcast link that is not /podcast/create.
+    try:
+        links = page.locator("a[href*='/podcast/']")
+        cnt = await links.count()
+        for idx in range(cnt):
+            href = (await links.nth(idx).get_attribute("href")) or ""
+            pid = _extract_podcast_id(href)
+            if pid:
+                return f"https://podcaster.xiaoyuzhoufm.com/podcast/{pid}/episode/create"
+    except Exception:
+        pass
+    return None
+
+
 class XiaoyuzhouAudio:
     """Upload and publish one podcast audio episode to Xiaoyuzhou podcaster console."""
 
@@ -308,39 +369,89 @@ class XiaoyuzhouAudio:
                 if not await _is_logged_in(page):
                     raise RuntimeError("小宇宙登录态已失效，请重新登录")
 
-                # Enter target podcast show if on podcast list.
-                if self.channel_name:
-                    show_loc = page.locator(f"text={self.channel_name}").first
-                    try:
-                        if await show_loc.is_visible(timeout=3000):
-                            await show_loc.click()
-                            await page.wait_for_timeout(2000)
-                    except Exception:
-                        pass
+                await _dismiss_xiaoyuzhou_popups(page)
 
-                create_btn = await _find_first_visible(page, _CREATE_EPISODE_SELECTORS, timeout_ms=2500)
-                if create_btn is None:
-                    # Try entering the first podcast card on /podcast list page.
-                    first_card = page.locator("a[href*='/podcast/']").first
-                    try:
-                        if await first_card.is_visible(timeout=2500):
-                            await first_card.click()
+                if "/episode/create" not in page.url:
+                    create_url = await _resolve_episode_create_url(page, self.channel_name)
+                    if create_url:
+                        xiaoyuzhou_logger.info(f"直达小宇宙创建单集页面: {create_url}")
+                        await page.goto(create_url, wait_until="domcontentloaded", timeout=60_000)
+                        await page.wait_for_timeout(3000)
+                    else:
+                        # Fallback to clicking through podcast list -> episode list -> create button.
+                        if self.channel_name:
+                            show_loc = page.locator(f"text={self.channel_name}").first
+                            try:
+                                if await show_loc.is_visible(timeout=3000):
+                                    await show_loc.click()
+                                    await page.wait_for_timeout(2000)
+                            except Exception:
+                                pass
+                        create_btn = await _find_first_visible(page, _CREATE_EPISODE_SELECTORS, timeout_ms=2500)
+                        if create_btn is None:
+                            episode_nav = page.locator("a[href*='/episode']").first
+                            try:
+                                if await episode_nav.is_visible(timeout=2500):
+                                    await episode_nav.click()
+                                    await page.wait_for_timeout(2500)
+                            except Exception:
+                                pass
+                            create_btn = await _find_first_visible(page, _CREATE_EPISODE_SELECTORS, timeout_ms=3000)
+                        if create_btn is not None:
+                            await create_btn.click()
                             await page.wait_for_timeout(2500)
-                    except Exception:
-                        pass
-                    create_btn = await _find_first_visible(page, _CREATE_EPISODE_SELECTORS, timeout_ms=3000)
 
-                if create_btn is not None:
-                    await create_btn.click()
-                    await page.wait_for_timeout(2000)
+                await _dismiss_xiaoyuzhou_popups(page)
 
-                audio_input = page.locator(
-                    "input[type='file'][accept*='audio'], input[type='file']"
-                ).first
+                audio_input = page.locator("input[type='file'][accept*='audio']").first
+                if await audio_input.count() == 0:
+                    # Click the podcast audio placeholder to open the Mantine upload modal containing audio input.
+                    for trigger_sel in (
+                        "[data-sentry-component='Placeholder'] button",
+                        "text=点击上传播客",
+                    ):
+                        trigger = page.locator(trigger_sel).first
+                        try:
+                            if await trigger.count() > 0 and await trigger.is_visible(timeout=2500):
+                                await trigger.click(timeout=5000)
+                                await page.wait_for_timeout(1200)
+                                if await audio_input.count() > 0:
+                                    break
+                        except Exception:
+                            continue
                 await audio_input.wait_for(state="attached", timeout=30_000)
                 emit_sau_event("progress", percent=25, phase="uploading", message="正在上传音频文件至小宇宙")
                 await audio_input.set_input_files(str(self.file_path))
                 await page.wait_for_timeout(4000)
+
+                # Wait for audio upload to complete before collapsing the modal.
+                audio_stem = self.file_path.stem
+                for _ in range(45):
+                    try:
+                        body_text = await page.evaluate("() => document.body?.innerText || ''")
+                    except Exception:
+                        body_text = ""
+                    uploading = ("上传中" in body_text) or bool(re.search(r"\b\d{1,2}%\b", body_text))
+                    has_done_marker = any(
+                        m in body_text
+                        for m in ("上传成功", "上传完成", "重新上传", "替换音频", "试听", "已上传")
+                    ) or (audio_stem in body_text and "00:" in body_text)
+                    if has_done_marker and not uploading:
+                        break
+                    await page.wait_for_timeout(2000)
+
+                # Collapse/close the "上传播客" modal if it remains open so it never blocks form submission.
+                try:
+                    upload_modal = page.locator("[role='dialog']:has-text('上传播客')").first
+                    if await upload_modal.count() > 0 and await upload_modal.is_visible(timeout=500):
+                        collapse_btn = upload_modal.locator("button:has-text('收起'), button[aria-label='Close'], button[aria-label='关闭']").first
+                        if await collapse_btn.count() > 0 and await collapse_btn.is_visible(timeout=500):
+                            await collapse_btn.click(timeout=2000)
+                        else:
+                            await page.keyboard.press("Escape")
+                        await page.wait_for_timeout(500)
+                except Exception:
+                    pass
 
                 emit_sau_event("progress", percent=60, phase="filling_metadata", message="正在填写单集标题与 Shownotes")
                 title_loc = await _find_first_visible(page, _TITLE_SELECTORS, timeout_ms=10_000)
@@ -363,7 +474,17 @@ class XiaoyuzhouAudio:
 
                 if self.thumbnail_path is not None:
                     try:
-                        img_input = page.locator("input[type='file'][accept*='image']").first
+                        # Prefer the episode cover ResourceLibraryPicker input (index 0 is EditorToolbar inline image!).
+                        img_input = page.locator(
+                            "[data-sentry-component='ResourceLibraryPicker'] input[type='file'][accept*='image']"
+                        ).first
+                        if await img_input.count() == 0:
+                            all_imgs = page.locator("input[type='file'][accept*='image']")
+                            cnt = await all_imgs.count()
+                            if cnt >= 2:
+                                img_input = all_imgs.nth(cnt - 1)
+                            elif cnt == 1:
+                                img_input = all_imgs.first
                         if await img_input.count() > 0:
                             await img_input.set_input_files(str(self.thumbnail_path))
                             await page.wait_for_timeout(2000)
@@ -371,15 +492,7 @@ class XiaoyuzhouAudio:
                     except Exception as exc:
                         xiaoyuzhou_logger.warning(f"小宇宙封面上传跳过: {exc}")
 
-                # Wait briefly for audio upload to complete.
-                for _ in range(90):
-                    try:
-                        body_text = await page.evaluate("() => document.body?.innerText || ''")
-                    except Exception:
-                        body_text = ""
-                    if any(m in body_text for m in ("上传成功", "上传完成", "重新上传", "替换音频")):
-                        break
-                    await page.wait_for_timeout(2000)
+                await _dismiss_xiaoyuzhou_popups(page)
 
                 if self.publish_date is not None:
                     try:
@@ -395,6 +508,20 @@ class XiaoyuzhouAudio:
                                 await page.keyboard.press("Enter")
                     except Exception as exc:
                         xiaoyuzhou_logger.warning(f"小宇宙定时时间设置异常: {exc}")
+
+                # Check the service agreement checkbox if present and unchecked.
+                try:
+                    cb = page.locator("input[type='checkbox'].mantine-Checkbox-input").first
+                    if await cb.count() > 0 and not await cb.is_checked():
+                        try:
+                            await cb.click(force=True, timeout=2000)
+                        except Exception:
+                            agree_txt = page.locator("text=服务协议").first
+                            if await agree_txt.count() > 0:
+                                await agree_txt.click(timeout=2000)
+                        await page.wait_for_timeout(300)
+                except Exception as exc:
+                    xiaoyuzhou_logger.warning(f"小宇宙服务协议勾选跳过: {exc}")
 
                 if self.prepare_only:
                     draft_btn = await _find_first_visible(
@@ -415,18 +542,41 @@ class XiaoyuzhouAudio:
                     emit_sau_event("receipt", status="success", work_url=page.url, message="小宇宙单集草稿已保存")
                     return payload
 
-                publish_btn = await _find_first_visible(
-                    page,
-                    (
-                        "button:has-text('发布单集')",
-                        "button:has-text('定时发布')",
-                        "button:has-text('立即发布')",
-                        "button:has-text('发布')",
-                    ),
-                    timeout_ms=10_000,
-                )
+                publish_btn = None
+                try:
+                    exact_create = page.get_by_role("button", name="创建", exact=True).first
+                    if await exact_create.count() > 0 and await exact_create.is_visible(timeout=5000):
+                        publish_btn = exact_create
+                except Exception:
+                    publish_btn = None
+                if publish_btn is None:
+                    publish_btn = await _find_first_visible(
+                        page,
+                        (
+                            "button:has-text('发布单集')",
+                            "button:has-text('定时发布')",
+                            "button:has-text('立即发布')",
+                            "button:has-text('发布')",
+                            "button:has-text('创建')",
+                        ),
+                        timeout_ms=10_000,
+                    )
                 if publish_btn is None:
                     raise RuntimeError("未找到小宇宙发布单集按钮，请检查页面结构或改用有头模式确认")
+
+                late_dismissed = await _dismiss_xiaoyuzhou_popups(page)
+                if late_dismissed:
+                    await page.wait_for_timeout(300)
+
+                from utils.publish_helpers import finalize_stop_before_commit, is_stop_before_commit
+                if is_stop_before_commit():
+                    return await finalize_stop_before_commit(
+                        page,
+                        platform="xiaoyuzhou",
+                        publish_btn=publish_btn,
+                        checks={"title": self.title},
+                        result_file=self.result_file,
+                    )
 
                 emit_sau_event("commit_point", message="即将点击小宇宙发布单集按钮")
                 await publish_btn.click()

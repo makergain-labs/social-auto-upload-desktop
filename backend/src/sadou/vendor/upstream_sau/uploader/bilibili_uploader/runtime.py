@@ -1,3 +1,10 @@
+"""Legacy `biliup` binary helper retained ONLY for explicit `terminal_fallback` login.
+
+Normal Bilibili flows (in-app QR login verification, account checks, token refresh,
+UPOS chunked uploads, and video submissions) now run via pure-Python `native_client.py`
+with zero external binary or runtime GitHub download dependencies.
+"""
+
 from __future__ import annotations
 
 import os
@@ -177,6 +184,8 @@ def ensure_biliup_binary(force_check: bool = True) -> Path:
     if binary_path.exists() and local_version == latest_version:
         return binary_path
 
+    import sys
+    print(f"正在下载 biliup 组件 ({latest_version})...", file=sys.stderr, flush=True)
     download_biliup_asset(release, binary_path)
     write_local_biliup_version(latest_version)
     return binary_path

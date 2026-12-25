@@ -71,59 +71,51 @@ async def login_bilibili_account(account_name: str) -> dict:
 
 async def check_bilibili_account(account_name: str) -> bool:
     import os
+    import sys
+
+    from uploader.bilibili_uploader.native_client import bilibili_check_auth
 
     account_file = resolve_account_file("bilibili", account_name)
     if not account_file.exists():
         return False
-    result = run_biliup_command(["-u", str(account_file), "renew"])
-    if result.returncode == 0:
+    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("SAU_PROXY_URL") or None
+    res = bilibili_check_auth(account_file, proxy=proxy, timeout=15.0)
+    if res.get("valid"):
         try:
             from utils.account_identity import fetch_and_write_bilibili_identity
-            proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("SAU_PROXY_URL") or None
+
             fetch_and_write_bilibili_identity(account_file, proxy_url=proxy)
         except Exception:
             pass
         return True
+    reason = str(res.get("reason") or "").strip()
+    if reason:
+        print(reason, file=sys.stderr, flush=True)
     return False
 
 
 async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
+    import os
+
+    from uploader.bilibili_uploader.native_client import bilibili_publish_video
+
     account_file = resolve_account_file("bilibili", request.account_name)
     if not account_file.exists():
         raise RuntimeError(
             f"Bilibili account file is missing: {account_file}. Run `sau bilibili login --account {request.account_name}` first."
         )
-
-    arguments = [
-        "-u",
-        str(account_file),
-        "upload",
-        str(request.video_file),
-        "--title",
-        request.title,
-        "--desc",
-        request.description,
-        "--tid",
-        str(request.tid),
-    ]
-    if request.tags:
-        arguments.extend(["--tag", ",".join(request.tags)])
-    if request.thumbnail_file:
-        arguments.extend(["--cover", str(request.thumbnail_file)])
-    if isinstance(request.publish_date, datetime):
-        from datetime import timedelta, timezone
-
-        beijing_tz = timezone(timedelta(hours=8))
-        dt = request.publish_date
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=beijing_tz)
-        arguments.extend(["--dtime", str(int(dt.timestamp()))])
-
-    from utils.sau_events import emit_sau_event
-    emit_sau_event("commit_point", message="即将通过 biliup 提交 B 站视频投稿")
-    result = run_biliup_command(arguments)
-    if result.returncode != 0:
-        raise RuntimeError((result.stderr or result.stdout or "").strip() or "Bilibili upload failed")
+    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("SAU_PROXY_URL") or None
+    bilibili_publish_video(
+        account_file,
+        video_file=request.video_file,
+        title=request.title,
+        description=request.description,
+        tid=request.tid,
+        tags=request.tags,
+        thumbnail_file=request.thumbnail_file,
+        publish_date=request.publish_date or None,
+        proxy=proxy,
+    )
     return account_file
 
 

@@ -529,6 +529,20 @@ class ToutiaoUploader:
                 if await submit_btn.count() == 0:
                     submit_btn = page.get_by_role("button", name=re.compile(r"^(发布|立即发布)$")).first
                 await submit_btn.wait_for(state="visible", timeout=20_000)
+                from utils.publish_helpers import (
+                    dismiss_platform_interstitials,
+                    finalize_stop_before_commit,
+                    is_stop_before_commit,
+                )
+                await dismiss_platform_interstitials(page, "toutiao")
+                if is_stop_before_commit():
+                    return await finalize_stop_before_commit(
+                        page,
+                        platform="toutiao",
+                        publish_btn=submit_btn,
+                        checks={"title": self.title},
+                        result_file=self.result_file,
+                    )
                 emit_sau_event("commit_point", message="即将点击今日头条发布按钮")
                 await submit_btn.click(timeout=10_000)
 

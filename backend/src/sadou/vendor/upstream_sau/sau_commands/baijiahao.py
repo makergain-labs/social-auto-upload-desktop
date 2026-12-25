@@ -1,6 +1,7 @@
 """baijiahao 的命令参数与执行逻辑。"""
 from __future__ import annotations
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from uploader.baijiahao_uploader.main import (
     BaiJiaHaoVideo,
@@ -13,6 +14,7 @@ from sau_commands.arguments import (
     existing_file_path,
     parse_tags,
     resolve_account_file,
+    schedule_value,
 )
 
 
@@ -36,6 +38,7 @@ def register(platform_parsers):
     baijiahao_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     baijiahao_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional cover image path")
     baijiahao_upload_video_parser.add_argument("--collection", default=None, help="Optional collection name")
+    baijiahao_upload_video_parser.add_argument("--schedule", type=schedule_value, default=0, help=f"Schedule time in {schedule_help}")
     add_runtime_flags(baijiahao_upload_video_parser)
 
 
@@ -48,6 +51,7 @@ class BaijiahaoVideoUploadRequest:
     tags: list[str]
     thumbnail_file: Path | None = None
     collection_name: str | None = None
+    publish_date: datetime | int = 0
     debug: bool = True
     headless: bool = True
 
@@ -77,6 +81,7 @@ async def upload_baijiahao_video(request: BaijiahaoVideoUploadRequest) -> Path:
         file_path=str(request.video_file),
         tags=request.tags,
         account_file=str(account_file),
+        publish_date=request.publish_date,
         desc=request.description,
         thumbnail_path=str(request.thumbnail_file) if request.thumbnail_file else None,
         collection_name=request.collection_name,
@@ -110,6 +115,7 @@ async def run(args):
             tags=parse_tags(args.tags),
             thumbnail_file=args.thumbnail,
             collection_name=args.collection,
+            publish_date=args.schedule or 0,
             debug=args.debug,
             headless=args.headless,
         )

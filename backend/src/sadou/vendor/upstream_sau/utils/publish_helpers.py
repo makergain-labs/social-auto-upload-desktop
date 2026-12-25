@@ -163,6 +163,23 @@ async def dismiss_platform_interstitials(page: Any, platform: str) -> list[str]:
                 pass
         return dismissed
 
+    if plat == "toutiao":
+        for sel in get_selectors(
+            "toutiao",
+            "notice_dismiss_buttons",
+            ("button:has-text('我知道了')", "[role='button']:has-text('我知道了')", ":text-is('我知道了')"),
+        ):
+            try:
+                loc = page.locator(sel).first
+                if await _is_loc_visible(loc, 250):
+                    await loc.click(timeout=1500)
+                    dismissed.append(sel)
+                    if hasattr(page, "wait_for_timeout"):
+                        await page.wait_for_timeout(200)
+            except Exception:
+                continue
+        return dismissed
+
     if plat == "tiktok":
         overlay_sels = get_selectors(
             "tiktok",
@@ -207,6 +224,7 @@ async def audit_pre_submit_form(
     platform: str,
     *,
     publish_btn: Any | None = None,
+    ignore_overlays: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Audit publish button availability, visible form errors, and blocking overlays."""
     plat = (platform or "").strip().lower()
@@ -241,6 +259,7 @@ async def audit_pre_submit_form(
                 and str(aria_disabled or "").lower() != "true"
                 and "is-disabled" not in cls.lower()
                 and "ant-btn-disabled" not in cls.lower()
+                and "weui-desktop-btn_disabled" not in cls.lower()
                 and not re.search(r"(^|\s)disabled(\s|$)", cls.lower())
             )
 
@@ -269,7 +288,10 @@ async def audit_pre_submit_form(
         for p_sel in get_selectors(plat, "blocking_popovers", ()):
             if p_sel not in overlay_sels:
                 overlay_sels.append(p_sel)
+    ignored = set(ignore_overlays)
     for o_sel in overlay_sels:
+        if o_sel in ignored:
+            continue
         try:
             loc = page.locator(o_sel).first
             if await _is_loc_visible(loc, 200):
@@ -300,9 +322,12 @@ async def finalize_stop_before_commit(
     publish_btn: Any | None = None,
     checks: dict[str, Any] | None = None,
     result_file: Path | None = None,
+    ignore_overlays: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Capture a full-page preflight snapshot and return WITHOUT emitting commit_point or clicking publish."""
-    audit = await audit_pre_submit_form(page, platform, publish_btn=publish_btn)
+    audit = await audit_pre_submit_form(
+        page, platform, publish_btn=publish_btn, ignore_overlays=ignore_overlays
+    )
     out_dir = get_preflight_dir()
     snap = await capture_preflight_snapshot(
         page,

@@ -392,6 +392,14 @@ async def _wait_for_upload_complete(page: Any, *, timeout_s: float = 180.0) -> N
         except Exception:
             body_text = ""
         if "上传失败" in body_text:
+            detail = ""
+            for raw_line in body_text.splitlines():
+                line = re.sub(r"\s+", " ", raw_line).strip()
+                if "上传失败" in line:
+                    detail = line[:120]
+                    break
+            if detail and detail != "上传失败":
+                raise RuntimeError(f"爱奇艺号视频上传失败（{detail}）")
             raise RuntimeError("爱奇艺号视频上传失败")
 
         progress_visible = False

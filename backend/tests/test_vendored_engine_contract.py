@@ -383,20 +383,20 @@ def test_markdown_article_renders_without_external_node(
 def test_missing_engine_deps_message_does_not_require_uv(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
-    from sadou import sau_runner
+    from sadou.runner import events as runner_events
 
     monkeypatch.setattr(
-        sau_runner,
+        runner_events,
         "check_engine_dependencies",
         lambda: {"ok": False, "missing": ["patchright"], "vendored": True},
     )
-    monkeypatch.setattr(sau_runner, "is_vendored_engine_available", lambda: True)
+    monkeypatch.setattr(runner_events, "is_vendored_engine_available", lambda: True)
     monkeypatch.setattr(
-        sau_runner,
+        runner_events,
         "resolve_upstream_sau_executable",
         lambda: [sys.executable, str(VENDORED_SAU_DIR / "sau_cli.py")],
     )
-    ok, _ = sau_runner._ensure_engine_ready(
+    ok, _ = runner_events._ensure_engine_ready(
         RunnerRequest(
             action="publish_video",
             platform="douyin",

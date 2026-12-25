@@ -140,10 +140,6 @@ async def upload_youtube_video(request: YouTubeVideoUploadRequest) -> Path | dic
             f"YouTube cookie is missing or expired: {account_file}. Run `sau youtube login --account {request.account_name}` first."
         )
 
-    if request.schedule:
-        raise ValueError(
-            "YouTube 浏览器上传模式暂未实现原生定时参数，请接入官方 YouTube Data API v3 或使用本地队列定时调度（schedule_strategy=local）"
-        )
     app = YouTubeVideo(
         request.title,
         str(request.video_file),
@@ -153,6 +149,7 @@ async def upload_youtube_video(request: YouTubeVideoUploadRequest) -> Path | dic
         thumbnail_path=str(request.thumbnail_file) if request.thumbnail_file else None,
         playlist=request.playlist,
         visibility=request.visibility,
+        publish_date=request.schedule,
         debug=request.debug,
         headless=request.headless,
     )

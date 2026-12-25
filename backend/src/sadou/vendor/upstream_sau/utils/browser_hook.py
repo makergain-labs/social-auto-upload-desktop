@@ -91,6 +91,62 @@ def resolve_browser_user_data_dir() -> str:
     return os.environ.get("SAU_BROWSER_USER_DATA_DIR", "").strip()
 
 
+_UNIFIED_FULL_CHROME_PLATFORMS = frozenset({"tencent"})
+_SESSION_COOKIE_PROMOTE_TTL_SECONDS = 24 * 3600
+
+
+def _has_device_bound_sessions(user_data_dir: str | Path | None) -> bool:
+    """Return True if a Chrome user_data_dir contains a DBSC database (e.g. Google/YouTube)."""
+    if not user_data_dir:
+        return False
+    try:
+        return (Path(user_data_dir).expanduser() / "Default" / "Device Bound Sessions").is_file()
+    except OSError:
+        return False
+
+
+def _requires_unified_full_chrome(base_profile: str | Path | None) -> bool:
+    """Return True when a profile/platform must stay on full Chrome + primary browser_profile."""
+    if _has_device_bound_sessions(base_profile):
+        return True
+    return os.environ.get("SAU_LOG_PLATFORM", "").strip().lower() in _UNIFIED_FULL_CHROME_PLATFORMS
+
+
+def _cookie_identity_key(ck: dict[str, Any]) -> tuple[str, str, str]:
+    return (
+        str(ck.get("name") or "").strip(),
+        str(ck.get("domain") or "").strip().lower(),
+        str(ck.get("path") or "/").strip() or "/",
+    )
+
+
+def _is_session_cookie(ck: dict[str, Any]) -> bool:
+    exp = ck.get("expires")
+    return not isinstance(exp, (int, float)) or exp <= 0
+
+
+def _normalize_seed_cookies(
+    cookies: list[dict[str, Any]],
+    *,
+    now: float | None = None,
+    session_ttl_seconds: int = _SESSION_COOKIE_PROMOTE_TTL_SECONDS,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Drop expired persistent cookies and promote session cookies so Chromium persists them."""
+    now_ts = time.time() if now is None else float(now)
+    normalized: list[dict[str, Any]] = []
+    promoted_session_cookies: list[dict[str, Any]] = []
+    for ck in cookies:
+        item = dict(ck)
+        exp = item.get("expires")
+        if isinstance(exp, (int, float)) and 0 < exp < now_ts:
+            continue
+        if _is_session_cookie(ck):
+            item["expires"] = now_ts + session_ttl_seconds
+            promoted_session_cookies.append(item)
+        normalized.append(item)
+    return normalized, promoted_session_cookies
+
+
 def resolve_login_wait_budget(
     default_poll: float = 2.0,
     default_max_checks: int = 100,
@@ -158,7 +214,13 @@ def _apply_chromium_launch_override(browser_type: Any, kwargs: dict[str, Any]) -
     updated = dict(kwargs)
     changed = False
     is_headless = bool(updated.get("headless", True))
-    headless_exe = resolve_local_headless_chrome_executable() if is_headless else ""
+    base_profile = resolve_browser_user_data_dir()
+    unified_full_chrome = _requires_unified_full_chrome(base_profile)
+    headless_exe = (
+        resolve_local_headless_chrome_executable()
+        if (is_headless and not unified_full_chrome)
+        else ""
+    )
     if headless_exe:
         if updated.get("executable_path") != headless_exe:
             updated["executable_path"] = headless_exe
@@ -175,6 +237,9 @@ def _apply_chromium_launch_override(browser_type: Any, kwargs: dict[str, Any]) -
             if updated.get("executable_path") and "channel" in updated:
                 updated.pop("channel", None)
                 changed = True
+        elif unified_full_chrome and not updated.get("executable_path") and not updated.get("channel"):
+            updated["channel"] = "chrome"
+            changed = True
     if not updated.get("proxy"):
         proxy_cfg = _parse_proxy_from_env()
         if proxy_cfg:
@@ -206,6 +271,8 @@ def _resolve_effective_user_data_dir(override_kwargs: dict[str, Any]) -> str:
     base = resolve_browser_user_data_dir()
     if not base:
         return ""
+    if _requires_unified_full_chrome(base):
+        return base
     if bool(override_kwargs.get("headless", True)):
         headless_exe = resolve_local_headless_chrome_executable()
         full_exe = resolve_local_chrome_executable()
@@ -512,20 +579,21 @@ class _PersistentBrowserProxy:
             except OSError:
                 seed_mtime = None
         seed_newer_than_marker = False
+        marker_fresh = False
         if marker_path.exists():
             try:
                 existing_marker = json.loads(marker_path.read_text(encoding="utf-8"))
-                marker_fresh = True
+                marker_fresh_flag = True
                 if seed_mtime is not None:
                     try:
                         marker_mtime = marker_path.stat().st_mtime
-                        marker_fresh = marker_mtime >= seed_mtime
+                        marker_fresh_flag = marker_mtime >= seed_mtime
                         if seed_mtime > marker_mtime:
                             seed_newer_than_marker = True
                     except OSError:
-                        marker_fresh = True
+                        marker_fresh_flag = True
                 if (
-                    marker_fresh
+                    marker_fresh_flag
                     and isinstance(existing_marker, dict)
                     and existing_marker.get("status")
                     in {
@@ -534,24 +602,55 @@ class _PersistentBrowserProxy:
                         "skipped_existing_cookies",
                     }
                 ):
-                    return
+                    marker_fresh = True
             except (OSError, ValueError):
                 # Recover from corrupt marker by retrying migration.
                 pass
-        seed_cookies = _load_seed_cookies(seed_state)
-        if seed_cookies is None:
+        raw_seed_cookies = _load_seed_cookies(seed_state)
+        if raw_seed_cookies is None:
             # Do not persist a permanent skip marker when seed state could not be read.
+            return
+        seed_cookies, promoted_session_cookies = _normalize_seed_cookies(raw_seed_cookies)
+        is_dbsc = _has_device_bound_sessions(self._norm_dir)
+        if marker_fresh:
+            if is_dbsc or not promoted_session_cookies:
+                return
+            try:
+                existing = await ctx.cookies()
+                existing_keys = {_cookie_identity_key(c) for c in existing if isinstance(c, dict)}
+                missing_session = [
+                    ck for ck in promoted_session_cookies
+                    if _cookie_identity_key(ck) not in existing_keys
+                ]
+                if missing_session:
+                    await ctx.add_cookies(missing_session)
+            except Exception as exc:
+                sys.stderr.write(f"[browser_hook] Session cookie restore failed for {self._norm_dir}: {exc}\n")
+                sys.stderr.flush()
             return
         status = "skipped_empty"
         error_text = ""
         if seed_cookies:
             try:
                 existing = await ctx.cookies()
-                if seed_newer_than_marker or not _seed_has_overlapping_cookies(seed_cookies, existing):
+                has_overlap = _seed_has_overlapping_cookies(seed_cookies, existing)
+                if has_overlap and is_dbsc:
+                    # Preserve live DBSC cookies rotated by Chrome instead of overwriting with stale snapshots.
+                    status = "skipped_existing_cookies"
+                elif seed_newer_than_marker or not has_overlap:
                     await ctx.add_cookies(seed_cookies)
                     status = "migrated"
                 else:
-                    status = "skipped_existing_cookies"
+                    existing_keys = {_cookie_identity_key(c) for c in existing if isinstance(c, dict)}
+                    missing_session = [
+                        ck for ck in promoted_session_cookies
+                        if _cookie_identity_key(ck) not in existing_keys
+                    ]
+                    if missing_session:
+                        await ctx.add_cookies(missing_session)
+                        status = "migrated"
+                    else:
+                        status = "skipped_existing_cookies"
             except Exception as exc:
                 status = "failed"
                 error_text = str(exc)
@@ -739,20 +838,21 @@ class _SyncPersistentBrowserProxy:
             except OSError:
                 seed_mtime = None
         seed_newer_than_marker = False
+        marker_fresh = False
         if marker_path.exists():
             try:
                 existing_marker = json.loads(marker_path.read_text(encoding="utf-8"))
-                marker_fresh = True
+                marker_fresh_flag = True
                 if seed_mtime is not None:
                     try:
                         marker_mtime = marker_path.stat().st_mtime
-                        marker_fresh = marker_mtime >= seed_mtime
+                        marker_fresh_flag = marker_mtime >= seed_mtime
                         if seed_mtime > marker_mtime:
                             seed_newer_than_marker = True
                     except OSError:
-                        marker_fresh = True
+                        marker_fresh_flag = True
                 if (
-                    marker_fresh
+                    marker_fresh_flag
                     and isinstance(existing_marker, dict)
                     and existing_marker.get("status")
                     in {
@@ -761,23 +861,53 @@ class _SyncPersistentBrowserProxy:
                         "skipped_existing_cookies",
                     }
                 ):
-                    return
+                    marker_fresh = True
             except (OSError, ValueError):
                 pass
-        seed_cookies = _load_seed_cookies(seed_state)
-        if seed_cookies is None:
+        raw_seed_cookies = _load_seed_cookies(seed_state)
+        if raw_seed_cookies is None:
             # Do not persist a permanent skip marker when seed state could not be read.
+            return
+        seed_cookies, promoted_session_cookies = _normalize_seed_cookies(raw_seed_cookies)
+        is_dbsc = _has_device_bound_sessions(self._norm_dir)
+        if marker_fresh:
+            if is_dbsc or not promoted_session_cookies:
+                return
+            try:
+                existing = ctx.cookies()
+                existing_keys = {_cookie_identity_key(c) for c in existing if isinstance(c, dict)}
+                missing_session = [
+                    ck for ck in promoted_session_cookies
+                    if _cookie_identity_key(ck) not in existing_keys
+                ]
+                if missing_session:
+                    ctx.add_cookies(missing_session)
+            except Exception as exc:
+                sys.stderr.write(f"[browser_hook] Session cookie restore failed for {self._norm_dir}: {exc}\n")
+                sys.stderr.flush()
             return
         status = "skipped_empty"
         error_text = ""
         if seed_cookies:
             try:
                 existing = ctx.cookies()
-                if seed_newer_than_marker or not _seed_has_overlapping_cookies(seed_cookies, existing):
+                has_overlap = _seed_has_overlapping_cookies(seed_cookies, existing)
+                if has_overlap and is_dbsc:
+                    status = "skipped_existing_cookies"
+                elif seed_newer_than_marker or not has_overlap:
                     ctx.add_cookies(seed_cookies)
                     status = "migrated"
                 else:
-                    status = "skipped_existing_cookies"
+                    existing_keys = {_cookie_identity_key(c) for c in existing if isinstance(c, dict)}
+                    missing_session = [
+                        ck for ck in promoted_session_cookies
+                        if _cookie_identity_key(ck) not in existing_keys
+                    ]
+                    if missing_session:
+                        ctx.add_cookies(missing_session)
+                        status = "migrated"
+                    else:
+                        status = "skipped_existing_cookies"
             except Exception as exc:
                 status = "failed"
                 error_text = str(exc)

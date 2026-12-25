@@ -13,8 +13,11 @@ import asyncio
 import inspect
 import json as _json
 import os
+import re
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from patchright.async_api import Page, Playwright, TimeoutError as PWTimeoutError, async_playwright
 
@@ -30,6 +33,9 @@ BAIJIAHAO_HOME_URL = "https://baijiahao.baidu.com/builder/rc/home"
 BAIJIAHAO_PUBLISH_URL = "https://baijiahao.baidu.com/builder/rc/edit?type=videoV2"
 # 发布成功后跳转到的 URL 前缀
 BAIJIAHAO_SUCCESS_URL_PREFIX = "https://baijiahao.baidu.com/builder/rc/clue"
+BAIJIAHAO_TIMEZONE = timezone(timedelta(hours=8))
+BAIJIAHAO_SCHEDULE_MIN_LEAD = timedelta(hours=1)
+BAIJIAHAO_SCHEDULE_MAX_LEAD = timedelta(days=7)
 
 # 百度 passport 二维码图片选择器
 QR_SELECTOR = 'img[src^="https://passport.baidu.com/v2/api/qrcode"]'
@@ -255,11 +261,61 @@ def _resolve_baijiahao_creation_statement() -> str:
     return "无需声明"
 
 
+def validate_baijiahao_schedule(
+    value: datetime | int | str | None,
+    now: datetime | None = None,
+) -> datetime | None:
+    """Validate Baijiahao native schedule time (Beijing time, [now + 1h, now + 7d]).
+
+    Naive datetimes and ``YYYY-MM-DD HH:MM`` strings are interpreted as Beijing time (UTC+8).
+    """
+    if value is None or value == 0:
+        return None
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        try:
+            dt = datetime.strptime(raw, "%Y-%m-%d %H:%M")
+        except ValueError:
+            try:
+                dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError(
+                    f"百家号定时时间格式无效: {raw}（预期 YYYY-MM-DD HH:MM 或 ISO-8601）"
+                ) from exc
+    elif isinstance(value, datetime):
+        dt = value
+    else:
+        raise ValueError("百家号定时时间必须为 datetime、ISO 字符串或 0")
+
+    target = dt.replace(tzinfo=BAIJIAHAO_TIMEZONE) if dt.tzinfo is None else dt.astimezone(BAIJIAHAO_TIMEZONE)
+    current = (
+        datetime.now(BAIJIAHAO_TIMEZONE)
+        if now is None
+        else (now.replace(tzinfo=BAIJIAHAO_TIMEZONE) if now.tzinfo is None else now.astimezone(BAIJIAHAO_TIMEZONE))
+    )
+    if target <= current:
+        raise ValueError("百家号定时发布时间必须晚于当前时间")
+    if target < current + BAIJIAHAO_SCHEDULE_MIN_LEAD:
+        raise ValueError("百家号定时发布需在当前时间 1 小时后")
+    if target > current + BAIJIAHAO_SCHEDULE_MAX_LEAD:
+        raise ValueError("百家号定时发布仅支持当前时间 7 天内")
+    return target
+
+
+def _parse_int_part(text: str) -> int | None:
+    m = re.fullmatch(r"\s*(\d{1,2})\s*(?:点|时|分)?\s*", text or "")
+    return int(m.group(1)) if m else None
+
+
 class BaiJiaHaoVideo(BaseVideoUploader):
     """百家号视频上传。
 
-    流程：打开发布页 → 上传视频文件 → 填标题 → 等待上传/转码完成 → 等封面生成 → 点击发布。
+    流程：打开发布页 → 上传视频文件 → 填标题 → 等待上传/转码完成 → 等封面生成 → 点击发布（或定时发布）。
     """
+
+    MIN_SCHEDULE_LEAD_TIME = BAIJIAHAO_SCHEDULE_MIN_LEAD
 
     def __init__(
         self,
@@ -296,6 +352,7 @@ class BaiJiaHaoVideo(BaseVideoUploader):
             raise ValueError("视频标题不能为空")
         if not self.thumbnail_path:
             raise ValueError("百家号视频发布必须提供横版封面图（--thumbnail）")
+        validate_baijiahao_schedule(self.publish_date)
         self.file_path = str(self.validate_video_file(self.file_path))
         self.thumbnail_path = str(self.validate_image_file(self.thumbnail_path))
 
@@ -305,7 +362,10 @@ class BaiJiaHaoVideo(BaseVideoUploader):
         baijiahao_logger.info(_msg("🥳", "上传前检查通过"))
 
         browser = await playwright.chromium.launch(**_build_launch_kwargs(headless=self.headless))
-        context = await browser.new_context(storage_state=self.account_file)
+        context = await browser.new_context(
+            storage_state=self.account_file,
+            timezone_id="Asia/Shanghai",
+        )
         await context.grant_permissions(["geolocation"])
 
         try:
@@ -850,23 +910,433 @@ class BaiJiaHaoVideo(BaseVideoUploader):
             baijiahao_logger.error(_msg("⛔", msg))
             raise ValueError(msg)
 
+    async def _read_select_text(self, select_loc: Any) -> str:
+        """Read displayed text from a Cheetah Select control."""
+        try:
+            item = select_loc.locator(".cheetah-select-selection-item, .ant-select-selection-item").first
+            if await item.count() > 0:
+                txt = (await item.inner_text() or "").strip()
+                if txt:
+                    return txt
+        except Exception:
+            pass
+        try:
+            return (await select_loc.inner_text() or "").strip()
+        except Exception:
+            return ""
+
+    async def _find_exact_option_in_dropdown(
+        self,
+        dropdown: Any,
+        candidates: tuple[str, ...],
+        field_label: str,
+    ) -> Any | None:
+        """Find an option whose trimmed text exactly matches one of ``candidates``."""
+        option_sel = (
+            ".cheetah-select-item-option, .ant-select-item-option, [role=\"option\"]"
+        )
+        candidate_set = {c.strip() for c in candidates if c and c.strip()}
+
+        async def _scan_current() -> Any | None:
+            opts = dropdown.locator(option_sel)
+            cnt = await opts.count()
+            for idx in range(cnt):
+                opt = opts.nth(idx) if hasattr(opts, "nth") and cnt > 1 else opts.first
+                try:
+                    if hasattr(opt, "is_visible") and not await opt.is_visible(timeout=200):
+                        continue
+                except Exception:
+                    continue
+                try:
+                    txt = (await opt.inner_text() or "").strip()
+                except Exception:
+                    continue
+                if txt in candidate_set:
+                    return opt
+            return None
+
+        match = await _scan_current()
+        if match is not None:
+            return match
+
+        # Ant Design / Cheetah Select uses virtualized lists (.rc-virtual-list-holder).
+        # Scroll from top to bottom in steps until the target option is mounted.
+        holder = dropdown.locator(".rc-virtual-list-holder").first
+        try:
+            has_holder = await holder.count() > 0 and hasattr(holder, "evaluate")
+        except Exception:
+            has_holder = False
+        if not has_holder:
+            return None
+
+        try:
+            metrics = await holder.evaluate(
+                """(el) => ({ scrollHeight: el.scrollHeight || 0, clientHeight: el.clientHeight || 0 })"""
+            )
+            scroll_height = int((metrics or {}).get("scrollHeight") or 0)
+            client_height = int((metrics or {}).get("clientHeight") or 0)
+        except Exception:
+            return None
+
+        if scroll_height <= client_height or client_height <= 0:
+            return None
+
+        step = max(client_height - 40, 120)
+        pos = 0
+        max_pos = max(scroll_height - client_height, 0)
+        for _ in range(40):
+            try:
+                await holder.evaluate("(el, top) => { el.scrollTop = top; el.dispatchEvent(new Event('scroll')); }", pos)
+            except Exception:
+                break
+            await asyncio.sleep(0.08)
+            match = await _scan_current()
+            if match is not None:
+                return match
+            if pos >= max_pos:
+                break
+            pos = min(pos + step, max_pos)
+
+        baijiahao_logger.warning(
+            _msg("⚠️", f"百家号定时下拉框「{field_label}」未找到选项: {' / '.join(candidates)}")
+        )
+        return None
+
+    async def _is_option_disabled(self, opt: Any) -> bool:
+        if not hasattr(opt, "get_attribute"):
+            return False
+        try:
+            aria = str(await opt.get_attribute("aria-disabled") or "").lower()
+            if aria == "true":
+                return True
+            cls = str(await opt.get_attribute("class") or "").lower()
+            if "disabled" in cls:
+                return True
+        except Exception:
+            pass
+        return False
+
+    async def _select_cheetah_dropdown_option(
+        self,
+        page: Page,
+        select_loc: Any,
+        candidates: tuple[str, ...],
+        field_label: str,
+    ) -> str:
+        """Open a Cheetah Select dropdown, pick exact candidate option, and verify readback."""
+        candidate_set = {c.strip() for c in candidates if c and c.strip()}
+        cur_text = await self._read_select_text(select_loc)
+        if cur_text in candidate_set:
+            return cur_text
+
+        trigger = select_loc
+        try:
+            inner = select_loc.locator(".cheetah-select-selector, .ant-select-selector").first
+            if await inner.count() > 0:
+                trigger = inner
+        except Exception:
+            pass
+
+        if hasattr(trigger, "scroll_into_view_if_needed"):
+            try:
+                await trigger.scroll_into_view_if_needed(timeout=3000)
+            except Exception:
+                pass
+        await trigger.click(timeout=5000)
+        if hasattr(page, "wait_for_timeout"):
+            await page.wait_for_timeout(200)
+
+        dropdown: Any = None
+        for dd_sel in (
+            ".cheetah-select-dropdown:not(.cheetah-select-dropdown-hidden):visible",
+            "[role=\"listbox\"]:visible",
+            ".ant-select-dropdown:not(.ant-select-dropdown-hidden):visible",
+        ):
+            try:
+                cand = page.locator(dd_sel).last
+                if await cand.count() > 0 and await cand.is_visible(timeout=400):
+                    dropdown = cand
+                    break
+            except Exception:
+                continue
+        if dropdown is None:
+            dropdown = page
+
+        opt = await self._find_exact_option_in_dropdown(dropdown, candidates, field_label)
+        if opt is None:
+            raise RuntimeError(
+                f"百家号定时发文「{field_label}」下拉框中未找到目标选项（候选：{' / '.join(candidates)}）"
+            )
+        if await self._is_option_disabled(opt):
+            opt_text = (await opt.inner_text() or "").strip()
+            raise RuntimeError(
+                f"百家号定时发文「{field_label}」选项「{opt_text}」当前不可选（可能超出平台 1 小时～7 天窗口）"
+            )
+
+        if hasattr(opt, "scroll_into_view_if_needed"):
+            try:
+                await opt.scroll_into_view_if_needed(timeout=2000)
+            except Exception:
+                pass
+        await opt.click(timeout=5000)
+        if hasattr(page, "wait_for_timeout"):
+            await page.wait_for_timeout(200)
+
+        readback = await self._read_select_text(select_loc)
+        if readback not in candidate_set:
+            raise RuntimeError(
+                f"百家号定时发文「{field_label}」回读校验失败：期望 {' / '.join(candidates)}，实际为「{readback or '空'}」"
+            )
+        return readback
+
+    async def _verify_schedule_readback(
+        self,
+        date_sel: Any,
+        hour_sel: Any,
+        minute_sel: Any,
+        target: datetime,
+    ) -> tuple[bool, str]:
+        date_val = await self._read_select_text(date_sel)
+        hour_val = await self._read_select_text(hour_sel)
+        minute_val = await self._read_select_text(minute_sel)
+        expected_dates = {target.strftime("%Y-%m-%d"), f"{target.year}-{target.month}-{target.day}"}
+        date_ok = date_val in expected_dates
+        hour_ok = _parse_int_part(hour_val) == target.hour
+        min_ok = _parse_int_part(minute_val) == target.minute
+        return (date_ok and hour_ok and min_ok), f"{date_val} {hour_val} {minute_val}".strip()
+
+    async def _open_and_configure_schedule_modal(
+        self,
+        page: Page,
+        target: datetime,
+    ) -> tuple[Any, Any, str]:
+        """Click bottom '定时发布', configure Date/Hour/Minute inside '定时发文' modal, and verify readback."""
+        from utils.selector_registry import get_selectors
+
+        open_btn = None
+        for sel in get_selectors(
+            "baijiahao",
+            "schedule_open_buttons",
+            (
+                '[data-testid="schedule-btn"]',
+                '[data-testid="timing-btn"]',
+                'button:text-is("定时发布")',
+                'button:has-text("定时发布")',
+            ),
+        ):
+            cand = page.locator(sel).first
+            try:
+                if await cand.count() > 0 and await cand.is_visible(timeout=500):
+                    open_btn = cand
+                    break
+            except Exception:
+                continue
+        if open_btn is None:
+            raise RuntimeError("未找到百家号底部「定时发布」按钮")
+
+        if hasattr(open_btn, "scroll_into_view_if_needed"):
+            try:
+                await open_btn.scroll_into_view_if_needed(timeout=3000)
+            except Exception:
+                pass
+        await open_btn.click(timeout=10000)
+        baijiahao_logger.info(_msg("🕒", "已点击百家号「定时发布」按钮，等待「定时发文」弹窗"))
+
+        modal = None
+        last_tip: str | None = None
+        modal_sels = get_selectors(
+            "baijiahao",
+            "schedule_modals",
+            (
+                '.cheetah-modal-wrap:visible:has-text("定时发文")',
+                '[role="dialog"]:visible:has-text("定时发文")',
+                '.cheetah-modal:visible:has-text("定时发文")',
+                '.cheetah-modal-wrap:visible:has-text("定时")',
+                '[role="dialog"]:visible:has-text("定时")',
+            ),
+        )
+        err_sels = ", ".join(
+            get_selectors(
+                "baijiahao",
+                "form_errors",
+                (".cheetah-message-error", ".cheetah-message-warning", ".cheetah-form-item-explain-error"),
+            )
+        )
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            for m_sel in modal_sels:
+                try:
+                    cand = page.locator(m_sel).first
+                    if await cand.count() > 0 and await cand.is_visible(timeout=300):
+                        modal = cand
+                        break
+                except Exception:
+                    continue
+            if modal is not None:
+                break
+
+            try:
+                err_toast = page.locator(err_sels).first
+                if await err_toast.count() > 0 and await err_toast.is_visible(timeout=200):
+                    txt = (await err_toast.inner_text() or "").strip()
+                    if txt:
+                        last_tip = txt
+                        break
+            except Exception:
+                pass
+
+            if hasattr(page, "wait_for_timeout"):
+                await page.wait_for_timeout(250)
+
+        if modal is None:
+            if last_tip:
+                raise RuntimeError(
+                    f"百家号「定时发文」弹窗未打开，平台提示：{last_tip}"
+                )
+            raise RuntimeError("点击「定时发布」后未检测到百家号「定时发文」弹窗（8s）")
+
+        selects = modal.locator('.cheetah-select, [role="combobox"]')
+        sel_count = await selects.count()
+        if sel_count < 3:
+            raise RuntimeError(
+                f"百家号「定时发文」弹窗内下拉框数量不足（期望 3 个，实际 {sel_count} 个）"
+            )
+        date_sel = selects.nth(0)
+        hour_sel = selects.nth(1)
+        minute_sel = selects.nth(2)
+
+        date_candidates = (target.strftime("%Y-%m-%d"), f"{target.year}-{target.month}-{target.day}")
+        hour_candidates = (f"{target.hour}点", f"{target.hour:02d}点", f"{target.hour:02d}", str(target.hour))
+        minute_candidates = (f"{target.minute}分", f"{target.minute:02d}分", f"{target.minute:02d}", str(target.minute))
+
+        # Strict order: Date -> Hour -> Minute so selecting a future date unlocks all hours/minutes.
+        await self._select_cheetah_dropdown_option(page, date_sel, date_candidates, "日期")
+        await self._select_cheetah_dropdown_option(page, hour_sel, hour_candidates, "小时")
+        await self._select_cheetah_dropdown_option(page, minute_sel, minute_candidates, "分钟")
+
+        ok, readback = await self._verify_schedule_readback(date_sel, hour_sel, minute_sel, target)
+        if not ok:
+            # Retry Hour/Minute once in case changing Date asynchronously reset them.
+            await self._select_cheetah_dropdown_option(page, hour_sel, hour_candidates, "小时")
+            await self._select_cheetah_dropdown_option(page, minute_sel, minute_candidates, "分钟")
+            ok, readback = await self._verify_schedule_readback(date_sel, hour_sel, minute_sel, target)
+        if not ok:
+            raise RuntimeError(
+                f"百家号定时发文时间回读不一致：期望 {target.strftime('%Y-%m-%d %H:%M')}，实际为「{readback}」"
+            )
+
+        confirm_btn = None
+        for c_sel in get_selectors(
+            "baijiahao",
+            "schedule_confirm_buttons",
+            (
+                'button.cheetah-btn-primary:has-text("定时发布")',
+                'button:text-is("定时发布")',
+                'button:has-text("定时发布")',
+                'button.cheetah-btn-primary:has-text("确定")',
+                'button:text-is("确定")',
+            ),
+        ):
+            loc = modal.locator(c_sel)
+            cand = loc.last if ("has-text" in c_sel and hasattr(loc, "last")) else loc.first
+            try:
+                if await cand.count() > 0:
+                    confirm_btn = cand
+                    break
+            except Exception:
+                continue
+        if confirm_btn is None:
+            raise RuntimeError("百家号「定时发文」弹窗中未找到确认发布按钮")
+        await confirm_btn.wait_for(state="visible", timeout=10000)
+
+        baijiahao_logger.info(_msg("🕒", f"百家号定时发文时间已确认回读: {readback}"))
+        return modal, confirm_btn, readback
+
+    async def _wait_for_publish_outcome(self, page: Page, *, is_scheduled: bool) -> None:
+        """Wait up to 30s for Baijiahao redirect, success toast, security check, or error tip."""
+        last_platform_tip: str | None = None
+        start = time.monotonic()
+        while time.monotonic() - start < 30:
+            url = page.url
+            if BAIJIAHAO_SUCCESS_URL_PREFIX in url or "/rc/content" in url or "/rc/home" in url:
+                baijiahao_logger.success(_msg("🥳", "视频定时发布已提交" if is_scheduled else "视频发布成功"))
+                return
+            if await page.locator('text="百度安全验证"').count():
+                raise RuntimeError("出现百度安全验证，需人工处理")
+            if is_scheduled:
+                try:
+                    ok_toast = page.locator(".cheetah-message-success").first
+                    if await ok_toast.count() > 0 and await ok_toast.is_visible():
+                        ok_text = (await ok_toast.inner_text() or "").strip()
+                        if any(k in ok_text for k in ("定时发布成功", "发布成功", "定时成功")):
+                            baijiahao_logger.success(_msg("🥳", f"视频定时发布成功：{ok_text}"))
+                            return
+                except Exception:
+                    pass
+            error_toast = page.locator(
+                '.cheetah-message-error, .cheetah-message-warning, .cheetah-form-item-explain-error'
+            ).first
+            if await error_toast.count() and await error_toast.is_visible():
+                err_text = (await error_toast.inner_text() or "").strip()
+                if err_text and err_text != last_platform_tip:
+                    last_platform_tip = err_text
+                    baijiahao_logger.warning(_msg("⚠️", f"发布提示: {err_text}"))
+            await page.wait_for_timeout(1000)
+
+        if BAIJIAHAO_SUCCESS_URL_PREFIX in page.url or "/rc/content" in page.url:
+            baijiahao_logger.success(_msg("🥳", "视频定时发布已提交" if is_scheduled else "视频发布成功"))
+        elif last_platform_tip:
+            raise RuntimeError(
+                f"发布后未跳转到成功页面（30s），平台提示：{last_platform_tip}，当前 URL: {page.url}"
+            )
+        else:
+            raise RuntimeError(f"发布后未跳转到成功页面（30s），当前 URL: {page.url}")
+
     async def _submit_publish(self, page: Page) -> None:
-        """点击发布按钮并确认成功。"""
+        """点击发布或定时发布按钮并确认成功。"""
         # 确保没有残留弹窗遮挡
         modal = page.locator('.cheetah-modal-wrap:visible').first
         if await modal.count():
             await page.keyboard.press("Escape")
             await page.wait_for_timeout(1000)
 
-        # 百家号发布按钮有 data-testid="publish-btn"
         from utils.publish_helpers import (
             dismiss_platform_interstitials,
             finalize_stop_before_commit,
             is_stop_before_commit,
         )
+        from utils.sau_events import emit_sau_event
         from utils.selector_registry import get_selectors
 
         await dismiss_platform_interstitials(page, "baijiahao")
+
+        target_schedule = validate_baijiahao_schedule(self.publish_date)
+        if target_schedule is not None:
+            _sched_modal, confirm_btn, readback = await self._open_and_configure_schedule_modal(
+                page, target_schedule
+            )
+            sched_str = target_schedule.strftime("%Y-%m-%d %H:%M")
+            if is_stop_before_commit():
+                await finalize_stop_before_commit(
+                    page,
+                    platform="baijiahao",
+                    publish_btn=confirm_btn,
+                    checks={
+                        "title": self.title,
+                        "scheduled_at": sched_str,
+                        "schedule_readback": readback,
+                    },
+                    ignore_overlays=(".cheetah-modal-wrap:visible",),
+                )
+                return
+
+            emit_sau_event("commit_point", message=f"即将点击百家号定时发布确认按钮（{sched_str}）")
+            await confirm_btn.click(force=True)
+            baijiahao_logger.info(_msg("🏃", f"已点击百家号定时发布确认按钮（{sched_str}）"))
+            await self._wait_for_publish_outcome(page, is_scheduled=True)
+            return
+
+        # 百家号立即发布按钮有 data-testid="publish-btn"
         publish_btn = None
         for p_sel in get_selectors(
             "baijiahao",
@@ -893,43 +1363,10 @@ class BaiJiaHaoVideo(BaseVideoUploader):
             )
             return
 
-        from utils.sau_events import emit_sau_event
         emit_sau_event("commit_point", message="即将点击百家号发布按钮")
         await publish_btn.click(force=True)
         baijiahao_logger.info(_msg("🏃", "已点击发布按钮"))
-
-        # 等待跳转或成功提示（最多30s）
-        last_platform_tip: str | None = None
-        start = time.monotonic()
-        while time.monotonic() - start < 30:
-            url = page.url
-            # 发布成功跳转
-            if BAIJIAHAO_SUCCESS_URL_PREFIX in url or "/rc/content" in url or "/rc/home" in url:
-                baijiahao_logger.success(_msg("🥳", "视频发布成功"))
-                return
-            # 检查是否出现百度安全验证
-            if await page.locator('text="百度安全验证"').count():
-                raise RuntimeError("出现百度安全验证，需人工处理")
-            # 检查是否有错误提示阻止发布
-            error_toast = page.locator(
-                '.cheetah-message-error, .cheetah-message-warning, .cheetah-form-item-explain-error'
-            ).first
-            if await error_toast.count() and await error_toast.is_visible():
-                err_text = (await error_toast.inner_text() or "").strip()
-                if err_text and err_text != last_platform_tip:
-                    last_platform_tip = err_text
-                    baijiahao_logger.warning(_msg("⚠️", f"发布提示: {err_text}"))
-            await page.wait_for_timeout(1000)
-
-        # 超时后再检查一次
-        if BAIJIAHAO_SUCCESS_URL_PREFIX in page.url or "/rc/content" in page.url:
-            baijiahao_logger.success(_msg("🥳", "视频发布成功"))
-        elif last_platform_tip:
-            raise RuntimeError(
-                f"发布后未跳转到成功页面（30s），平台提示：{last_platform_tip}，当前 URL: {page.url}"
-            )
-        else:
-            raise RuntimeError(f"发布后未跳转到成功页面（30s），当前 URL: {page.url}")
+        await self._wait_for_publish_outcome(page, is_scheduled=False)
 
     async def main(self):
         async with async_playwright() as playwright:

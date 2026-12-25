@@ -59,6 +59,26 @@
       ".cheetah-popover-inner:has-text(\"新增智能文案\")",
       ".cheetah-modal-wrap:visible"
     ],
+    "schedule_open_buttons": [
+      "[data-testid=\"schedule-btn\"]",
+      "[data-testid=\"timing-btn\"]",
+      "button:text-is(\"定时发布\")",
+      "button:has-text(\"定时发布\")"
+    ],
+    "schedule_modals": [
+      ".cheetah-modal-wrap:visible:has-text(\"定时发文\")",
+      "[role=\"dialog\"]:visible:has-text(\"定时发文\")",
+      ".cheetah-modal:visible:has-text(\"定时发文\")",
+      ".cheetah-modal-wrap:visible:has-text(\"定时\")",
+      "[role=\"dialog\"]:visible:has-text(\"定时\")"
+    ],
+    "schedule_confirm_buttons": [
+      "button.cheetah-btn-primary:has-text(\"定时发布\")",
+      "button:text-is(\"定时发布\")",
+      "button:has-text(\"定时发布\")",
+      "button.cheetah-btn-primary:has-text(\"确定\")",
+      "button:text-is(\"确定\")"
+    ],
     "publish_buttons": [
       "[data-testid=\"publish-btn\"]",
       "button:text-is(\"发布\")",
@@ -193,6 +213,23 @@
       "[class*='error-tip']",
       "[class*='errorText']",
       "[class*='toast']"
+    ],
+    "schedule_radio_selectors": [
+      "input[type=\"radio\"][value=\"schedule\"]",
+      "[role=\"radio\"]:has-text(\"预约发布\")",
+      "[role=\"radio\"]:has-text(\"定时发布\")",
+      "[role=\"radio\"]:has-text(\"排程\")",
+      "[role=\"radio\"]:has-text(\"Schedule\")",
+      "label:has-text(\"预约发布\")",
+      "label:has-text(\"定时发布\")",
+      "label:has-text(\"排程\")",
+      "label:has-text(\"Schedule\")"
+    ],
+    "schedule_allow_buttons": [
+      "div.TUXButton-content >> text=Allow",
+      "button:has-text(\"Allow\")",
+      "button:has-text(\"允许\")",
+      "button:has-text(\"同意\")"
     ]
   },
   "douyin": {
@@ -228,6 +265,38 @@
       ".ant-message-error",
       ".ant-form-item-explain-error",
       "[class*='toast']"
+    ]
+  },
+  "youtube": {
+    "schedule_radio_buttons": [
+      "#schedule-radio-button",
+      "tp-yt-paper-radio-button#schedule-radio-button",
+      "tp-yt-paper-radio-button[name=\"SCHEDULE\"]",
+      "#second-container-expand-button"
+    ],
+    "schedule_date_triggers": [
+      "#datepicker-trigger",
+      "ytcp-text-dropdown-trigger#datepicker-trigger",
+      "ytcp-datetime-picker #datepicker-trigger"
+    ],
+    "schedule_date_inputs": [
+      "ytcp-date-picker input",
+      "tp-yt-paper-dialog ytcp-date-picker input",
+      "ytcp-date-picker tp-yt-iron-input input"
+    ],
+    "schedule_time_inputs": [
+      "#time-of-day-container input",
+      "ytcp-form-input-container#time-of-day-container input",
+      "ytcp-datetime-picker #time-of-day-container input",
+      "#time-of-day-trigger input"
+    ],
+    "publish_buttons": [
+      "#done-button"
+    ],
+    "form_errors": [
+      ".error-short",
+      "ytcp-uploads-dialog .error-message",
+      "#error-message"
     ]
   }
 }

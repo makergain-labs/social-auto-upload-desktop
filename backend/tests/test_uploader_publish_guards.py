@@ -1440,3 +1440,1181 @@ def test_sadou_cli_parses_preflight_page_subcommand() -> None:
     assert args.accounts == ["acc_1"]
     assert args.title == "演示标题"
     assert args.timeout == 120
+
+
+# ---------------------------------------------------------------------------
+# 11. TikTok Studio native scheduling (ZH/EN layouts, read-back, button guard)
+# ---------------------------------------------------------------------------
+
+
+def test_tiktok_schedule_helpers_zh_and_en() -> None:
+    from datetime import datetime
+    from uploader.tk_uploader.studio import (
+        _classify_schedule_trigger_text,
+        _date_text_matches,
+        _is_immediate_post_button_text,
+        _is_schedule_button_text,
+        _parse_tiktok_calendar_ym,
+        _time_text_matches,
+    )
+
+    assert _parse_tiktok_calendar_ym("2026年12月", 2025) == (2026, 12)
+    assert _parse_tiktok_calendar_ym("12月", 2026) == (2026, 12)
+    assert _parse_tiktok_calendar_ym("十二月", 2026) == (2026, 12)
+    assert _parse_tiktok_calendar_ym("十二月 2026", 2025) == (2026, 12)
+    assert _parse_tiktok_calendar_ym("12月 2026", 2025) == (2026, 12)
+    assert _parse_tiktok_calendar_ym("2026 十二月", 2025) == (2026, 12)
+    assert _parse_tiktok_calendar_ym("2026 12月", 2025) == (2026, 12)
+    assert _parse_tiktok_calendar_ym("2026 年 1 月", 2025) == (2026, 1)
+    assert _parse_tiktok_calendar_ym("2026-12", 2025) == (2026, 12)
+    assert _parse_tiktok_calendar_ym("December 2026", 2025) == (2026, 12)
+    assert _parse_tiktok_calendar_ym("Dec 2026", 2025) == (2026, 12)
+    assert _parse_tiktok_calendar_ym("Jan", 2027) == (2027, 1)
+
+    assert _classify_schedule_trigger_text("2026年12月26...") == "date"
+    assert _classify_schedule_trigger_text("00:05") == "time"
+    assert _classify_schedule_trigger_text("(GMT+8) 本地时间") == "timezone"
+    assert _classify_schedule_trigger_text("Dec 26, 2026") == "date"
+    assert _classify_schedule_trigger_text("2:30 PM") == "time"
+    assert _classify_schedule_trigger_text("(UTC+8) Local time") == "timezone"
+
+    target_cn = datetime(2026, 12, 26, 0, 7)
+    assert _date_text_matches("2026年12月26...", target_cn) is True
+    assert _date_text_matches("2026年12月26日", target_cn) is True
+    assert _date_text_matches("2026年12月25日", target_cn) is False
+    assert _time_text_matches("00:05", target_cn) is True
+    assert _time_text_matches("12:05 AM", target_cn) is True
+    assert _time_text_matches("00:10", target_cn) is False
+
+    target_en = datetime(2026, 12, 26, 14, 32)
+    assert _date_text_matches("Dec 26, 2026", target_en) is True
+    assert _time_text_matches("2:30 PM", target_en) is True
+    assert _time_text_matches("14:30", target_en) is True
+
+    assert _is_immediate_post_button_text("发布") is True
+    assert _is_immediate_post_button_text("Post") is True
+    assert _is_immediate_post_button_text("立即发布") is True
+    assert _is_immediate_post_button_text("预约发布") is False
+    assert _is_immediate_post_button_text("Schedule") is False
+    assert _is_schedule_button_text("预约发布") is True
+    assert _is_schedule_button_text("Schedule") is True
+    assert _is_schedule_button_text("发布") is False
+
+
+def test_tiktok_set_schedule_time_zh_en_and_readback_mismatch(tmp_path: Path) -> None:
+    from datetime import datetime
+
+    class _Item:
+        def __init__(self, text: str = "", on_click=None, visible: bool = True) -> None:
+            self._text = text
+            self._on_click = on_click
+            self._visible = visible
+
+        @property
+        def first(self) -> "_Item":
+            return self
+
+        async def count(self) -> int:
+            return 1
+
+        async def is_visible(self, timeout: int = 0) -> bool:
+            del timeout
+            return self._visible
+
+        async def scroll_into_view_if_needed(self, timeout: int = 0) -> None:
+            del timeout
+
+        async def inner_text(self, timeout: int = 0) -> str:
+            del timeout
+            return self._text
+
+        async def click(self, timeout: int = 0, force: bool = False) -> None:
+            del timeout, force
+            if self._on_click:
+                self._on_click()
+
+    class _Collection:
+        def __init__(self, items: list[_Item]) -> None:
+            self._items = items
+
+        @property
+        def first(self) -> _Item:
+            return self._items[0] if self._items else _Item(visible=False)
+
+        def nth(self, idx: int) -> _Item:
+            return self._items[idx]
+
+        async def count(self) -> int:
+            return len(self._items)
+
+        async def is_visible(self, timeout: int = 0) -> bool:
+            return bool(self._items) and await self._items[0].is_visible(timeout=timeout)
+
+        async def click(self, timeout: int = 0, force: bool = False) -> None:
+            if self._items:
+                await self._items[0].click(timeout=timeout, force=force)
+
+    class _CalendarWrapper:
+        def __init__(self, state: dict[str, Any], months: list[tuple[str, str]], days: list[str]) -> None:
+            self._state = state
+            self._months = months
+            self._days = days
+
+        @property
+        def first(self) -> "_CalendarWrapper":
+            return self
+
+        async def count(self) -> int:
+            return 1 if self._state.get("cal_open") else 0
+
+        async def is_visible(self, timeout: int = 0) -> bool:
+            del timeout
+            return bool(self._state.get("cal_open"))
+
+        def locator(self, sel: str):
+            if "month-title" in sel:
+                m_title, _ = self._months[self._state["cal_idx"]]
+                return _Collection([_Item(m_title)])
+            if "year-title" in sel:
+                _, y_title = self._months[self._state["cal_idx"]]
+                return _Collection([_Item(y_title)] if y_title else [])
+            if "span.arrow" in sel:
+                def _prev() -> None:
+                    self._state["cal_idx"] = max(0, self._state["cal_idx"] - 1)
+
+                def _next() -> None:
+                    self._state["cal_idx"] = min(len(self._months) - 1, self._state["cal_idx"] + 1)
+
+                return _Collection([_Item("<", _prev), _Item(">", _next)])
+            if "span.day.valid" in sel:
+                day_items = []
+                for d in self._days:
+                    def _pick_day(day_val: str = d) -> None:
+                        self._state["selected_day"] = day_val
+                        self._state["cal_open"] = False
+                        self._state["date_after_cb"]()
+
+                    day_items.append(_Item(d, _pick_day))
+                return _Collection(day_items)
+            return _Collection([])
+
+    class _PickerContainer:
+        def __init__(self, boxes: list[_Item]) -> None:
+            self._boxes = boxes
+
+        @property
+        def first(self) -> "_PickerContainer":
+            return self
+
+        async def count(self) -> int:
+            return 1
+
+        def locator(self, sel: str):
+            if sel == "div.TUXInputBox":
+                return _Collection(self._boxes)
+            return _Collection([])
+
+    class _MockSchedulePage:
+        def __init__(self, *, mode: str, mismatch_readback: bool = False) -> None:
+            self.mode = mode
+            self.actions: list[str] = []
+            self.state: dict[str, Any] = {
+                "cal_open": False,
+                "cal_idx": 0,
+                "time_open": False,
+                "selected_day": None,
+                "selected_time": None,
+                "date_after_cb": lambda: None,
+            }
+            if mode == "zh":
+                self.date_box = _Item("2026年12月25...", on_click=self._open_cal)
+                self.time_box = _Item("00:00", on_click=self._open_time)
+                self.tz_box = _Item("(GMT+8) 本地时间")
+                self.boxes = [self.date_box, self.time_box, self.tz_box]
+                self.months = [("2026年12月", "")]
+                self.days = ["25", "26", "27"]
+                self.state["date_after_cb"] = lambda: setattr(
+                    self.date_box,
+                    "_text",
+                    "2026年12月25..." if mismatch_readback else "2026年12月26...",
+                )
+            else:
+                self.time_box = _Item("12:00 AM", on_click=self._open_time)
+                self.date_box = _Item("Dec 25, 2026", on_click=self._open_cal)
+                self.boxes = [self.time_box, self.date_box]
+                self.months = [("November", "2026"), ("December", "2026")]
+                self.days = ["25", "26", "27"]
+                self.state["date_after_cb"] = lambda: setattr(
+                    self.date_box,
+                    "_text",
+                    "Dec 26, 2026",
+                )
+            self.cal = _CalendarWrapper(self.state, self.months, self.days)
+
+        def _open_cal(self) -> None:
+            self.actions.append("open_cal")
+            self.state["cal_open"] = True
+
+        def _open_time(self) -> None:
+            self.actions.append("open_time")
+            self.state["time_open"] = True
+
+        async def wait_for_timeout(self, ms: int) -> None:
+            del ms
+
+        def get_by_label(self, label):
+            if self.mode == "en" and label == "Schedule":
+                return _Item("Schedule", on_click=lambda: self.actions.append("radio_en"))
+            return _Collection([])
+
+        def locator(self, sel: str):
+            if self.mode == "zh" and '[role="radio"]:has-text("预约发布")' in sel:
+                return _Collection([_Item("预约发布", on_click=lambda: self.actions.append("radio_zh"))])
+            if sel == "div.scheduled-picker":
+                return _PickerContainer(self.boxes)
+            if sel == "div.calendar-wrapper":
+                return self.cal
+            if self.mode == "zh" and self.state["time_open"] and '[role="listbox"] [role="option"]' in sel:
+                def _pick_opt() -> None:
+                    self.state["selected_time"] = "00:05"
+                    self.time_box._text = "00:05"
+                    self.state["time_open"] = False
+
+                return _Collection([_Item("00:00"), _Item("00:05", on_click=_pick_opt), _Item("00:10")])
+            if self.mode == "en" and self.state["time_open"]:
+                if sel == "span.tiktok-timepicker-left":
+                    return _Collection([
+                        _Item("13"),
+                        _Item("14", on_click=lambda: self.actions.append("pick_hour_14")),
+                    ])
+                if sel == "span.tiktok-timepicker-right":
+                    def _pick_min() -> None:
+                        self.actions.append("pick_min_30")
+                        self.time_box._text = "2:30 PM"
+                        self.state["time_open"] = False
+
+                    return _Collection([_Item("25"), _Item("30", on_click=_pick_min)])
+            return _Collection([])
+
+    account_file = tmp_path / "state.json"
+    account_file.write_text("{}", encoding="utf-8")
+
+    async def _run() -> None:
+        # 1) New Chinese TikTok Studio layout: [Date, Time, Timezone] + single-list dropdown
+        p_zh = _MockSchedulePage(mode="zh")
+        u_zh = TikTokStudioUploader(account_file, title="定时", publish_date=datetime(2026, 12, 26, 0, 5))
+        u_zh.locator_base = p_zh
+        await u_zh._set_schedule_time(p_zh, datetime(2026, 12, 26, 0, 5))
+        assert p_zh.actions == ["radio_zh", "open_cal", "open_time"]
+        assert p_zh.state["selected_day"] == "26"
+        assert p_zh.state["selected_time"] == "00:05"
+
+        # 2) Classic English TikTok Studio layout: [Time, Date] + two-column timepicker
+        p_en = _MockSchedulePage(mode="en")
+        u_en = TikTokStudioUploader(account_file, title="Sched", publish_date=datetime(2026, 12, 26, 14, 32))
+        u_en.locator_base = p_en
+        await u_en._set_schedule_time(p_en, datetime(2026, 12, 26, 14, 32))
+        assert p_en.actions == ["radio_en", "open_cal", "open_time", "pick_hour_14", "pick_min_30"]
+        assert p_en.state["cal_idx"] == 1
+        assert p_en.state["selected_day"] == "26"
+
+        # 3) Mismatched read-back aborts with RuntimeError
+        p_bad = _MockSchedulePage(mode="zh", mismatch_readback=True)
+        u_bad = TikTokStudioUploader(account_file, title="错配", publish_date=datetime(2026, 12, 26, 0, 5))
+        u_bad.locator_base = p_bad
+        with pytest.raises(RuntimeError, match="回读校验失败"):
+            await u_bad._set_schedule_time(p_bad, datetime(2026, 12, 26, 0, 5))
+
+        # 4) Scheduled confirmation recognizes Chinese success text
+        class _SuccessPage:
+            url = "https://www.tiktok.com/tiktokstudio/upload?lang=en"
+
+            def locator(self, _sel: str):
+                return _FakeLocator(visible=False, present=False)
+
+            async def evaluate(self, _script: str) -> str:
+                return "您的视频已预约发布，届时将自动上线。"
+
+            async def wait_for_timeout(self, ms: int) -> None:
+                del ms
+
+        p_ok = _SuccessPage()
+        u_zh.locator_base = p_ok
+        await u_zh._await_publish_confirmation(p_ok, None, timeout_seconds=2.0)
+
+    asyncio.run(_run())
+
+
+def test_tiktok_schedule_popover_fallbacks_zh_month_year_and_wheel_time(tmp_path: Path) -> None:
+    """Verify fallback parsing for '十二月 2026' calendar header and generic 2-column wheel timepicker."""
+    from datetime import datetime
+
+    account_file = tmp_path / "state.json"
+    account_file.write_text("{}", encoding="utf-8")
+
+    class _Elem:
+        def __init__(self, text: str = "", on_click=None) -> None:
+            self._text = text
+            self._on_click = on_click
+
+        @property
+        def first(self) -> "_Elem":
+            return self
+
+        async def count(self) -> int:
+            return 1
+
+        async def is_visible(self, timeout: int = 0) -> bool:
+            del timeout
+            return True
+
+        async def scroll_into_view_if_needed(self, timeout: int = 0) -> None:
+            del timeout
+
+        async def inner_text(self, timeout: int = 0) -> str:
+            del timeout
+            return self._text
+
+        async def evaluate(self, _script: str) -> None:
+            return None
+
+        async def click(self, timeout: int = 0, force: bool = False) -> None:
+            del timeout, force
+            if self._on_click:
+                self._on_click()
+
+    class _Coll:
+        def __init__(self, items: list[_Elem]) -> None:
+            self._items = items
+
+        @property
+        def first(self) -> _Elem:
+            return self._items[0] if self._items else _Empty()
+
+        def nth(self, idx: int) -> _Elem:
+            return self._items[idx]
+
+        async def count(self) -> int:
+            return len(self._items)
+
+    class _Empty:
+        @property
+        def first(self) -> "_Empty":
+            return self
+
+        async def count(self) -> int:
+            return 0
+
+    class _PopoverCalWrapper:
+        def __init__(self, on_pick_day) -> None:
+            self._on_pick_day = on_pick_day
+
+        @property
+        def first(self) -> "_PopoverCalWrapper":
+            return self
+
+        async def count(self) -> int:
+            return 1
+
+        async def is_visible(self, timeout: int = 0) -> bool:
+            del timeout
+            return True
+
+        async def inner_text(self, timeout: int = 0) -> str:
+            del timeout
+            return "十二月 2026 周日 周一 周二 周三 周四 周五 周六 26 27 28 29 30 31"
+
+        def locator(self, sel: str):
+            if sel == '[role="gridcell"]:not([aria-disabled="true"])':
+                return _Coll([_Elem("27"), _Elem("28", on_click=self._on_pick_day)])
+            return _Empty()
+
+    class _FallbackPage:
+        def __init__(self) -> None:
+            self.actions: list[str] = []
+            self.cleared = False
+            self.marked_args: list[str] | None = None
+
+        async def wait_for_timeout(self, ms: int) -> None:
+            del ms
+
+        async def evaluate(self, script: str, arg=None):
+            if "data-sadou-tk-hour" in script and arg is not None:
+                self.marked_args = list(arg)
+                return {"ok": True, "leftCount": 24, "rightCount": 12}
+            if "removeAttribute" in script and arg is None:
+                self.cleared = True
+            return None
+
+        def locator(self, sel: str):
+            if sel == '[role="dialog"]:has([role="gridcell"])':
+                return _PopoverCalWrapper(lambda: self.actions.append("day_28"))
+            if sel == '[data-sadou-tk-hour="1"]':
+                return _Elem("09", on_click=lambda: self.actions.append("hour_09"))
+            if sel == '[data-sadou-tk-minute="1"]':
+                return _Elem("00", on_click=lambda: self.actions.append("min_00"))
+            return _Empty()
+
+    async def _run() -> None:
+        page = _FallbackPage()
+        uploader = TikTokStudioUploader(account_file, title="兜底测试", publish_date=datetime(2026, 12, 28, 9, 0))
+        uploader.locator_base = page
+        await uploader._select_schedule_date(page, _Elem("2026年12月26日"), datetime(2026, 12, 28, 9, 0))
+        await uploader._select_schedule_time(page, _Elem("01:30"), datetime(2026, 12, 28, 9, 0))
+        assert page.actions == ["day_28", "hour_09", "min_00"]
+        assert page.marked_args == ["09", "00"]
+        assert page.cleared is True
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# 14. Baijiahao native platform scheduling
+# ---------------------------------------------------------------------------
+
+
+def test_baijiahao_schedule_policy_and_bridge_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import datetime, timedelta, timezone
+    from sadou.policies import (
+        get_platform_policy,
+        resolve_schedule_strategy,
+        validate_publish_payload,
+    )
+    from sadou.protocol import RunnerRequest
+    from sadou.upstream_bridge import build_upstream_command
+
+    pol = get_platform_policy("baijiahao")
+    assert pol.supports_platform_schedule is True
+    assert pol.supports_platform_schedule_for("video") is True
+    assert pol.schedule_min_lead_seconds == 3600
+    assert pol.schedule_max_lead_seconds == 7 * 86400
+    assert resolve_schedule_strategy("baijiahao", content_type="video") == "platform"
+
+    now = datetime(2026, 12, 26, 1, 0, tzinfo=timezone(timedelta(hours=8)))
+    too_soon = (now + timedelta(minutes=30)).isoformat()
+    too_late = (now + timedelta(days=7, minutes=10)).isoformat()
+    valid_ts = (now + timedelta(hours=2)).isoformat()
+
+    res_soon = validate_publish_payload(
+        "baijiahao",
+        content_type="video",
+        video_path="v.mp4",
+        title="这是一个合规的百家号测试标题",
+        publish_mode="scheduled",
+        scheduled_at=too_soon,
+        now=now,
+    )
+    assert any("1 小时" in e for e in res_soon["errors"])
+
+    res_late = validate_publish_payload(
+        "baijiahao",
+        content_type="video",
+        video_path="v.mp4",
+        title="这是一个合规的百家号测试标题",
+        publish_mode="scheduled",
+        scheduled_at=too_late,
+        now=now,
+    )
+    assert any("7 天" in e for e in res_late["errors"])
+
+    res_ok = validate_publish_payload(
+        "baijiahao",
+        content_type="video",
+        video_path="v.mp4",
+        title="这是一个合规的百家号测试标题",
+        publish_mode="scheduled",
+        scheduled_at=valid_ts,
+        now=now,
+    )
+    assert res_ok["errors"] == []
+
+    monkeypatch.setenv("SAU_UPSTREAM_DATA_DIR", str(tmp_path / "runtime"))
+    prof = tmp_path / "prof"
+    prof.mkdir()
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"mp4")
+    thumb = tmp_path / "cover.jpg"
+    thumb.write_bytes(b"jpg")
+
+    # 2026-12-26 18:19 UTC == 2026-12-27 02:19 Beijing time
+    req = RunnerRequest(
+        action="publish_video",
+        content_type="video",
+        platform="baijiahao",
+        account_id="acc_bjh",
+        profile_dir=str(prof),
+        video_path=str(video),
+        cover_path=str(thumb),
+        title="这是一个合规的百家号测试标题",
+        publish_mode="scheduled",
+        schedule_strategy="platform",
+        scheduled_at="2026-12-26T18:19:00+00:00",
+    )
+    cmd, _env = build_upstream_command(req, work_dir=tmp_path / "work", sau_bin=["sau"])
+    assert "--schedule" in cmd
+    idx = cmd.index("--schedule")
+    assert cmd[idx + 1] == "2026-12-27 02:19"
+
+    import sau_cli
+
+    parser = sau_cli.build_parser()
+    parsed = parser.parse_args(cmd[1:])
+    assert parsed.platform == "baijiahao"
+    assert parsed.action == "upload-video"
+    assert parsed.schedule == datetime(2026, 12, 27, 2, 19)
+
+
+def test_validate_baijiahao_schedule_boundaries() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    bj_tz = timezone(timedelta(hours=8))
+    now = datetime(2026, 12, 26, 1, 19, tzinfo=bj_tz)
+
+    assert bjh_mod.validate_baijiahao_schedule(0, now=now) is None
+    assert bjh_mod.validate_baijiahao_schedule(None, now=now) is None
+
+    with pytest.raises(ValueError, match="晚于当前时间"):
+        bjh_mod.validate_baijiahao_schedule(datetime(2026, 12, 26, 1, 0), now=now)
+
+    with pytest.raises(ValueError, match="1 小时"):
+        bjh_mod.validate_baijiahao_schedule(datetime(2026, 12, 26, 2, 0), now=now)
+
+    with pytest.raises(ValueError, match="7 天"):
+        bjh_mod.validate_baijiahao_schedule(datetime(2027, 1, 2, 1, 20), now=now)
+
+    ok_naive = bjh_mod.validate_baijiahao_schedule(datetime(2026, 12, 26, 2, 19), now=now)
+    assert ok_naive == datetime(2026, 12, 26, 2, 19, tzinfo=bj_tz)
+
+    ok_utc = bjh_mod.validate_baijiahao_schedule(
+        datetime(2026, 12, 26, 18, 19, tzinfo=timezone.utc),
+        now=now,
+    )
+    assert ok_utc == datetime(2026, 12, 27, 2, 19, tzinfo=bj_tz)
+
+
+class _BjhSchedOption:
+    def __init__(self, text: str, on_click, *, disabled: bool = False) -> None:
+        self._text = text
+        self._on_click = on_click
+        self._disabled = disabled
+
+    @property
+    def first(self):
+        return self
+
+    async def count(self) -> int:
+        return 1
+
+    async def is_visible(self, **_kw: Any) -> bool:
+        return True
+
+    async def inner_text(self, **_kw: Any) -> str:
+        return self._text
+
+    async def get_attribute(self, name: str, **_kw: Any) -> str | None:
+        if name == "aria-disabled":
+            return "true" if self._disabled else "false"
+        if name == "class":
+            return "cheetah-select-item-option cheetah-select-item-option-disabled" if self._disabled else "cheetah-select-item-option"
+        return None
+
+    async def scroll_into_view_if_needed(self, **_kw: Any) -> None:
+        return None
+
+    async def click(self, **_kw: Any) -> None:
+        self._on_click(self._text)
+
+
+class _BjhOptionList:
+    def __init__(self, items: list[_BjhSchedOption]) -> None:
+        self._items = items
+
+    @property
+    def first(self):
+        return self._items[0] if self._items else _FakeLocator(visible=False, present=False)
+
+    def nth(self, idx: int):
+        return self._items[idx]
+
+    async def count(self) -> int:
+        return len(self._items)
+
+
+class _BjhDropdown:
+    def __init__(self, options: list[_BjhSchedOption]) -> None:
+        self._options = options
+
+    @property
+    def first(self):
+        return self
+
+    @property
+    def last(self):
+        return self
+
+    async def count(self) -> int:
+        return 1
+
+    async def is_visible(self, **_kw: Any) -> bool:
+        return True
+
+    def locator(self, sel: str):
+        if "option" in sel:
+            return _BjhOptionList(self._options)
+        return _FakeLocator(visible=False, present=False)
+
+
+class _BjhSelect:
+    def __init__(self, page: "_BjhSchedulePage", key: str, value: str, options: list[str]) -> None:
+        self._page = page
+        self._key = key
+        self.value = value
+        self._options = options
+
+    @property
+    def first(self):
+        return self
+
+    async def count(self) -> int:
+        return 1
+
+    async def is_visible(self, **_kw: Any) -> bool:
+        return True
+
+    async def inner_text(self, **_kw: Any) -> str:
+        return self.value
+
+    async def scroll_into_view_if_needed(self, **_kw: Any) -> None:
+        return None
+
+    async def click(self, **_kw: Any) -> None:
+        def _pick(chosen: str) -> None:
+            self._page.picked.append((self._key, chosen))
+            if not self._page.freeze_readback:
+                self.value = chosen
+            self._page.active_dropdown = None
+
+        self._page.active_dropdown = _BjhDropdown(
+            [_BjhSchedOption(opt, _pick) for opt in self._options]
+        )
+
+    def locator(self, sel: str):
+        if "selection-item" in sel:
+            return _FakeLocator(visible=True, present=True, text=self.value)
+        if "selector" in sel:
+            return self
+        return _FakeLocator(visible=False, present=False)
+
+
+class _BjhSelectCollection:
+    def __init__(self, items: list[_BjhSelect]) -> None:
+        self._items = items
+
+    def nth(self, idx: int):
+        return self._items[idx]
+
+    async def count(self) -> int:
+        return len(self._items)
+
+
+class _BjhScheduleModal:
+    def __init__(self, page: "_BjhSchedulePage") -> None:
+        self._page = page
+
+    @property
+    def first(self):
+        return self
+
+    async def count(self) -> int:
+        return 1 if self._page.modal_open else 0
+
+    async def is_visible(self, **_kw: Any) -> bool:
+        return self._page.modal_open
+
+    def locator(self, sel: str):
+        if "cheetah-select" in sel:
+            return _BjhSelectCollection(self._page.selects)
+        if "定时发布" in sel or "确定" in sel:
+            return self._page.confirm_btn
+        return _FakeLocator(visible=False, present=False)
+
+
+class _BjhSchedulePage:
+    def __init__(
+        self,
+        *,
+        error_on_open: str | None = None,
+        freeze_readback: bool = False,
+        redirect_on_confirm: bool = True,
+    ) -> None:
+        self.url = "https://baijiahao.baidu.com/builder/rc/edit?type=videoV2"
+        self.modal_open = False
+        self.error_on_open = error_on_open
+        self.error_visible = False
+        self.freeze_readback = freeze_readback
+        self.redirect_on_confirm = redirect_on_confirm
+        self.active_dropdown: _BjhDropdown | None = None
+        self.picked: list[tuple[str, str]] = []
+        self.open_clicked = False
+        self.confirm_clicked = False
+
+        self.selects = [
+            _BjhSelect(self, "date", "2026-12-26", ["2026-12-26", "2026-12-27", "2026-12-28"]),
+            # Include 12点 and 22点 BEFORE 2点 to prove exact matching never picks substring matches
+            _BjhSelect(self, "hour", "5点", ["12点", "22点", "2点", "3点"]),
+            _BjhSelect(self, "minute", "0分", ["0分", "19分", "30分"]),
+        ]
+        self.confirm_btn = _FakeLocator(
+            visible=True,
+            present=True,
+            text="定时发布",
+            on_click=self._on_confirm,
+        )
+
+    def _on_open(self) -> None:
+        self.open_clicked = True
+        if self.error_on_open:
+            self.error_visible = True
+        else:
+            self.modal_open = True
+
+    def _on_confirm(self) -> None:
+        self.confirm_clicked = True
+        if self.redirect_on_confirm:
+            self.url = "https://baijiahao.baidu.com/builder/rc/clue?id=999"
+
+    async def title(self) -> str:
+        return "百家号"
+
+    async def wait_for_timeout(self, _ms: int) -> None:
+        return None
+
+    async def screenshot(self, path: str, **_kw: Any) -> None:
+        Path(path).write_bytes(b"PNG")
+
+    def locator(self, sel: str):
+        if "cheetah-select-dropdown" in sel or 'role="listbox"' in sel or "ant-select-dropdown" in sel:
+            if self.active_dropdown is not None:
+                return self.active_dropdown
+            return _FakeLocator(visible=False, present=False)
+        if "定时发文" in sel or ('has-text("定时")' in sel):
+            return _BjhScheduleModal(self)
+        if "cheetah-modal-wrap:visible" in sel:
+            # No stale modal at start; active modal reported only after open_btn click
+            return _BjhScheduleModal(self)
+        if "schedule-btn" in sel or "timing-btn" in sel or "定时发布" in sel:
+            return _FakeLocator(visible=True, present=True, text="定时发布", on_click=self._on_open)
+        if "cheetah-message-error" in sel:
+            if self.error_visible and self.error_on_open:
+                return _FakeLocator(visible=True, present=True, text=self.error_on_open)
+            return _FakeLocator(visible=False, present=False)
+        return _FakeLocator(visible=False, present=False)
+
+
+def test_baijiahao_scheduled_submit_happy_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    video = tmp_path / "v.mp4"
+    thumb = tmp_path / "t.jpg"
+    video.write_bytes(b"mp4")
+    thumb.write_bytes(b"jpg")
+
+    emitted: list[str] = []
+    import utils.sau_events as sau_events
+
+    monkeypatch.setattr(sau_events, "emit_sau_event", lambda evt, **_kw: emitted.append(evt))
+    monkeypatch.delenv("SAU_STOP_BEFORE_COMMIT", raising=False)
+
+    bj_tz = timezone(timedelta(hours=8))
+    now = datetime(2026, 12, 26, 1, 0, tzinfo=bj_tz)
+    target = datetime(2026, 12, 27, 2, 19, tzinfo=bj_tz)
+    monkeypatch.setattr(
+        bjh_mod,
+        "validate_baijiahao_schedule",
+        lambda val, now=now: datetime(2026, 12, 27, 2, 19, tzinfo=bj_tz) if val else None,
+    )
+
+    page = _BjhSchedulePage()
+
+    async def _run() -> None:
+        uploader = bjh_mod.BaiJiaHaoVideo(
+            title="这是一个合规的百家号测试标题",
+            file_path=str(video),
+            tags=[],
+            account_file=str(tmp_path / "state.json"),
+            thumbnail_path=str(thumb),
+            publish_date=target,
+        )
+        await uploader._submit_publish(page)
+
+    asyncio.run(_run())
+    assert page.open_clicked is True
+    assert page.picked == [("date", "2026-12-27"), ("hour", "2点"), ("minute", "19分")]
+    assert "commit_point" in emitted
+    assert page.confirm_clicked is True
+
+
+def test_baijiahao_scheduled_stop_before_commit_skips_confirm_and_ignores_modal_overlay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    video = tmp_path / "v.mp4"
+    thumb = tmp_path / "t.jpg"
+    video.write_bytes(b"mp4")
+    thumb.write_bytes(b"jpg")
+
+    emitted: list[str] = []
+    import utils.sau_events as sau_events
+
+    monkeypatch.setattr(sau_events, "emit_sau_event", lambda evt, **_kw: emitted.append(evt))
+    monkeypatch.setenv("SAU_STOP_BEFORE_COMMIT", "1")
+    monkeypatch.setenv("SAU_PREFLIGHT_DIR", str(tmp_path / "pf_bjh_sched"))
+
+    bj_tz = timezone(timedelta(hours=8))
+    target = datetime(2026, 12, 27, 2, 19, tzinfo=bj_tz)
+    monkeypatch.setattr(
+        bjh_mod,
+        "validate_baijiahao_schedule",
+        lambda val, now=None: target if val else None,
+    )
+
+    page = _BjhSchedulePage()
+
+    async def _run() -> None:
+        uploader = bjh_mod.BaiJiaHaoVideo(
+            title="这是一个合规的百家号测试标题",
+            file_path=str(video),
+            tags=[],
+            account_file=str(tmp_path / "state.json"),
+            thumbnail_path=str(thumb),
+            publish_date=target,
+        )
+        await uploader._submit_publish(page)
+
+    asyncio.run(_run())
+    assert page.open_clicked is True
+    assert page.picked == [("date", "2026-12-27"), ("hour", "2点"), ("minute", "19分")]
+    assert page.confirm_clicked is False
+    assert "commit_point" not in emitted
+
+
+def test_baijiahao_scheduled_guards_readback_mismatch_and_error_toast(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    video = tmp_path / "v.mp4"
+    thumb = tmp_path / "t.jpg"
+    video.write_bytes(b"mp4")
+    thumb.write_bytes(b"jpg")
+
+    emitted: list[str] = []
+    import utils.sau_events as sau_events
+
+    monkeypatch.setattr(sau_events, "emit_sau_event", lambda evt, **_kw: emitted.append(evt))
+    monkeypatch.delenv("SAU_STOP_BEFORE_COMMIT", raising=False)
+
+    bj_tz = timezone(timedelta(hours=8))
+    target = datetime(2026, 12, 27, 2, 19, tzinfo=bj_tz)
+    monkeypatch.setattr(
+        bjh_mod,
+        "validate_baijiahao_schedule",
+        lambda val, now=None: target if val else None,
+    )
+
+    async def _run() -> None:
+        uploader = bjh_mod.BaiJiaHaoVideo(
+            title="这是一个合规的百家号测试标题",
+            file_path=str(video),
+            tags=[],
+            account_file=str(tmp_path / "state.json"),
+            thumbnail_path=str(thumb),
+            publish_date=target,
+        )
+
+        # 1) Readback mismatch aborts before commit_point and confirm click
+        p_mismatch = _BjhSchedulePage(freeze_readback=True)
+        with pytest.raises(RuntimeError, match="回读"):
+            await uploader._submit_publish(p_mismatch)
+        assert p_mismatch.confirm_clicked is False
+        assert "commit_point" not in emitted
+
+        # 2) Platform error toast preventing modal open preserves tip and aborts before commit_point
+        p_err = _BjhSchedulePage(error_on_open="请选择创作声明类型")
+        with pytest.raises(RuntimeError, match="请选择创作声明类型"):
+            await uploader._submit_publish(p_err)
+        assert p_err.confirm_clicked is False
+        assert "commit_point" not in emitted
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# 15. YouTube native platform scheduling (API + Studio browser)
+# ---------------------------------------------------------------------------
+
+
+def test_youtube_schedule_policy_and_bridge_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import datetime, timedelta, timezone
+    from sadou.policies import (
+        get_platform_policy,
+        resolve_schedule_strategy,
+        validate_publish_payload,
+    )
+    from sadou.protocol import RunnerRequest
+    from sadou.upstream_bridge import build_upstream_command
+
+    pol = get_platform_policy("youtube")
+    assert pol.supports_platform_schedule is True
+    assert pol.supports_platform_schedule_for("video") is True
+    assert pol.schedule_min_lead_seconds == 900
+    assert resolve_schedule_strategy("youtube", content_type="video") == "platform"
+
+    now = datetime(2026, 12, 26, 1, 0, tzinfo=timezone(timedelta(hours=8)))
+    res_soon = validate_publish_payload(
+        "youtube",
+        content_type="video",
+        video_path="v.mp4",
+        title="YT Schedule Test",
+        publish_mode="scheduled",
+        scheduled_at=(now + timedelta(minutes=10)).isoformat(),
+        now=now,
+    )
+    assert any("15 分钟" in e for e in res_soon["errors"])
+
+    res_ok = validate_publish_payload(
+        "youtube",
+        content_type="video",
+        video_path="v.mp4",
+        title="YT Schedule Test",
+        publish_mode="scheduled",
+        scheduled_at=(now + timedelta(minutes=30)).isoformat(),
+        now=now,
+    )
+    assert res_ok["errors"] == []
+
+    monkeypatch.setenv("SAU_UPSTREAM_DATA_DIR", str(tmp_path / "runtime"))
+    prof = tmp_path / "prof"
+    prof.mkdir()
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"mp4")
+
+    req = RunnerRequest(
+        action="publish_video",
+        content_type="video",
+        platform="youtube",
+        account_id="acc_yt",
+        profile_dir=str(prof),
+        video_path=str(video),
+        title="YT Schedule Test",
+        publish_mode="scheduled",
+        schedule_strategy="platform",
+        scheduled_at="2026-12-26T18:30:00+00:00",  # 2026-12-27 02:30 Beijing time
+    )
+    cmd, _env = build_upstream_command(req, work_dir=tmp_path / "work", sau_bin=["sau"])
+    assert "--schedule" in cmd
+    idx = cmd.index("--schedule")
+    assert cmd[idx + 1] == "2026-12-27 02:30"
+
+    import sau_cli
+
+    parsed = sau_cli.build_parser().parse_args(cmd[1:])
+    assert parsed.platform == "youtube"
+    assert parsed.action == "upload-video"
+    assert parsed.schedule == datetime(2026, 12, 27, 2, 30)
+
+
+def test_youtube_schedule_validation_and_locale_helpers() -> None:
+    from datetime import datetime, timedelta, timezone
+    from uploader.youtube_uploader import main as yt_mod
+
+    bj_tz = timezone(timedelta(hours=8))
+    now = datetime(2026, 12, 26, 1, 0, tzinfo=bj_tz)
+
+    assert yt_mod.validate_youtube_schedule(0, now=now) is None
+    assert yt_mod.validate_youtube_schedule(None, now=now) is None
+
+    with pytest.raises(ValueError, match="晚于当前时间"):
+        yt_mod.validate_youtube_schedule(datetime(2026, 12, 26, 0, 50), now=now)
+
+    with pytest.raises(ValueError, match="15 分钟"):
+        yt_mod.validate_youtube_schedule(datetime(2026, 12, 26, 1, 10), now=now)
+
+    ok_dt = yt_mod.validate_youtube_schedule(datetime(2026, 12, 26, 1, 20), now=now)
+    assert ok_dt == datetime(2026, 12, 26, 1, 20, tzinfo=bj_tz)
+
+    target = datetime(2026, 12, 27, 14, 30, tzinfo=bj_tz)
+    midnight = datetime(2026, 12, 27, 0, 0, tzinfo=bj_tz)
+    noon = datetime(2026, 12, 27, 12, 30, tzinfo=bj_tz)
+
+    # Date formats & round-trip parsing
+    for sample, expected in (
+        ("2026年12月26日", "2026年12月27日"),
+        ("Dec 26, 2026", "Dec 27, 2026"),
+        ("2026/12/26", "2026/12/27"),
+        ("2026-12-26", "2026-12-27"),
+    ):
+        formatted = yt_mod._format_yt_date_matching_sample(target, sample)
+        assert formatted == expected
+        assert yt_mod._parse_yt_date_text(formatted) == (2026, 12, 27)
+
+    # Time formats & 12h edge cases
+    assert yt_mod._format_yt_time_matching_sample(target, "09:00") == "14:30"
+    assert yt_mod._parse_yt_time_text("14:30") == (14, 30)
+
+    assert yt_mod._format_yt_time_matching_sample(target, "9:00 AM") == "2:30 PM"
+    assert yt_mod._parse_yt_time_text("2:30 PM") == (14, 30)
+
+    assert yt_mod._format_yt_time_matching_sample(midnight, "9:00 AM") == "12:00 AM"
+    assert yt_mod._parse_yt_time_text("12:00 AM") == (0, 0)
+
+    assert yt_mod._format_yt_time_matching_sample(noon, "9:00 AM") == "12:30 PM"
+    assert yt_mod._parse_yt_time_text("12:30 PM") == (12, 30)
+
+    assert yt_mod._format_yt_time_matching_sample(target, "上午9:00") == "下午2:30"
+    assert yt_mod._parse_yt_time_text("下午2:30") == (14, 30)
+
+
+def test_youtube_browser_configure_schedule_locales_and_readback_guard(tmp_path: Path) -> None:
+    from datetime import datetime, timedelta, timezone
+    from uploader.youtube_uploader import main as yt_mod
+
+    class _YtInput:
+        def __init__(self, value: str, *, freeze: bool = False) -> None:
+            self.value = value
+            self.freeze = freeze
+            self.filled: list[str] = []
+
+        @property
+        def first(self):
+            return self
+
+        async def count(self) -> int:
+            return 1
+
+        async def is_visible(self, **_kw: Any) -> bool:
+            return True
+
+        async def click(self, **_kw: Any) -> None:
+            return None
+
+        async def input_value(self, **_kw: Any) -> str:
+            return self.value
+
+        async def inner_text(self, **_kw: Any) -> str:
+            return self.value
+
+        async def fill(self, val: str) -> None:
+            self.filled.append(val)
+            if not self.freeze:
+                self.value = val
+
+    class _YtSchedulePage:
+        def __init__(self, date_sample: str, time_sample: str, *, freeze_time: bool = False) -> None:
+            self.keyboard = _FakeKeyboard()
+            self.radio_clicked = False
+            self.date_input = _YtInput(date_sample)
+            self.time_input = _YtInput(time_sample, freeze=freeze_time)
+            self.date_trigger = _FakeLocator(visible=True, present=True, text=date_sample)
+
+        async def wait_for_timeout(self, _ms: int) -> None:
+            return None
+
+        async def evaluate(self, _script: str):
+            return None
+
+        def locator(self, sel: str):
+            if "schedule-radio-button" in sel or 'name="SCHEDULE"' in sel or "second-container-expand-button" in sel:
+                return _FakeLocator(
+                    visible=True,
+                    present=True,
+                    on_click=lambda: setattr(self, "radio_clicked", True),
+                )
+            if "datepicker-trigger" in sel:
+                return _FakeLocator(
+                    visible=True,
+                    present=True,
+                    text=self.date_input.value,
+                )
+            if "ytcp-date-picker" in sel:
+                return self.date_input
+            if "time-of-day" in sel:
+                return self.time_input
+            return _FakeLocator(visible=False, present=False)
+
+    bj_tz = timezone(timedelta(hours=8))
+    target = datetime(2026, 12, 27, 14, 30, tzinfo=bj_tz)
+
+    async def _run() -> None:
+        uploader = yt_mod.YouTubeVideo(
+            "YT Browser Sched",
+            str(tmp_path / "v.mp4"),
+            [],
+            str(tmp_path / "state.json"),
+            publish_date=target,
+        )
+
+        # Chinese locale
+        p_zh = _YtSchedulePage("2026年12月26日", "下午1:00")
+        rb_zh = await uploader._configure_schedule(p_zh, target)
+        assert p_zh.radio_clicked is True
+        assert p_zh.date_input.filled == ["2026年12月27日"]
+        assert p_zh.time_input.filled == ["下午2:30"]
+        assert "2026年12月27日" in rb_zh and "下午2:30" in rb_zh
+
+        # English locale
+        p_en = _YtSchedulePage("Dec 26, 2026", "9:00 AM")
+        rb_en = await uploader._configure_schedule(p_en, target)
+        assert p_en.date_input.filled == ["Dec 27, 2026"]
+        assert p_en.time_input.filled == ["2:30 PM"]
+        assert "Dec 27, 2026" in rb_en and "2:30 PM" in rb_en
+
+        # Readback mismatch guard
+        p_bad = _YtSchedulePage("Dec 26, 2026", "9:00 AM", freeze_time=True)
+        with pytest.raises(RuntimeError, match="回读不一致"):
+            await uploader._configure_schedule(p_bad, target)
+
+    asyncio.run(_run())
+
+
+def test_youtube_persistent_profile_and_known_channel_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    from uploader.youtube_uploader import main as yt_mod
+
+    state_file = tmp_path / "storage_state.json"
+    state_file.write_text("{}", encoding="utf-8")
+    snap_file = tmp_path / ".sau_verified_identity.json"
+    snap_file.write_text(
+        json.dumps({"platform": "youtube", "platform_uid": "yt_channel:UC_SNAP_123456"}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.delenv("SAU_EXPECTED_PLATFORM_UID", raising=False)
+    assert yt_mod._known_youtube_channel_id(state_file) == "UC_SNAP_123456"
+    monkeypatch.setenv("SAU_EXPECTED_PLATFORM_UID", "yt_channel:UC_ENV_999999")
+    assert yt_mod._known_youtube_channel_id(state_file) == "UC_ENV_999999"
+
+    monkeypatch.delenv("SAU_DISABLE_PERSISTENT_PROFILE", raising=False)
+    monkeypatch.delenv("SAU_BROWSER_USER_DATA_DIR", raising=False)
+    assert yt_mod._resolve_youtube_persistent_profile(state_file) is None
+
+    bp = tmp_path / "browser_profile"
+    (bp / "Default").mkdir(parents=True)
+    assert yt_mod._resolve_youtube_persistent_profile(state_file) == bp.resolve()
+
+    monkeypatch.setenv("SAU_BROWSER_USER_DATA_DIR", str(bp))
+    assert yt_mod._resolve_youtube_persistent_profile(state_file) is None
+
+    monkeypatch.delenv("SAU_BROWSER_USER_DATA_DIR", raising=False)
+    monkeypatch.setenv("SAU_DISABLE_PERSISTENT_PROFILE", "1")
+    assert yt_mod._resolve_youtube_persistent_profile(state_file) is None
+
+    # Also verify YouTube Studio narrow no-break space (\u202f) before PM parses cleanly
+    assert yt_mod._parse_yt_time_text("2:30\u202fPM") == (14, 30)

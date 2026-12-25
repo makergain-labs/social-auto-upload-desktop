@@ -4,8 +4,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import inspect
+import json
 import os
 import re
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -112,10 +114,60 @@ def format_str_for_short_title(origin_title: str) -> str:
     return formatted_string
 
 
+def _has_tencent_cookie(state: dict) -> bool:
+    cookies = state.get("cookies") if isinstance(state, dict) else None
+    if not isinstance(cookies, list) or not cookies:
+        return False
+    for ck in cookies:
+        if not isinstance(ck, dict):
+            continue
+        domain = str(ck.get("domain") or "").strip().lower().lstrip(".")
+        if domain in {"weixin.qq.com", "qq.com"} or domain.endswith((".weixin.qq.com", ".qq.com")):
+            return True
+    return False
+
+
+async def _save_storage_state_atomic(
+    context,
+    account_file: str | Path,
+    *,
+    require_tencent_cookie: bool = True,
+) -> bool:
+    state = await context.storage_state()
+    if require_tencent_cookie and not _has_tencent_cookie(state):
+        tencent_logger.warning(_msg("⚠️", "当前浏览器状态不含微信/视频号 Cookie，已跳过覆写 storage_state.json"))
+        return False
+    target = Path(account_file).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".storage_state.tencent.",
+        suffix=".tmp",
+        dir=str(target.parent),
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(state, ensure_ascii=False, indent=2))
+        if os.name != "nt":
+            try:
+                os.chmod(tmp_path, 0o600)
+            except OSError:
+                pass
+        os.replace(tmp_path, target)
+        return True
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
 async def cookie_auth(account_file):
     account_file = _resolve_account_file(account_file)
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(**_build_launch_kwargs(headless=True))
+        context = None
         try:
             context = await browser.new_context(storage_state=account_file)
             context = await set_init_script(context)
@@ -138,6 +190,10 @@ async def cookie_auth(account_file):
                     return False
 
             tencent_logger.success(_msg("🥳", "cookie 有效"))
+            try:
+                await _save_storage_state_atomic(context, account_file, require_tencent_cookie=True)
+            except Exception as save_exc:
+                tencent_logger.warning(_msg("⚠️", f"校验通过后回写 cookie 失败（不影响本次校验结果）: {save_exc}"))
             from utils.account_identity import extract_and_write_platform_identity
             await extract_and_write_platform_identity(
                 "tencent", page, context, account_file, logger=tencent_logger
@@ -147,6 +203,11 @@ async def cookie_auth(account_file):
             tencent_logger.warning(_msg("😵", f"cookie 校验时出错，按失效处理: {exc}"))
             return False
         finally:
+            if context is not None:
+                try:
+                    await context.close()
+                except Exception:
+                    pass
             await browser.close()
 
 
@@ -464,11 +525,28 @@ async def tencent_cookie_gen(
             )
             if result["success"]:
                 await asyncio.sleep(2)
-                await context.storage_state(path=account_file)
+                try:
+                    saved = await _save_storage_state_atomic(
+                        context, account_file, require_tencent_cookie=False
+                    )
+                    if not saved:
+                        await context.storage_state(path=account_file)
+                except Exception:
+                    await context.storage_state(path=account_file)
                 from utils.account_identity import extract_and_write_platform_identity
                 await extract_and_write_platform_identity(
                     "tencent", page, context, account_file, logger=tencent_logger
                 )
+                final_url = page.url
+                # Release unified persistent browser_profile lock before running cookie_auth.
+                try:
+                    await context.close()
+                finally:
+                    context = None
+                try:
+                    await browser.close()
+                finally:
+                    browser = None
                 if not await cookie_auth(account_file):
                     result = _build_login_result(
                         False,
@@ -476,7 +554,7 @@ async def tencent_cookie_gen(
                         "视频号扫码流程结束，但 cookie 校验失败",
                         account_file,
                         qrcode_info,
-                        page.url,
+                        final_url,
                     )
             return result
         except Exception as exc:
@@ -494,8 +572,10 @@ async def tencent_cookie_gen(
                 tencent_logger.info(_msg("🧹", f"临时二维码文件已清理: {qrcode_path}"))
             if not result["success"]:
                 tencent_logger.error(_msg("😢", f"登录失败: {result['message']}"))
-            await context.close()
-            await browser.close()
+            if context is not None:
+                await context.close()
+            if browser is not None:
+                await browser.close()
 
 
 async def tencent_setup(
@@ -1010,6 +1090,20 @@ class TencentBaseUploader(BaseVideoUploader):
                 f"视频号发表按钮处于禁用状态，无法提交"
                 + (f"（{hint}）" if hint else "，请检查短标题、定时时间或视频处理状态")
             )
+        from utils.publish_helpers import finalize_stop_before_commit, is_stop_before_commit
+        if is_stop_before_commit():
+            await finalize_stop_before_commit(
+                page,
+                platform="tencent",
+                publish_btn=publish_btn,
+                checks={
+                    "title": self.title,
+                    "short_title": getattr(self, "short_title", ""),
+                    "is_draft": is_draft,
+                },
+                result_file=getattr(self, "result_file", None),
+            )
+            return
         # 点发表/草稿（提交点击后绝不再重复点击，避免重复投稿）
         clicked_publish = False
         for attempt in range(20):
@@ -1252,7 +1346,7 @@ class TencentVideo(TencentBaseUploader):
             await self.set_short_title(page, self.title, self.short_title)
             await self.submit_publish(page)
 
-            await context.storage_state(path=self.account_file)
+            await _save_storage_state_atomic(context, self.account_file, require_tencent_cookie=True)
             tencent_logger.success(_msg("🥳", "cookie 更新完毕"))
         finally:
             await context.close()
@@ -1352,7 +1446,7 @@ class TencentNote(TencentBaseUploader):
 
             await self.submit_publish(page)
 
-            await context.storage_state(path=self.account_file)
+            await _save_storage_state_atomic(context, self.account_file, require_tencent_cookie=True)
             tencent_logger.success(_msg("🥳", "cookie 更新完毕"))
         finally:
             await context.close()
