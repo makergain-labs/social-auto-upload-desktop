@@ -272,6 +272,7 @@ def test_youtube_cli_dual_mode_routing(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.delenv("SAU_YOUTUBE_API_CREDENTIALS", raising=False)
 
     called: list[str] = []
+    browser_publish_dates: list[Any] = []
 
     def fake_api_upload(*args: Any, **kwargs: Any) -> dict[str, Any]:
         called.append("api")
@@ -279,7 +280,7 @@ def test_youtube_cli_dual_mode_routing(tmp_path: Path, monkeypatch: pytest.Monke
 
     class _FakeBrowserUploader:
         def __init__(self, *args: Any, **kwargs: Any) -> None:
-            pass
+            browser_publish_dates.append(kwargs.get("publish_date", 0))
 
         async def main(self) -> None:
             called.append("browser")
@@ -304,11 +305,115 @@ def test_youtube_cli_dual_mode_routing(tmp_path: Path, monkeypatch: pytest.Monke
     asyncio.run(youtube_cmd.upload_youtube_video(req))
     assert called == ["api"]
 
-    # 3. With API creds -> --mode browser forces browser
+    # 3. With API creds -> --mode browser forces browser and forwards schedule
     called.clear()
+    browser_publish_dates.clear()
+    sched_dt = datetime(2030, 5, 1, 14, 30)
     req.mode = "browser"
+    req.schedule = sched_dt
     asyncio.run(youtube_cmd.upload_youtube_video(req))
     assert called == ["browser"]
+    assert browser_publish_dates == [sched_dt]
+
+
+def test_native_api_youtube_schedule_guard_and_forwarding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+    from sadou.adapters.native_api import NativeApiAdapter
+    from sadou.protocol import RunnerEvent
+
+    prof = tmp_path / "ytprof"
+    prof.mkdir()
+    video = tmp_path / "yt.mp4"
+    video.write_bytes(b"mp4")
+    (prof / "youtube_api_credentials.json").write_text(
+        json.dumps({"refresh_token": "rt_123"}), encoding="utf-8"
+    )
+
+    seen_schedules: list[Any] = []
+
+    def _fake_upload(*_a: Any, **kwargs: Any) -> dict[str, Any]:
+        seen_schedules.append(kwargs.get("schedule"))
+        return {"video_id": "vid_99", "url": "https://www.youtube.com/watch?v=vid_99"}
+
+    monkeypatch.setattr(
+        "sadou.adapters.native_api.load_engine_module",
+        lambda _name: SimpleNamespace(youtube_api_upload_video=_fake_upload),
+    )
+
+    adapter = NativeApiAdapter()
+
+    # 1) platform scheduled without scheduled_at fails BEFORE commit_point
+    events_err: list[RunnerEvent] = []
+
+    async def _run_missing() -> Any:
+        return await adapter.run(
+            RunnerRequest(
+                action="publish_video",
+                platform="youtube",
+                profile_dir=str(prof),
+                video_path=str(video),
+                title="Missing Sched",
+                publish_mode="scheduled",
+                schedule_strategy="platform",
+                scheduled_at=None,
+            ),
+            lambda e: _append_async(events_err, e),
+        )
+
+    async def _append_async(lst: list[RunnerEvent], evt: RunnerEvent) -> None:
+        lst.append(evt)
+
+    res_err = asyncio.run(_run_missing())
+    assert res_err.exit_code == 1
+    assert res_err.saw_commit_point is False
+    assert seen_schedules == []
+    assert any(e.event == "error" and "scheduled_at" in (e.message or "") for e in events_err)
+
+    # 2) platform scheduled WITH scheduled_at forwards schedule and emits scheduled receipt
+    events_ok: list[RunnerEvent] = []
+    res_ok = asyncio.run(
+        adapter.run(
+            RunnerRequest(
+                action="publish_video",
+                platform="youtube",
+                profile_dir=str(prof),
+                video_path=str(video),
+                title="Scheduled YT",
+                publish_mode="scheduled",
+                schedule_strategy="platform",
+                scheduled_at="2030-05-01T10:00:00+00:00",
+            ),
+            lambda e: _append_async(events_ok, e),
+        )
+    )
+    assert res_ok.exit_code == 0
+    assert res_ok.saw_commit_point is True
+    assert res_ok.saw_receipt is True
+    assert seen_schedules == ["2030-05-01T10:00:00+00:00"]
+    assert any(e.event == "receipt" and "定时" in (e.message or "") for e in events_ok)
+
+    # 3) automatic mode sends schedule=None
+    seen_schedules.clear()
+    events_auto: list[RunnerEvent] = []
+    res_auto = asyncio.run(
+        adapter.run(
+            RunnerRequest(
+                action="publish_video",
+                platform="youtube",
+                profile_dir=str(prof),
+                video_path=str(video),
+                title="Auto YT",
+                publish_mode="automatic",
+                schedule_strategy="platform",
+                scheduled_at="2030-05-01T10:00:00+00:00",
+            ),
+            lambda e: _append_async(events_auto, e),
+        )
+    )
+    assert res_auto.exit_code == 0
+    assert seen_schedules == [None]
 
 
 # ---------------------------------------------------------------------------

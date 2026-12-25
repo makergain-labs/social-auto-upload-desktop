@@ -16,6 +16,7 @@ from sadou.client import (
     resolve_publish_targets,
 )
 from sadou.config import configure_utf8_stdio
+from sadou.platforms import full_chrome_headless_platforms
 
 
 def _compute_file_sha256(path: Path) -> str:
@@ -307,6 +308,25 @@ def _run_preflight_page(client: DaemonClient, args: argparse.Namespace) -> tuple
             acc_tmp.mkdir(parents=True, exist_ok=True)
             dst_cred = acc_tmp / src_cred.name
             shutil.copy2(src_cred, dst_cred)
+            src_profile = Path(acc["profile_dir"]).expanduser()
+            src_verified = src_profile / ".sau_verified_identity.json"
+            if src_verified.is_file():
+                shutil.copy2(src_verified, acc_tmp / src_verified.name)
+            src_bp = src_profile / "browser_profile"
+            dst_bp: Path | None = None
+            if (
+                platform == "youtube"
+                or (src_bp / "Default" / "Device Bound Sessions").is_file()
+            ) and src_bp.is_dir():
+                dst_bp = acc_tmp / "browser_profile"
+                shutil.copytree(
+                    src_bp,
+                    dst_bp,
+                    ignore=shutil.ignore_patterns(
+                        "Singleton*", "LOCK", "*.lock",
+                        "Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache",
+                    ),
+                )
             res_json_path = output_dir / f"{platform}_{acc_id}_result.json"
 
             cover_bundle = resolve_cover_bundle_for_platform(platform, cover_map)
@@ -346,7 +366,11 @@ def _run_preflight_page(client: DaemonClient, args: argparse.Namespace) -> tuple
             env["PYTHONPATH"] = f"{VENDORED_SAU_DIR}{os.pathsep}{prev_pp}" if prev_pp else str(VENDORED_SAU_DIR)
             env["SAU_UPSTREAM_DATA_DIR"] = str(acc_tmp / "engine-runtime")
             env["SAU_STORAGE_STATE"] = str(dst_cred)
-            env["SAU_DISABLE_PERSISTENT_PROFILE"] = "1"
+            if dst_bp is not None:
+                env.pop("SAU_DISABLE_PERSISTENT_PROFILE", None)
+                env["SAU_BROWSER_USER_DATA_DIR"] = str(dst_bp)
+            else:
+                env["SAU_DISABLE_PERSISTENT_PROFILE"] = "1"
             env["SAU_STOP_BEFORE_COMMIT"] = "1"
             env["SAU_PREFLIGHT_DIR"] = str(output_dir)
             env["SAU_FAILURE_DIR"] = str(failures_dir)
@@ -358,7 +382,7 @@ def _run_preflight_page(client: DaemonClient, args: argparse.Namespace) -> tuple
             env["SAU_AI_DECLARATION"] = "1" if args.ai_declaration else "0"
             if chrome_exe:
                 env["SAU_CHROME_EXECUTABLE"] = chrome_exe
-            if headless_exe and headless_exe != chrome_exe:
+            if headless_exe and headless_exe != chrome_exe and platform not in full_chrome_headless_platforms():
                 env["SAU_HEADLESS_CHROME_EXECUTABLE"] = headless_exe
             else:
                 env.pop("SAU_HEADLESS_CHROME_EXECUTABLE", None)

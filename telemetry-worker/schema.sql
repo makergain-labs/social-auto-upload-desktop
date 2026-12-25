@@ -1,4 +1,4 @@
--- Sadou Transparent Telemetry & 21-Platform Live Status Schema (Cloudflare D1 / SQLite)
+-- Sadou Transparent Telemetry & 23-Platform Live Status Schema (Cloudflare D1 / SQLite)
 -- Zero IP addresses, zero cookies, zero user/machine IDs, zero post content.
 
 CREATE TABLE IF NOT EXISTS publish_hourly_stats (

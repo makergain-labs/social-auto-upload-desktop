@@ -30,7 +30,7 @@ def _ensure_vendor(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_toutiao_and_youtube_schedule_strategy() -> None:
-    assert resolve_schedule_strategy("youtube", content_type="video") == "local"
+    assert resolve_schedule_strategy("youtube", content_type="video") == "platform"
     assert resolve_schedule_strategy("toutiao", content_type="video") == "platform"
     assert resolve_schedule_strategy("toutiao", content_type="article") == "local"
     assert resolve_schedule_strategy("toutiao", content_type="image_note") == "local"
@@ -284,17 +284,18 @@ def test_wechat_command_exits_nonzero_on_failure(monkeypatch: pytest.MonkeyPatch
 def test_bilibili_schedule_preserves_beijing_tz(monkeypatch: pytest.MonkeyPatch) -> None:
     _ensure_vendor(monkeypatch)
     from sau_commands import bilibili as bili_cmd
+    from uploader.bilibili_uploader import native_client
 
-    captured: list[str] = []
+    captured: dict[str, object] = {}
 
-    class _Res:
-        returncode = 0
-        stdout = ""
-        stderr = ""
+    def _fake_publish(cookie_file, **kwargs):
+        captured["cookie_file"] = cookie_file
+        captured.update(kwargs)
+        return {"platform": "bilibili", "status": "submitted", "bvid": "BV1xx"}
 
     monkeypatch.setattr(bili_cmd, "resolve_account_file", lambda *_a: Path("/tmp/bili.json"))
     monkeypatch.setattr(Path, "exists", lambda _self: True)
-    monkeypatch.setattr(bili_cmd, "run_biliup_command", lambda args: (captured.extend(args) or _Res()))
+    monkeypatch.setattr(native_client, "bilibili_publish_video", _fake_publish)
 
     # 2026-12-25 18:00 Beijing == 2026-12-25 10:00 UTC
     naive_bj = datetime(2026, 12, 25, 18, 0)
@@ -310,5 +311,13 @@ def test_bilibili_schedule_preserves_beijing_tz(monkeypatch: pytest.MonkeyPatch)
         publish_date=naive_bj,
     )
     asyncio.run(bili_cmd.upload_bilibili_video(req))
-    idx = captured.index("--dtime")
-    assert int(captured[idx + 1]) == expected_ts
+    assert captured["publish_date"] == naive_bj
+    assert native_client.resolve_bilibili_dtime(naive_bj) == expected_ts
+    payload = native_client.build_submit_payload(
+        upos_filename="upos_1",
+        title="T",
+        description="D",
+        tid=160,
+        publish_date=naive_bj,
+    )
+    assert payload["dtime"] == expected_ts

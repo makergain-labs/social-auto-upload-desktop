@@ -526,10 +526,10 @@ def run_api_simulation(report: SimulationReport, tmp_root: Path, fixtures: dict[
             st_b, _ = daemon.request("GET", "/api/v1/system/browsers")
             assert st_b == 200
             st_m, manifest = daemon.request("GET", "/api/v1/system/manifest")
-            assert st_m == 200 and len(manifest["platforms"]) == 21, f"Expected 21 platforms, got {len(manifest.get('platforms', {}))}"
+            assert st_m == 200 and len(manifest["platforms"]) == 23, f"Expected 23 platforms, got {len(manifest.get('platforms', {}))}"
             st_p, policies = daemon.request("GET", "/api/v1/system/policies")
             assert st_p == 200 and policies["xiaohongshu"]["auto_publish_enabled"] is False
-            return "21 platforms, WAL, 0600/0700 perms, 401/403 security OK"
+            return "23 platforms, WAL, 0600/0700 perms, 401/403 security OK"
 
         _record_step(report, "api", "API-1 Health, perms & security baseline", step_health_security)
 

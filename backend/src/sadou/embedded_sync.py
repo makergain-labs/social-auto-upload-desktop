@@ -11,7 +11,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from sadou.service import (
+from sadou.platforms import (
+    platform_embedded_sync_domains,
+    unsupported_embedded_sync_platforms,
+)
+from sadou.services.identity import (
     _PLATFORM_COOKIE_DOMAINS,
     _cookie_domain_matches,
     _extract_identity_from_profile,
@@ -30,7 +34,8 @@ def _get_profile_sync_lock(profile_path: Path) -> threading.Lock:
             _SYNC_LOCKS[key] = lock
         return lock
 
-UNSUPPORTED_SYNC_PLATFORMS: frozenset[str] = frozenset({"bilibili", "x"})
+
+UNSUPPORTED_SYNC_PLATFORMS: frozenset[str] = unsupported_embedded_sync_platforms()
 
 MAX_COOKIES_PER_SYNC = 500
 MAX_COOKIE_VALUE_LEN = 4096
@@ -41,19 +46,10 @@ MAX_BACKUP_COUNT = 3
 
 STATE_SYNC_REV_FILE = ".sau_state_sync_rev"
 
-_EXTRA_PLATFORM_DOMAINS: dict[str, tuple[str, ...]] = {
-    "youtube": ("youtube.com", "google.com"),
-    "douyin": ("douyin.com", "bytedance.com", "snssdk.com"),
-    "toutiao": ("toutiao.com", "snssdk.com"),
-}
-
 
 def allowed_domains_for_platform(platform: str) -> tuple[str, ...]:
     """Return allowed cookie/origin domain suffixes for ``platform``."""
-    plat = (platform or "").strip().lower()
-    if plat in _EXTRA_PLATFORM_DOMAINS:
-        return _EXTRA_PLATFORM_DOMAINS[plat]
-    return _PLATFORM_COOKIE_DOMAINS.get(plat, ())
+    return platform_embedded_sync_domains(platform)
 
 
 def canonical_cookie_key(name: str, domain: str, path: str | None = "/") -> str:

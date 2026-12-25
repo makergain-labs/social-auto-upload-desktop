@@ -113,27 +113,30 @@ def test_create_http_session_disables_trust_env_and_sets_proxy() -> None:
     proxied.close()
 
 
-def _install_fake_biliup_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, renew_fn) -> None:
-    monkeypatch.setenv("SAU_UPSTREAM_DATA_DIR", str(tmp_path / "engine-runtime"))
-    fake_bin = tmp_path / "biliup"
-    fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+def _install_fake_native_check(monkeypatch: pytest.MonkeyPatch, check_fn) -> None:
     vendored = str(sau_runner.VENDORED_SAU_DIR)
     if vendored not in sys.path:
         sys.path.insert(0, vendored)
-    from uploader.bilibili_uploader import runtime as bili_runtime
+    from uploader.bilibili_uploader import native_client, runtime as bili_runtime
 
-    monkeypatch.setattr(bili_runtime, "ensure_biliup_binary", lambda force_check=False: fake_bin)
-    monkeypatch.setattr(bili_runtime, "run_biliup_command", renew_fn)
+    # Ensure normal in-app QR login NEVER attempts to prepare or download biliup.
+    def _forbid_biliup(*_a, **_kw):
+        raise AssertionError("ensure_biliup_binary must not be called for in_app_qr")
+
+    monkeypatch.setattr(bili_runtime, "ensure_biliup_binary", _forbid_biliup)
+    monkeypatch.setattr(native_client, "bilibili_check_auth", check_fn)
 
 
 def test_in_app_qr_login_happy_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     profile = tmp_path / "profiles" / "acc_bili"
     emitted: list[RunnerEvent] = []
-    monkeypatch.setattr(sau_runner, "_emit", lambda evt, stream=None: emitted.append(evt))
-    monkeypatch.setattr(sau_runner.time, "sleep", lambda _s: None)
+    from sadou.runner import bilibili_login
+
+    monkeypatch.setattr(bilibili_login, "_emit", lambda evt, stream=None: emitted.append(evt))
+    monkeypatch.setattr(bilibili_login.time, "sleep", lambda _s: None)
 
     popen_mock = MagicMock(side_effect=AssertionError("subprocess.Popen must not be called for in_app_qr"))
-    monkeypatch.setattr(sau_runner.subprocess, "Popen", popen_mock)
+    monkeypatch.setattr(bilibili_login.subprocess, "Popen", popen_mock)
 
     identity_calls: list[tuple[Path, str | None]] = []
     import sadou.vendor.upstream_sau.utils.account_identity as ai_mod
@@ -144,13 +147,13 @@ def test_in_app_qr_login_happy_path(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         lambda path, proxy_url=None: (identity_calls.append((Path(path), proxy_url)) or True),
     )
 
-    renew_calls: list[list[str]] = []
+    check_calls: list[Path] = []
 
-    def fake_renew(args, **_kwargs):
-        renew_calls.append(list(args))
-        return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
+    def fake_check(cred_path, **_kwargs):
+        check_calls.append(Path(cred_path))
+        return {"valid": True, "mid": 998877, "uname": "测试UP"}
 
-    _install_fake_biliup_runtime(monkeypatch, tmp_path, fake_renew)
+    _install_fake_native_check(monkeypatch, fake_check)
 
     monkeypatch.setattr(
         bql,
@@ -180,8 +183,7 @@ def test_in_app_qr_login_happy_path(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     rc = sau_runner._run_bilibili_in_app_qr_login(req)
     assert rc == 0
     assert popen_mock.call_count == 0
-    assert len(renew_calls) == 1
-    assert renew_calls[0][-1] == "renew"
+    assert len(check_calls) == 1
 
     cred_file = profile / "biliup_cookies.json"
     assert cred_file.is_file()
@@ -200,12 +202,13 @@ def test_in_app_qr_login_happy_path(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 def test_in_app_qr_login_refreshes_expired_qr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     profile = tmp_path / "profiles" / "acc_bili_exp"
     emitted: list[RunnerEvent] = []
-    monkeypatch.setattr(sau_runner, "_emit", lambda evt, stream=None: emitted.append(evt))
-    monkeypatch.setattr(sau_runner.time, "sleep", lambda _s: None)
-    _install_fake_biliup_runtime(
+    from sadou.runner import bilibili_login
+
+    monkeypatch.setattr(bilibili_login, "_emit", lambda evt, stream=None: emitted.append(evt))
+    monkeypatch.setattr(bilibili_login.time, "sleep", lambda _s: None)
+    _install_fake_native_check(
         monkeypatch,
-        tmp_path,
-        lambda args, **_kw: subprocess.CompletedProcess(args, 0, stdout="ok", stderr=""),
+        lambda _p, **_kw: {"valid": True, "mid": 998877, "uname": "测试UP"},
     )
 
     qr_seq = iter(
@@ -250,12 +253,13 @@ def test_in_app_qr_login_renew_failure_leaves_cred_untouched(
 ) -> None:
     profile = tmp_path / "profiles" / "acc_bili_fail"
     emitted: list[RunnerEvent] = []
-    monkeypatch.setattr(sau_runner, "_emit", lambda evt, stream=None: emitted.append(evt))
-    monkeypatch.setattr(sau_runner.time, "sleep", lambda _s: None)
-    _install_fake_biliup_runtime(
+    from sadou.runner import bilibili_login
+
+    monkeypatch.setattr(bilibili_login, "_emit", lambda evt, stream=None: emitted.append(evt))
+    monkeypatch.setattr(bilibili_login.time, "sleep", lambda _s: None)
+    _install_fake_native_check(
         monkeypatch,
-        tmp_path,
-        lambda args, **_kw: subprocess.CompletedProcess(args, 1, stdout="", stderr="invalid cookie"),
+        lambda _p, **_kw: {"valid": False, "reason": "invalid cookie", "network_error": False},
     )
 
     monkeypatch.setattr(
@@ -285,11 +289,13 @@ def test_in_app_qr_login_renew_failure_leaves_cred_untouched(
 
 
 def test_bilibili_gui_login_dispatches_by_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sadou.runner import bilibili_login
+
     called: list[str] = []
-    monkeypatch.setattr(sau_runner, "_run_bilibili_in_app_qr_login", lambda _r: (called.append("in_app") or 0))
-    monkeypatch.setattr(sau_runner, "_run_bilibili_terminal_login", lambda _r: (called.append("terminal") or 0))
-    monkeypatch.setattr(sau_runner.sys.stdin, "isatty", lambda: False)
-    monkeypatch.setattr(sau_runner.sys.stdout, "isatty", lambda: False)
+    monkeypatch.setattr(bilibili_login, "_run_bilibili_in_app_qr_login", lambda _r: (called.append("in_app") or 0))
+    monkeypatch.setattr(bilibili_login, "_run_bilibili_terminal_login", lambda _r: (called.append("terminal") or 0))
+    monkeypatch.setattr(bilibili_login.sys.stdin, "isatty", lambda: False)
+    monkeypatch.setattr(bilibili_login.sys.stdout, "isatty", lambda: False)
 
     base = dict(action="login_account", platform="bilibili", profile_dir=str(tmp_path))
     assert sau_runner._run_bilibili_gui_login(RunnerRequest(**base)) == 0

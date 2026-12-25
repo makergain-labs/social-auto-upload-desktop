@@ -194,9 +194,9 @@ function postJson(path, body, headers = {}) {
   });
 }
 
-test("has canonical 21 platforms", () => {
-  assert.equal(PLATFORMS.length, 21);
-  assert.equal(PLATFORMS.filter((p) => p.region === "domestic").length, 14);
+test("has canonical 23 platforms", () => {
+  assert.equal(PLATFORMS.length, 23);
+  assert.equal(PLATFORMS.filter((p) => p.region === "domestic").length, 16);
   assert.equal(PLATFORMS.filter((p) => p.region === "overseas").length, 7);
 });
 
@@ -387,7 +387,7 @@ test("classifyPlatformStatus handles degraded boundary", () => {
   assert.equal(classifyPlatformStatus({ highRisk: false, effectiveSamples: 10, healthRate: 0.59 }), "outage");
 });
 
-test("status HTML page includes all 21 platforms and privacy disclosure", async () => {
+test("status HTML page includes all 23 platforms and privacy disclosure", async () => {
   const { env } = createMockEnv();
   const res = await handleRequest(
     new Request("https://sadou-status.makergain.com/"),

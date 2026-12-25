@@ -99,6 +99,10 @@ class Settings:
     def selector_registry_override_path(self) -> Path:
         return self.home_dir / "selector_registry.json"
 
+    @property
+    def browser_config_path(self) -> Path:
+        return self.home_dir / "browser_config.json"
+
 
 def exclude_from_macos_backup(path: Path) -> None:
     """Mark a cache/log directory as excluded from macOS Time Machine backups (best-effort)."""

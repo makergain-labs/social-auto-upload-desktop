@@ -272,10 +272,10 @@ def test_terminate_child_proc_kills_non_pgid_leader(
             orig_kill(pid, sig)
 
         monkeypatch.setattr(
-            "sadou.sau_runner._collect_posix_descendant_pids",
+            "sadou.runner.engine_exec._collect_posix_descendant_pids",
             lambda _pid: [99999999],
         )
-        monkeypatch.setattr("sadou.sau_runner.os.kill", _spy_kill)
+        monkeypatch.setattr("sadou.runner.engine_exec.os.kill", _spy_kill)
 
         _terminate_child_proc(proc)
         assert proc.poll() is not None
@@ -453,14 +453,18 @@ def test_app_media_thumbnail_and_probe_pass_no_window_flags_on_windows(
     with TestClient(app, base_url="http://127.0.0.1:17865") as client:
         headers = {"Authorization": "Bearer tok"}
         with monkeypatch.context() as mp:
-            mp.setattr("sadou.app.os.name", "nt")
+            mp.setattr("sadou.routers.media.os.name", "nt")
+            mp.setattr("sadou.routers.deps.os.name", "nt")
             mp.setattr("sadou.browser.os.name", "nt")
             mp.setattr("sadou.browser.subprocess.CREATE_NO_WINDOW", 0x08000000, raising=False)
             if not real_is_nt:
-                mp.setattr("sadou.app.Path", pathlib.PosixPath)
+                mp.setattr("sadou.routers.media.Path", pathlib.PosixPath)
+                mp.setattr("sadou.routers.deps.Path", pathlib.PosixPath)
                 mp.setattr("sadou.config.Path", pathlib.PosixPath)
-            mp.setattr("sadou.app.shutil.which", lambda name: f"C:\\tools\\{name}.exe" if name in {"ffmpeg", "ffprobe"} else None)
-            mp.setattr("sadou.app.subprocess.run", _fake_run)
+            mp.setattr("sadou.routers.media.shutil.which", lambda name: f"C:\\tools\\{name}.exe" if name in {"ffmpeg", "ffprobe"} else None)
+            mp.setattr("sadou.routers.deps.shutil.which", lambda name: f"C:\\tools\\{name}.exe" if name in {"ffmpeg", "ffprobe"} else None)
+            mp.setattr("sadou.routers.media.subprocess.run", _fake_run)
+            mp.setattr("sadou.routers.deps.subprocess.run", _fake_run)
 
             inspect_resp = client.post(
                 "/api/v1/media/inspect",
@@ -587,3 +591,199 @@ def test_seed_profile_cookies_never_uses_headless_shell_and_detects_v10(
     assert len(captured_payloads) == 1
     assert captured_payloads[0]["headless_chrome_executable"] is None
     assert captured_payloads[0]["chrome_executable"].endswith("Google Chrome")
+
+
+def test_resolve_custom_executable_supports_bundles_dirs_and_quotes(tmp_path: Path) -> None:
+    import plistlib
+    from sadou.browser import _resolve_custom_executable
+
+    # 1. Direct executable & quoted path
+    direct = _make_exec_file(tmp_path / "my-chrome")
+    assert _resolve_custom_executable(direct) == direct
+    assert _resolve_custom_executable(f'  "{direct}"  ') == direct
+    assert _resolve_custom_executable(f"'{direct}'") == direct
+
+    # 2. Custom macOS .app bundle resolved via Contents/Info.plist (CFBundleExecutable)
+    custom_app = tmp_path / "MyCustomChrome.app"
+    exe_in_app = _make_exec_file(custom_app / "Contents" / "MacOS" / "CustomBrowserBin")
+    info_plist = custom_app / "Contents" / "Info.plist"
+    info_plist.write_bytes(plistlib.dumps({"CFBundleExecutable": "CustomBrowserBin"}))
+    assert _resolve_custom_executable(custom_app) == exe_in_app
+
+    # 3. Custom install directory containing Google Chrome.app
+    apps_dir = tmp_path / "CustomApps"
+    nested_app_exe = _make_exec_file(
+        apps_dir / "Google Chrome.app" / "Contents" / "MacOS" / "Google Chrome"
+    )
+    assert _resolve_custom_executable(apps_dir) == nested_app_exe
+
+    # 4. Custom install directory containing Windows Application/chrome.exe
+    win_dir = tmp_path / "D_Chrome"
+    win_exe = _make_exec_file(win_dir / "Application" / "chrome.exe")
+    assert _resolve_custom_executable(win_dir) == win_exe
+
+    # 5. Missing/empty paths return None
+    assert _resolve_custom_executable("") is None
+    assert _resolve_custom_executable(tmp_path / "does-not-exist") is None
+
+
+def test_configured_browser_path_persistence_and_env_precedence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sadou.browser import (
+        detect_preferred_browser,
+        get_configured_browser_path,
+        set_configured_browser_path,
+    )
+
+    home_dir = tmp_path / "sadou_home"
+    saved_exe = _make_exec_file(tmp_path / "CustomGoogleChrome" / "chrome")
+    env_exe = _make_exec_file(tmp_path / "EnvEdge" / "msedge")
+    monkeypatch.delenv("SAU_CHROME_PATH", raising=False)
+    monkeypatch.setattr("sadou.browser._default_candidates", lambda _plat: [])
+    monkeypatch.setattr("sadou.browser._discover_macos_spotlight_browsers", lambda: [])
+    monkeypatch.setattr("sadou.browser._discover_windows_registry_browsers", lambda: [])
+
+    # Invalid path raises ValueError
+    with pytest.raises(ValueError, match="未在该路径找到可用的浏览器"):
+        set_configured_browser_path(str(tmp_path / "invalid"), home_dir=home_dir)
+
+    # Valid path persists to browser_config.json and is picked up by detect_preferred_browser
+    info = set_configured_browser_path(str(saved_exe.parent / "chrome"), home_dir=home_dir)
+    assert info is not None and info.kind == "custom"
+    assert get_configured_browser_path(home_dir=home_dir) == str(saved_exe)
+    preferred = detect_preferred_browser(home_dir=home_dir)
+    assert preferred is not None and preferred.executable_path == str(saved_exe)
+
+    # SAU_CHROME_PATH overrides persisted config
+    monkeypatch.setenv("SAU_CHROME_PATH", str(env_exe))
+    preferred_env = detect_preferred_browser(home_dir=home_dir)
+    assert preferred_env is not None and preferred_env.executable_path == str(env_exe)
+    monkeypatch.delenv("SAU_CHROME_PATH", raising=False)
+
+    # Clearing removes persisted config
+    assert set_configured_browser_path("", home_dir=home_dir) is None
+    assert get_configured_browser_path(home_dir=home_dir) is None
+    assert detect_preferred_browser(home_dir=home_dir) is None
+
+
+def test_api_custom_browser_path_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+    from sadou.security import generate_token
+
+    home_dir = tmp_path / "api_home"
+    custom_exe = _make_exec_file(tmp_path / "PortableChrome" / "google-chrome")
+    monkeypatch.delenv("SAU_CHROME_PATH", raising=False)
+    monkeypatch.setattr("sadou.browser._default_candidates", lambda _plat: [])
+    monkeypatch.setattr("sadou.browser._discover_macos_spotlight_browsers", lambda: [])
+    monkeypatch.setattr("sadou.browser._discover_windows_registry_browsers", lambda: [])
+
+    settings = Settings(home_dir=home_dir, port=17865)
+    token = generate_token()
+    app = create_app(settings, token=token, bound_port=17865)
+    headers = {"Authorization": f"Bearer {token}"}
+    with TestClient(app, base_url="http://127.0.0.1:17865") as client:
+
+        # Initially no browser detected
+        h0 = client.get("/health", headers=headers)
+        assert h0.status_code == 200 and h0.json()["browser_detected"] is False
+
+        # Invalid path returns 400
+        bad = client.put(
+            "/api/v1/system/browsers/custom-path",
+            headers=headers,
+            json={"path": str(tmp_path / "nonexistent")},
+        )
+        assert bad.status_code == 400
+
+        # Valid directory returns 200 and /health flips to browser_detected=True
+        ok = client.put(
+            "/api/v1/system/browsers/custom-path",
+            headers=headers,
+            json={"path": str(custom_exe.parent)},
+        )
+        assert ok.status_code == 200
+        body = ok.json()
+        assert body["custom_path"] == str(custom_exe)
+        assert body["preferred"]["executable_path"] == str(custom_exe)
+        h1 = client.get("/health", headers=headers)
+        assert h1.status_code == 200 and h1.json()["browser_detected"] is True
+
+        # Clearing resets custom_path to None
+        clr = client.put(
+            "/api/v1/system/browsers/custom-path",
+            headers=headers,
+            json={"path": None},
+        )
+        assert clr.status_code == 200
+        assert clr.json()["custom_path"] is None
+        assert clr.json()["preferred"] is None
+
+
+def test_dbsc_profile_stays_on_full_chrome_and_preserves_live_cookies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    import json
+    import sys
+    from types import SimpleNamespace
+    from sadou.upstream_bridge import VENDORED_SAU_DIR
+
+    full_chrome = tmp_path / "chrome"
+    headless_shell = tmp_path / "chrome-headless-shell"
+    full_chrome.write_text("#!/bin/sh\n", encoding="utf-8")
+    headless_shell.write_text("#!/bin/sh\n", encoding="utf-8")
+    base_profile = tmp_path / "browser_profile"
+    dbsc_file = base_profile / "Default" / "Device Bound Sessions"
+    dbsc_file.parent.mkdir(parents=True, exist_ok=True)
+    dbsc_file.write_bytes(b"SQLite")
+
+    monkeypatch.setenv("SAU_CHROME_EXECUTABLE", str(full_chrome))
+    monkeypatch.setenv("SAU_HEADLESS_CHROME_EXECUTABLE", str(headless_shell))
+    monkeypatch.setenv("SAU_BROWSER_USER_DATA_DIR", str(base_profile))
+    monkeypatch.delenv("SAU_DISABLE_PERSISTENT_PROFILE", raising=False)
+    if str(VENDORED_SAU_DIR) not in sys.path:
+        sys.path.insert(0, str(VENDORED_SAU_DIR))
+    from utils import browser_hook
+
+    assert browser_hook._has_device_bound_sessions(base_profile) is True
+    # Must NOT divert to _headless sibling dir
+    assert (
+        browser_hook._resolve_effective_user_data_dir(
+            {"headless": True, "executable_path": str(headless_shell)}
+        )
+        == str(base_profile)
+    )
+    # Must NOT pick chrome-headless-shell in headless mode
+    override = browser_hook._apply_chromium_launch_override(
+        SimpleNamespace(name="chromium"),
+        {"headless": True},
+    )
+    assert override.get("executable_path") == str(full_chrome)
+
+    # _maybe_migrate_seed_cookies must skip overwriting overlapping cookies on DBSC profile
+    seed_file = tmp_path / "storage_state.json"
+    seed_file.write_text(
+        json.dumps({"cookies": [{"name": "__Secure-1PSIDRTS", "value": "stale", "domain": ".youtube.com"}]}),
+        encoding="utf-8",
+    )
+    added: list = []
+
+    class _FakeCtx:
+        async def cookies(self):
+            return [{"name": "__Secure-1PSIDRTS", "value": "live", "domain": ".youtube.com"}]
+
+        async def add_cookies(self, items):
+            added.extend(items)
+
+    proxy = browser_hook._PersistentBrowserProxy(
+        browser_type=SimpleNamespace(name="chromium"),
+        orig_launch=None,
+        orig_launch_persistent=None,
+        norm_dir=str(base_profile),
+        launch_kwargs={},
+    )
+    asyncio.run(proxy._maybe_migrate_seed_cookies(_FakeCtx(), str(seed_file)))
+    assert added == []
+    marker = json.loads((base_profile / proxy._MIGRATION_MARKER).read_text(encoding="utf-8"))
+    assert marker["status"] == "skipped_existing_cookies"

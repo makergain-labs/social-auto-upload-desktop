@@ -18,6 +18,7 @@ from sadou.adapters.base import EngineAdapter
 from sadou.browser import detect_preferred_browser, resolve_headless_browser_executable
 from sadou.config import ensure_secure_dir
 from sadou.events import EventBus
+from sadou.platforms import unsafe_timeout_api_platforms
 from sadou.policies import (
     get_platform_policy,
     resolve_cover_bundle_for_platform,
@@ -26,8 +27,8 @@ from sadou.policies import (
 )
 from sadou.protocol import RunnerEvent, RunnerRequest
 from sadou.sau_runner import has_syncable_local_cookies, is_account_mismatch_error
-from sadou.service import (
-    ControlPlaneService,
+from sadou.service import ControlPlaneService
+from sadou.services.common import (
     _is_job_dry_run,
     effective_publish_mode,
     find_missing_batch_media,
@@ -56,7 +57,7 @@ _SAFE_PRE_COMMIT_RETRY_PHASES: frozenset[str] = frozenset(
 )
 
 # Official API platforms may commit server-side during a request TIMEOUT; never auto-retry TIMEOUT there.
-_UNSAFE_TIMEOUT_API_PLATFORMS: frozenset[str] = frozenset({"youtube", "threads", "x"})
+_UNSAFE_TIMEOUT_API_PLATFORMS: frozenset[str] = unsafe_timeout_api_platforms()
 _SAFE_API_NETWORK_RETRY_PHASES: frozenset[str] = frozenset(
     {"starting", "preflight", "checking_auth", "initializing_upload"}
 )

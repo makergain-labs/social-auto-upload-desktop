@@ -36,7 +36,15 @@ from sadou.browser import (
 )
 from sadou.cdp_client import CDPClient
 from sadou.config import exclude_from_macos_backup
+from sadou.embedded_sync import (
+    UNSUPPORTED_SYNC_PLATFORMS,
+    allowed_domains_for_platform,
+    canonical_cookie_key,
+    sync_embedded_session,
+)
 from sadou.events import EventBus
+from sadou.platforms import platform_cookie_domains_map
+from sadou.services.identity import _cookie_domain_matches
 from sadou.login_sessions import (
     _activate_macos_app,
     _activate_macos_process_by_pid,
@@ -54,6 +62,14 @@ logger = logging.getLogger("sadou.browser_sessions")
 
 _MOCK_KEYCHAIN_MARKER = ".sau_mock_keychain_v1"
 _CHROME_COOKIE_SYNC_MARKER = ".sau_chrome_cookie_sync_v2"
+
+
+def _has_device_bound_sessions(browser_profile: Path) -> bool:
+    """Return True if a Chrome user_data_dir contains a DBSC database (e.g. Google/YouTube)."""
+    try:
+        return (browser_profile / "Default" / "Device Bound Sessions").is_file()
+    except OSError:
+        return False
 
 
 def _profile_has_v10_cookies(browser_profile: Path) -> bool:
@@ -286,6 +302,21 @@ class _OpenBrowserEntry:
     session_id: str | None = None
     browser_context_id: str | None = None
     cred_mtime: float = 0.0
+    injected_cookie_keys: list[str] = field(default_factory=list)
+
+
+def _domains_overlap(d1: tuple[str, ...], d2: tuple[str, ...]) -> bool:
+    for a in d1:
+        a_clean = a.strip().lower().lstrip(".")
+        if not a_clean:
+            continue
+        for b in d2:
+            b_clean = b.strip().lower().lstrip(".")
+            if not b_clean:
+                continue
+            if a_clean == b_clean or a_clean.endswith("." + b_clean) or b_clean.endswith("." + a_clean):
+                return True
+    return False
 
 
 class ManualBrowserSessionManager:
@@ -818,6 +849,8 @@ class ManualBrowserSessionManager:
         if entry is None:
             return
         hub = self._hub
+        if hub is not None and hub.cdp.connected:
+            await self._sync_hub_entry_cookies(hub, entry)
         if hub is not None and entry.browser_context_id and hub.cdp.connected:
             try:
                 await hub.cdp.send(
@@ -845,17 +878,54 @@ class ManualBrowserSessionManager:
         if removed:
             self._publish_open_browsers()
 
+    async def _sync_hub_entry_cookies(self, hub: _ChromeHub, entry: _OpenBrowserEntry) -> None:
+        """Fail-soft sync of rotated cookies from a Hub tab back into storage_state.json."""
+        try:
+            if not hub.cdp.connected or entry.platform in UNSUPPORTED_SYNC_PLATFORMS:
+                return
+            params: dict[str, Any] = {}
+            if entry.browser_context_id:
+                params["browserContextId"] = entry.browser_context_id
+            res = await hub.cdp.send("Storage.getCookies", params, timeout=3.0)
+            raw_cookies = res.get("cookies") if isinstance(res, dict) else None
+            if not isinstance(raw_cookies, list) or not raw_cookies:
+                return
+            expected_uid: str | None = None
+            try:
+                acc = self._service.get_account(entry.account_id)
+                expected_uid = str(acc.get("platform_uid") or "").strip() or None
+            except Exception:
+                expected_uid = None
+            await asyncio.to_thread(
+                sync_embedded_session,
+                platform=entry.platform,
+                profile_dir=entry.browser_profile.parent,
+                base_injected_keys=list(entry.injected_cookie_keys),
+                raw_cookies=raw_cookies,
+                raw_origins=None,
+                expected_platform_uid=expected_uid,
+                allow_empty_wipe=False,
+            )
+        except Exception as exc:
+            logger.debug(
+                "Failed to sync hub tab cookies for %s (%s): %s",
+                entry.account_id,
+                entry.platform,
+                exc,
+            )
+
     async def _inject_hub_session_state(
         self,
         hub: _ChromeHub,
         session_id: str,
         platform: str,
         profile_path: Path,
-    ) -> int:
+    ) -> tuple[int, list[str]]:
         raw_cookies = _load_cookies_for_profile_seed(platform, profile_path)
         cookies = _normalize_cookies_for_persistent_seed(raw_cookies)
         cdp_cookies = [c for ck in cookies if (c := _to_cdp_cookie(ck)) is not None]
         injected = 0
+        injected_params: list[dict[str, Any]] = []
         if cdp_cookies:
             try:
                 await hub.cdp.send(
@@ -865,6 +935,7 @@ class ManualBrowserSessionManager:
                     timeout=15.0,
                 )
                 injected = len(cdp_cookies)
+                injected_params = cdp_cookies
             except Exception:
                 for param in cdp_cookies:
                     try:
@@ -875,8 +946,19 @@ class ManualBrowserSessionManager:
                             timeout=5.0,
                         )
                         injected += 1
+                        injected_params.append(param)
                     except Exception:
                         continue
+        allowed = allowed_domains_for_platform(platform)
+        injected_keys = sorted(
+            {
+                canonical_cookie_key(
+                    str(ck["name"]), str(ck["domain"]), str(ck.get("path") or "/")
+                )
+                for ck in injected_params
+                if (not allowed or _cookie_domain_matches(str(ck.get("domain") or ""), allowed))
+            }
+        )
         origins_map = _load_origins_for_profile_seed(platform, profile_path)
         if origins_map:
             js_map = json.dumps(origins_map, ensure_ascii=False)
@@ -898,7 +980,7 @@ class ManualBrowserSessionManager:
                 )
             except Exception:
                 logger.debug("Failed to register localStorage seed script for %s", platform)
-        return injected
+        return injected, injected_keys
 
     async def _watch_exit(self, account_id: str) -> None:
         try:
@@ -967,13 +1049,26 @@ class ManualBrowserSessionManager:
                 )
 
             raw_proxy = self._service.get_account_proxy_raw(account_id)
-            if not (raw_proxy and str(raw_proxy).strip()):
+            requires_persistent_profile = (
+                platform == "youtube" or _has_device_bound_sessions(browser_profile)
+            )
+            if not (raw_proxy and str(raw_proxy).strip()) and not requires_persistent_profile:
                 # Path A: Single-Process Shared Chrome Hub (1 Dock/Taskbar icon total).
                 hub = await self._ensure_hub(preferred)
                 browser_context_id: str | None = None
                 target_id: str | None = None
                 owner = hub.default_ctx_platform_owner.get(platform)
                 use_default_ctx = owner is None or owner == account_id
+                if use_default_ctx:
+                    domains_map = platform_cookie_domains_map()
+                    my_domains = domains_map.get(platform, ())
+                    if my_domains:
+                        for other_plat, other_owner in hub.default_ctx_platform_owner.items():
+                            if other_plat == platform or other_owner == account_id:
+                                continue
+                            if _domains_overlap(my_domains, domains_map.get(other_plat, ())):
+                                use_default_ctx = False
+                                break
                 if use_default_ctx:
                     hub.default_ctx_platform_owner[platform] = account_id
                     if hub.reusable_initial_target_id:
@@ -1027,7 +1122,9 @@ class ManualBrowserSessionManager:
                         raise RuntimeError("附加到浏览器标签页失败")
                     await hub.cdp.send("Page.enable", {}, session_id=session_id, timeout=5.0)
                     await hub.cdp.send("Network.enable", {}, session_id=session_id, timeout=5.0)
-                    await self._inject_hub_session_state(hub, session_id, platform, profile_path)
+                    _injected_count, injected_keys = await self._inject_hub_session_state(
+                        hub, session_id, platform, profile_path
+                    )
                     if target_url != "about:blank":
                         await hub.cdp.send(
                             "Page.navigate",
@@ -1075,6 +1172,7 @@ class ManualBrowserSessionManager:
                     session_id=session_id,
                     browser_context_id=browser_context_id,
                     cred_mtime=_get_latest_cred_mtime(platform, profile_path),
+                    injected_cookie_keys=injected_keys,
                 )
                 self._entries[account_id] = entry
                 await asyncio.to_thread(self._focus_entry, entry)
@@ -1119,8 +1217,12 @@ class ManualBrowserSessionManager:
                 marker_file = browser_profile / _MOCK_KEYCHAIN_MARKER
                 sync_marker_file = browser_profile / _CHROME_COOKIE_SYNC_MARKER
                 needs_seed = False
+                has_dbsc = _has_device_bound_sessions(browser_profile)
                 if cookie_files:
-                    if (
+                    if has_dbsc and cookie_dbs and not _profile_has_v10_cookies(browser_profile):
+                        # Never purge/overwrite live DBSC-rotated cookies with an older storage_state snapshot.
+                        needs_seed = False
+                    elif (
                         not cookie_dbs
                         or not marker_file.is_file()
                         or not sync_marker_file.is_file()
@@ -1273,6 +1375,7 @@ class ManualBrowserSessionManager:
         if entry.is_hub_tab:
             hub = self._hub
             if hub is not None and hub.cdp.connected:
+                await self._sync_hub_entry_cookies(hub, entry)
                 if entry.target_id:
                     try:
                         await hub.cdp.send(
@@ -1357,9 +1460,10 @@ class ManualBrowserSessionManager:
                 profile_path = entry.browser_profile.parent
                 latest_mtime = _get_latest_cred_mtime(entry.platform, profile_path)
                 if latest_mtime > entry.cred_mtime:
-                    await self._inject_hub_session_state(
+                    _injected_count, injected_keys = await self._inject_hub_session_state(
                         hub, entry.session_id, entry.platform, profile_path
                     )
+                    entry.injected_cookie_keys = injected_keys
                     entry.cred_mtime = latest_mtime
                 url_changed = False
                 if custom_url is not None and str(custom_url).strip():

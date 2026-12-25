@@ -474,3 +474,93 @@ def test_embedded_browser_acquire_release_and_sadou_origin(tmp_path: Path) -> No
         )
         assert r_rel_all.status_code == 200
         assert r_rel_all.json()["released_count"] == 1
+
+
+def test_youtube_and_dbsc_accounts_bypass_shared_hub_and_skip_overwrite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import sqlite3
+    import time
+    from sadou.browser_sessions import _has_device_bound_sessions
+
+    db = Database(tmp_path / "test.db")
+    db.init_schema()
+    svc = ControlPlaneService(db, profiles_dir=tmp_path / "profiles")
+    acc = svc.create_account("youtube", "YT DBSC", account_id="acc_yt_dbsc")
+    profile_dir = Path(acc["profile_dir"])
+    bp = profile_dir / "browser_profile"
+    db_path = bp / "Default" / "Cookies"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE cookies (name TEXT, encrypted_value BLOB)")
+    conn.execute("INSERT INTO cookies (name, encrypted_value) VALUES (?, ?)", ("__Secure-1PSID", b"v11ok"))
+    conn.commit()
+    conn.close()
+    (bp / "Default" / "Device Bound Sessions").write_bytes(b"SQLite")
+    state_file = profile_dir / "storage_state.json"
+    state_file.write_text('{"cookies": []}', encoding="utf-8")
+    # Force storage_state mtime newer than Cookies DB to prove DBSC still skips destructive seeding
+    future_t = time.time() + 60
+    os.utime(state_file, (future_t, future_t))
+
+    assert _has_device_bound_sessions(bp) is True
+
+    mgr = ManualBrowserSessionManager(
+        service=svc,
+        account_locks=AccountLockManager(),
+        event_bus=EventBus(),
+    )
+    chrome = tmp_path / "chrome"
+    chrome.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "sadou.browser_sessions.detect_preferred_browser",
+        lambda: type("B", (), {"name": "Google Chrome", "executable_path": str(chrome)})(),
+    )
+    monkeypatch.setattr("sadou.browser_sessions._profile_has_v10_cookies", lambda _bp: False)
+
+    hub_called = False
+    seed_called = False
+    spawned_args: list[list[str]] = []
+
+    async def _fail_hub(*_a, **_kw):
+        nonlocal hub_called
+        hub_called = True
+        raise AssertionError("YouTube/DBSC account must NOT use Shared Chrome Hub")
+
+    async def _fail_seed(*_a, **_kw):
+        nonlocal seed_called
+        seed_called = True
+        raise AssertionError("Live DBSC browser_profile must NOT be re-seeded")
+
+    class _FakeProc:
+        def __init__(self) -> None:
+            self.pid = 12345
+            self._rc: int | None = None
+
+        def poll(self):
+            return self._rc
+
+        def terminate(self):
+            self._rc = 0
+
+        def kill(self):
+            self._rc = -9
+
+    def _fake_spawn(args):
+        spawned_args.append(list(args))
+        return _FakeProc()
+
+    monkeypatch.setattr(mgr, "_ensure_hub", _fail_hub)
+    monkeypatch.setattr(mgr, "_seed_profile_cookies", _fail_seed)
+    monkeypatch.setattr(mgr, "_spawn_native_chrome", _fake_spawn)
+    monkeypatch.setattr(mgr, "_focus_entry", lambda _e: None)
+
+    res = asyncio.run(mgr.open(acc["id"]))
+    assert res["ok"] is True
+    assert hub_called is False
+    assert seed_called is False
+    assert len(spawned_args) == 1
+    assert any(str(bp) in a for a in spawned_args[0])
+    asyncio.run(mgr.close_all())
+    db.close()

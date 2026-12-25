@@ -13,6 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from sadou.browser import NON_BROWSER_PROFILE_PLATFORMS, resolve_headless_browser_executable
+from sadou.platforms import (
+    all_platform_keys,
+    full_chrome_headless_platforms,
+    login_runtime_flag_platforms,
+    runtime_flag_platforms,
+)
 from sadou.policies import get_platform_policy, sanitize_tencent_short_title
 from sadou.protocol import RunnerRequest
 from sadou.runner_helpers import should_declare_repost
@@ -24,33 +30,7 @@ SAU_EVENT_PREFIX = "@@SAU_EVENT@@ "
 VENDORED_SAU_DIR = Path(__file__).resolve().parent / "vendor" / "upstream_sau"
 VENDORED_SAU_CLI = VENDORED_SAU_DIR / "sau_cli.py"
 
-ENGINE_SUPPORTED_PLATFORMS: frozenset[str] = frozenset(
-    {
-        "douyin",
-        "tencent",
-        "bilibili",
-        "kuaishou",
-        "baijiahao",
-        "wechat",
-        "weibo",
-        "dayu",
-        "zhihu",
-        "alipay",
-        "hupu",
-        "xueqiu",
-        "xiaohongshu",
-        "youtube",
-        "instagram",
-        "facebook",
-        "facebook-page",
-        "toutiao",
-        "tiktok",
-        "threads",
-        "x",
-        "iqiyi",
-        "xiaoyuzhou",
-    }
-)
+ENGINE_SUPPORTED_PLATFORMS: frozenset[str] = all_platform_keys()
 
 ENGINE_REQUIRED_MODULES: tuple[str, ...] = (
     "patchright",
@@ -63,54 +43,10 @@ ENGINE_REQUIRED_MODULES: tuple[str, ...] = (
 )
 
 # Platforms whose upstream argparse registers --headed / --headless via add_runtime_flags.
-_PLATFORMS_WITH_RUNTIME_FLAGS: frozenset[str] = frozenset(
-    {
-        "douyin",
-        "tencent",
-        "kuaishou",
-        "xiaohongshu",
-        "baijiahao",
-        "weibo",
-        "alipay",
-        "hupu",
-        "youtube",
-        "dayu",
-        "zhihu",
-        "wechat",
-        "xueqiu",
-        "facebook",
-        "facebook-page",
-        "instagram",
-        "toutiao",
-        "tiktok",
-        "threads",
-        "iqiyi",
-        "xiaoyuzhou",
-    }
-)
+_PLATFORMS_WITH_RUNTIME_FLAGS: frozenset[str] = runtime_flag_platforms()
 
 # Platforms whose upstream login action accepts --headed / --headless.
-_LOGIN_WITH_RUNTIME_FLAGS: frozenset[str] = frozenset(
-    {
-        "douyin",
-        "tencent",
-        "kuaishou",
-        "xiaohongshu",
-        "baijiahao",
-        "weibo",
-        "alipay",
-        "hupu",
-        "youtube",
-        "facebook",
-        "facebook-page",
-        "instagram",
-        "toutiao",
-        "tiktok",
-        "threads",
-        "iqiyi",
-        "xiaoyuzhou",
-    }
-)
+_LOGIN_WITH_RUNTIME_FLAGS: frozenset[str] = login_runtime_flag_platforms()
 
 # Bilibili online leaf category tids (parent IDs are rejected by Bilibili precheck/submit).
 BILIBILI_DEFAULT_TID = 21  # 生活 -> 日常
@@ -749,9 +685,12 @@ def _build_env(
     env["SAU_LOG_ACCOUNT_ID"] = req.account_id or ""
     if req.chrome_executable:
         env["SAU_CHROME_EXECUTABLE"] = req.chrome_executable
-    headless_exe = req.headless_chrome_executable or resolve_headless_browser_executable(
-        req.chrome_executable
-    )
+    if req.headless_chrome_executable:
+        headless_exe = req.headless_chrome_executable
+    elif platform in full_chrome_headless_platforms():
+        headless_exe = None
+    else:
+        headless_exe = resolve_headless_browser_executable(req.chrome_executable)
     if headless_exe and headless_exe != req.chrome_executable:
         env["SAU_HEADLESS_CHROME_EXECUTABLE"] = headless_exe
     else:
@@ -1082,7 +1021,18 @@ def build_upstream_command(
             cmd.append(_runtime_flag(headless))
             return cmd, env
 
-        if platform in {"baijiahao", "weibo", "alipay", "hupu"}:
+        if platform == "baijiahao":
+            if req.description:
+                cmd.extend(["--desc", req.description])
+            if tags_csv:
+                cmd.extend(["--tags", tags_csv])
+            cmd.extend(sched_flags)
+            if req.cover_path:
+                cmd.extend(["--thumbnail", req.cover_path])
+            cmd.append(_runtime_flag(headless))
+            return cmd, env
+
+        if platform in {"weibo", "alipay", "hupu"}:
             if req.description:
                 cmd.extend(["--desc", req.description])
             if tags_csv:

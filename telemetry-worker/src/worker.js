@@ -1,5 +1,5 @@
 /**
- * Sadou Transparent Telemetry & 21-Platform Live Status Worker
+ * Sadou Transparent Telemetry & 23-Platform Live Status Worker
  * Source: https://github.com/makergain-labs/social-auto-upload-desktop/tree/main/telemetry-worker
  * License: MIT
  *

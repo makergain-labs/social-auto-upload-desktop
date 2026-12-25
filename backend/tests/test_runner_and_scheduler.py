@@ -277,4 +277,4 @@ def test_sse_events_route_requires_auth_and_streams(tmp_path: Path) -> None:
     app = create_app(settings, token=token, bound_port=17865)
     with TestClient(app, base_url="http://127.0.0.1:17865") as client:
         assert client.get("/api/v1/events").status_code == 401
-        assert any(r.path == "/api/v1/events" for r in app.routes)
+        assert "/api/v1/events" in app.openapi()["paths"]

@@ -326,8 +326,30 @@ def test_macos_tray_icon_is_monochrome_retina_template() -> None:
 
 def test_tauri_build_script_tracks_icon_changes() -> None:
     build_rs = (REPO_ROOT / "desktop" / "src-tauri" / "build.rs").read_text(encoding="utf-8")
-    assert "cargo:rerun-if-changed=icons" in build_rs
+    assert 'watch_dir(Path::new("icons"))' in build_rs
+    assert 'println!("cargo:rerun-if-changed={}", dir.display())' in build_rs
+    assert 'println!("cargo:rerun-if-changed={}", path.display())' in build_rs
     assert "tauri_build::build()" in build_rs
+
+
+def test_native_bundle_icons() -> None:
+    root = REPO_ROOT / "desktop" / "src-tauri"
+    config = json.loads((root / "tauri.conf.json").read_text(encoding="utf-8"))
+    icons = config["bundle"]["icon"]
+    assert {"icons/icon.icns", "icons/icon.ico", "icons/icon.png"} <= set(icons)
+    for icon in icons:
+        assert (root / icon).is_file(), icon
+    mac = (root / "icons/icon.icns").read_bytes()
+    assert struct.unpack(">4sI", mac[:8]) == (b"icns", len(mac))
+    win = (root / "icons/icon.ico").read_bytes()
+    reserved, kind, count = struct.unpack("<HHH", win[:6])
+    assert (reserved, kind) == (0, 1)
+    sizes = set()
+    for i in range(count):
+        w, h, _, _, _, _, length, offset = struct.unpack_from("<BBBBHHII", win, 6 + i * 16)
+        assert w == h and length > 0 and offset + length <= len(win)
+        sizes.add(w or 256)
+    assert {16, 32, 48, 256} <= sizes
 
 
 def test_trim_python_tree_removes_patchright_local_browsers(tmp_path: Path) -> None:
@@ -794,6 +816,7 @@ def test_packaging_scripts_adapted_to_sadou_and_clean() -> None:
     assert '#define MyAppName      "Sadou"' in win_iss
     assert "sadou.exe" in win_iss
     assert "Sadou-Setup-" in win_iss
+    assert r"SetupIconFile=..\..\desktop\src-tauri\icons\icon.ico" in win_iss
     assert "compiler:Default.isl" in win_iss
     assert "{cm:UninstallProgram,{#MyAppName}}" in win_iss
     assert "{cm:LaunchProgram,{#MyAppName}}" in win_iss

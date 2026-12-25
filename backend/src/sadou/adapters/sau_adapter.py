@@ -12,6 +12,7 @@ import sys
 from sadou.adapters.base import EngineAdapter, EventCallback, RunnerResult
 from sadou.browser import windows_no_window_flags
 from sadou.logging_store import strip_ansi
+from sadou.platforms import all_platform_keys
 from sadou.protocol import RunnerRequest, make_log_event, parse_runner_event
 
 _MAX_STDERR_TAIL_CHARS = 8000
@@ -51,35 +52,10 @@ class SauAdapter(EngineAdapter):
     """Default v0.1 adapter isolating each upload in a short-lived Python child process."""
 
     name = "sau_subprocess"
-    supported_platforms = frozenset(
-        {
-            "douyin",
-            "bilibili",
-            "xiaohongshu",
-            "tencent",
-            "kuaishou",
-            "baijiahao",
-            "toutiao",
-            "wechat",
-            "weibo",
-            "dayu",
-            "zhihu",
-            "alipay",
-            "hupu",
-            "xueqiu",
-            "tiktok",
-            "youtube",
-            "instagram",
-            "facebook",
-            "facebook-page",
-            "x",
-            "threads",
-            "iqiyi",
-            "xiaoyuzhou",
-        }
-    )
+    supported_platforms = all_platform_keys()
 
     def __init__(self, runner_command: list[str] | None = None) -> None:
+        self._uses_default_runner = runner_command is None
         self._runner_command = runner_command or [sys.executable, "-m", "sadou.sau_runner"]
 
     async def run(
@@ -89,12 +65,17 @@ class SauAdapter(EngineAdapter):
         *,
         cancel_event: asyncio.Event | None = None,
     ) -> RunnerResult:
+        runner_env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+        if self._uses_default_runner:
+            # Flatten the second Python subprocess hop by running vendored sau_cli in-process
+            # inside the already-isolated short-lived sau_runner subprocess.
+            runner_env.setdefault("SAU_RUNNER_INPROCESS", "1")
         spawn_kwargs: dict[str, object] = {
             "stdin": asyncio.subprocess.PIPE,
             "stdout": asyncio.subprocess.PIPE,
             "stderr": asyncio.subprocess.PIPE,
             "limit": 2 * 1024 * 1024,
-            "env": {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+            "env": runner_env,
         }
         if os.name != "nt":
             spawn_kwargs["start_new_session"] = True

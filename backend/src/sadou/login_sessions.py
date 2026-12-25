@@ -556,7 +556,7 @@ class LoginSessionManager:
                 return {"ok": True, "focused": True, "message": "已将登录浏览器窗口唤到前台"}
             preferred = detect_preferred_browser()
             if preferred is not None:
-                app_name = preferred.name or "Google Chrome"
+                app_name = (preferred.name or "Google Chrome").removesuffix(" (自定义)").strip() or "Google Chrome"
                 focused = _activate_macos_app(app_name)
                 return {
                     "ok": focused,

@@ -27,7 +27,12 @@ class BrowserInfoResponse(BaseModel):
 class BrowserListResponse(BaseModel):
     browsers: list[BrowserInfoResponse]
     preferred: BrowserInfoResponse | None = None
+    custom_path: str | None = None
     install_links: dict[str, str]
+
+
+class BrowserCustomPathRequest(BaseModel):
+    path: str | None = Field(default=None, max_length=1024)
 
 
 class GroupMemberAccountSummary(BaseModel):

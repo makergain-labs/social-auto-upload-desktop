@@ -19,12 +19,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from sadou.config import ensure_secure_dir
+from sadou.config import default_home_dir, ensure_secure_dir, write_secure_file
+from sadou.platforms import non_browser_profile_platforms
 
 ACCOUNT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 # CLI/API-only platforms that do not need a persistent Chromium user_data_dir.
-NON_BROWSER_PROFILE_PLATFORMS: frozenset[str] = frozenset({"bilibili", "x"})
+NON_BROWSER_PROFILE_PLATFORMS: frozenset[str] = non_browser_profile_platforms()
 
 DEFAULT_CHROME_DISK_CACHE_SIZE_BYTES = 20 * 1024 * 1024
 EPHEMERAL_CHROME_CACHE_PREFIX = "sau_chrome_cache_"
@@ -139,18 +140,242 @@ def windows_no_window_flags(extra: int = 0) -> int:
 
 
 def _is_executable_file(path: Path) -> bool:
+    if os.name == "nt":
+        return path.is_file()
     return path.is_file() and os.access(path, os.X_OK)
 
 
-def _resolve_custom_executable(raw_path: str | Path) -> Path | None:
-    candidate = Path(raw_path).expanduser()
-    if _is_executable_file(candidate):
-        return candidate
-    if candidate.is_dir() and candidate.name in _MACOS_APP_BINARIES:
-        inner = candidate / _MACOS_APP_BINARIES[candidate.name]
+_MACOS_CUSTOM_APP_NAMES: tuple[str, ...] = (
+    "Google Chrome.app",
+    "Microsoft Edge.app",
+    "Brave Browser.app",
+    "Chromium.app",
+)
+
+_WINDOWS_CUSTOM_REL_PATHS: tuple[str, ...] = (
+    "chrome.exe",
+    "Application/chrome.exe",
+    "Google/Chrome/Application/chrome.exe",
+    "msedge.exe",
+    "Application/msedge.exe",
+    "Microsoft/Edge/Application/msedge.exe",
+    "brave.exe",
+    "Application/brave.exe",
+    "BraveSoftware/Brave-Browser/Application/brave.exe",
+)
+
+_LINUX_CUSTOM_REL_PATHS: tuple[str, ...] = (
+    "google-chrome",
+    "google-chrome-stable",
+    "chromium",
+    "microsoft-edge",
+    "brave-browser",
+)
+
+_SPOTLIGHT_BUNDLE_IDS: tuple[tuple[str, str, str], ...] = (
+    ("chrome", "Google Chrome", "com.google.Chrome"),
+    ("edge", "Microsoft Edge", "com.microsoft.edgemac"),
+    ("brave", "Brave Browser", "com.brave.Browser"),
+)
+
+_SPOTLIGHT_CACHE_TTL_SECONDS = 60.0
+_SPOTLIGHT_CACHE: tuple[float, list[tuple[str, str, list[Path]]]] | None = None
+
+
+def _clean_raw_path(raw_path: str | Path | None) -> str:
+    if raw_path is None:
+        return ""
+    text = str(raw_path).strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in {"'", '"'}:
+        text = text[1:-1].strip()
+    return text
+
+
+def _resolve_macos_app_bundle(app_dir: Path) -> Path | None:
+    if not app_dir.is_dir():
+        return None
+    if app_dir.name in _MACOS_APP_BINARIES:
+        inner = app_dir / _MACOS_APP_BINARIES[app_dir.name]
         if _is_executable_file(inner):
             return inner
+    if app_dir.suffix.lower() == ".app":
+        info_plist = app_dir / "Contents" / "Info.plist"
+        if info_plist.is_file():
+            try:
+                data = plistlib.loads(info_plist.read_bytes())
+                cf_exec = data.get("CFBundleExecutable") if isinstance(data, dict) else None
+                if (
+                    isinstance(cf_exec, str)
+                    and cf_exec.strip()
+                    and "/" not in cf_exec
+                    and "\\" not in cf_exec
+                ):
+                    inner = app_dir / "Contents" / "MacOS" / cf_exec.strip()
+                    if _is_executable_file(inner):
+                        return inner
+            except Exception:
+                pass
     return None
+
+
+def _resolve_custom_executable(raw_path: str | Path) -> Path | None:
+    cleaned = _clean_raw_path(raw_path)
+    if not cleaned:
+        return None
+    candidate = Path(cleaned).expanduser()
+    if _is_executable_file(candidate):
+        return candidate
+    if candidate.is_dir():
+        bundle_exe = _resolve_macos_app_bundle(candidate)
+        if bundle_exe is not None:
+            return bundle_exe
+        for app_name in _MACOS_CUSTOM_APP_NAMES:
+            nested = _resolve_macos_app_bundle(candidate / app_name)
+            if nested is not None:
+                return nested
+        for rel in _WINDOWS_CUSTOM_REL_PATHS:
+            nested = candidate / rel
+            if _is_executable_file(nested):
+                return nested
+        for rel in _LINUX_CUSTOM_REL_PATHS:
+            nested = candidate / rel
+            if _is_executable_file(nested):
+                return nested
+    return None
+
+
+def _infer_custom_browser_name(executable: Path) -> str:
+    low = str(executable).lower()
+    if "msedge" in low or "microsoft edge" in low:
+        return "Microsoft Edge (自定义)"
+    if "brave" in low:
+        return "Brave Browser (自定义)"
+    if "chromium" in low:
+        return "Chromium (自定义)"
+    if "chrome" in low:
+        return "Google Chrome (自定义)"
+    return "自定义浏览器"
+
+
+def configured_browser_config_path(home_dir: Path | None = None) -> Path:
+    return (home_dir or default_home_dir()) / "browser_config.json"
+
+
+def clear_browser_discovery_cache() -> None:
+    global _SPOTLIGHT_CACHE
+    _SPOTLIGHT_CACHE = None
+
+
+def get_configured_browser_path(home_dir: Path | None = None) -> str | None:
+    cfg_path = configured_browser_config_path(home_dir)
+    if not cfg_path.is_file():
+        return None
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    raw = data.get("custom_browser_path")
+    cleaned = _clean_raw_path(raw if isinstance(raw, str) else None)
+    return cleaned or None
+
+
+def set_configured_browser_path(
+    raw_path: str | None,
+    *,
+    home_dir: Path | None = None,
+) -> BrowserInfo | None:
+    cfg_path = configured_browser_config_path(home_dir)
+    cleaned = _clean_raw_path(raw_path)
+    if not cleaned:
+        try:
+            cfg_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        clear_browser_discovery_cache()
+        return None
+    resolved = _resolve_custom_executable(cleaned)
+    if resolved is None:
+        raise ValueError(
+            "未在该路径找到可用的浏览器可执行文件，请选择 Chrome / Edge / Brave 的应用程序或安装目录"
+        )
+    payload = json.dumps({"custom_browser_path": str(resolved)}, ensure_ascii=False, indent=2) + "\n"
+    write_secure_file(cfg_path, payload, mode=0o600)
+    clear_browser_discovery_cache()
+    return BrowserInfo(
+        kind="custom",
+        name=_infer_custom_browser_name(resolved),
+        executable_path=str(resolved),
+        version=None,
+    )
+
+
+def _discover_windows_registry_browsers() -> list[tuple[str, str, list[Path]]]:
+    if os.name != "nt":
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+
+    targets = (
+        ("chrome", "Google Chrome", "chrome.exe"),
+        ("edge", "Microsoft Edge", "msedge.exe"),
+        ("brave", "Brave Browser", "brave.exe"),
+    )
+    results: list[tuple[str, str, list[Path]]] = []
+    for kind, name, exe_name in targets:
+        paths: list[Path] = []
+        subkey = rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe_name}"
+        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(hive, subkey) as key:
+                    value, _ = winreg.QueryValueEx(key, "")
+                    cleaned = _clean_raw_path(value)
+                    if cleaned:
+                        paths.append(Path(cleaned))
+            except OSError:
+                continue
+        if paths:
+            results.append((kind, name, paths))
+    return results
+
+
+def _discover_macos_spotlight_browsers() -> list[tuple[str, str, list[Path]]]:
+    global _SPOTLIGHT_CACHE
+    if sys.platform != "darwin":
+        return []
+    now = time.monotonic()
+    if _SPOTLIGHT_CACHE is not None and (now - _SPOTLIGHT_CACHE[0]) < _SPOTLIGHT_CACHE_TTL_SECONDS:
+        return _SPOTLIGHT_CACHE[1]
+
+    results: list[tuple[str, str, list[Path]]] = []
+    for kind, name, bundle_id in _SPOTLIGHT_BUNDLE_IDS:
+        paths: list[Path] = []
+        try:
+            proc = subprocess.run(
+                ["mdfind", f'kMDItemCFBundleIdentifier == "{bundle_id}"'],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+            )
+            if proc.returncode == 0:
+                for line in (proc.stdout or "").splitlines():
+                    raw = line.strip()
+                    if not raw:
+                        continue
+                    exe = _resolve_macos_app_bundle(Path(raw))
+                    if exe is not None:
+                        paths.append(exe)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if paths:
+            results.append((kind, name, paths))
+
+    _SPOTLIGHT_CACHE = (now, results)
+    return results
 
 
 def _probe_browser_version(executable: Path) -> str | None:
@@ -300,16 +525,28 @@ def detect_browsers(
     platform_name: str | None = None,
     candidates: list[tuple[str, str, list[Path]]] | None = None,
     probe_version: bool = False,
+    home_dir: Path | None = None,
 ) -> list[BrowserInfo]:
     """Detect available local Chromium browsers in strict priority order.
 
-    Priority: custom_path (or SAU_CHROME_PATH) -> Chrome -> Edge -> Brave.
+    Priority: custom_path (or SAU_CHROME_PATH, or saved browser_config.json) ->
+    Chrome -> Edge -> Brave (plus OS registry/Spotlight fallback for custom install dirs).
     Never downloads a browser.
     """
     results: list[BrowserInfo] = []
     seen_resolved: set[Path] = set()
 
-    effective_custom = custom_path if custom_path is not None else os.environ.get("SAU_CHROME_PATH")
+    if custom_path is not None:
+        effective_custom: str | Path | None = custom_path
+    else:
+        env_custom = os.environ.get("SAU_CHROME_PATH", "").strip()
+        if env_custom:
+            effective_custom = env_custom
+        elif candidates is None:
+            effective_custom = get_configured_browser_path(home_dir=home_dir)
+        else:
+            effective_custom = None
+
     if effective_custom:
         custom_exe = _resolve_custom_executable(effective_custom)
         if custom_exe is not None:
@@ -318,33 +555,45 @@ def detect_browsers(
             results.append(
                 BrowserInfo(
                     kind="custom",
-                    name="Custom Browser",
+                    name=_infer_custom_browser_name(custom_exe),
                     executable_path=str(custom_exe),
                     version=_probe_browser_version(custom_exe) if probe_version else None,
                 )
             )
 
+    norm_plat = (platform_name or platform.system()).lower()
     browser_candidates = (
         candidates
         if candidates is not None
-        else _default_candidates(platform_name or platform.system())
+        else _default_candidates(norm_plat)
     )
-    for kind, name, paths in browser_candidates:
-        for candidate in paths:
-            if not _is_executable_file(candidate):
-                continue
-            resolved = candidate.resolve()
-            if resolved in seen_resolved:
-                continue
-            seen_resolved.add(resolved)
-            results.append(
-                BrowserInfo(
-                    kind=kind,
-                    name=name,
-                    executable_path=str(candidate),
-                    version=_probe_browser_version(candidate) if probe_version else None,
+    if candidates is None and norm_plat == "windows":
+        browser_candidates = [*browser_candidates, *_discover_windows_registry_browsers()]
+
+    def _collect(entries: list[tuple[str, str, list[Path]]]) -> int:
+        added = 0
+        for kind, name, paths in entries:
+            for candidate in paths:
+                if not _is_executable_file(candidate):
+                    continue
+                resolved = candidate.resolve()
+                if resolved in seen_resolved:
+                    continue
+                seen_resolved.add(resolved)
+                results.append(
+                    BrowserInfo(
+                        kind=kind,
+                        name=name,
+                        executable_path=str(candidate),
+                        version=_probe_browser_version(candidate) if probe_version else None,
+                    )
                 )
-            )
+                added += 1
+        return added
+
+    standard_added = _collect(browser_candidates)
+    if candidates is None and norm_plat == "darwin" and standard_added == 0:
+        _collect(_discover_macos_spotlight_browsers())
 
     return results
 
@@ -481,6 +730,7 @@ def detect_preferred_browser(
     platform_name: str | None = None,
     candidates: list[tuple[str, str, list[Path]]] | None = None,
     probe_version: bool = False,
+    home_dir: Path | None = None,
 ) -> BrowserInfo | None:
     """Return the highest-priority detected browser, or None if none is installed."""
     detected = detect_browsers(
@@ -488,6 +738,7 @@ def detect_preferred_browser(
         platform_name=platform_name,
         candidates=candidates,
         probe_version=probe_version,
+        home_dir=home_dir,
     )
     return detected[0] if detected else None
 

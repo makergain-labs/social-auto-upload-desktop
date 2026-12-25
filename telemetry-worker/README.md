@@ -1,4 +1,4 @@
-# 撒豆自动投稿 · 透明遥测与 21 平台实时状态服务 (`sadou-telemetry`)
+# 撒豆自动投稿 · 透明遥测与 23 平台实时状态服务 (`sadou-telemetry`)
 
 本目录是 [撒豆自动投稿（Sadou）](https://github.com/makergain-labs/social-auto-upload-desktop) 公开状态页 **`https://sadou-status.makergain.com`** 的全部服务端源码，采用 MIT 协议开源。
 
@@ -8,7 +8,7 @@
 - **60 秒边缘缓存**：`GET /api/v1/status` 与 `GET /` 使用 `caches.default` 缓存 D1 查询结果 60 秒（返回 `X-Sadou-Cache: HIT|MISS`），保护 D1 读取额度。
 - **纯聚合计数**：投稿事件仅按 `UTC 小时 × 版本 × 平台 × 内容形态 × 系统架构` 累加计数；崩溃事件先经客户端脱敏、再经服务端二次脱敏后按指纹去重计数。
 - **双开关解耦**：
-  - 桌面端默认开启只读拉取 `GET /api/v1/status`（展示 21 平台社区健康度，不上传任何数据）。
+  - 桌面端默认开启只读拉取 `GET /api/v1/status`（展示 23 平台社区健康度，不上传任何数据）。
   - 桌面端默认**关闭**匿名上报（`POST /api/v1/events/*`），需用户主动开启（严格 Opt-in）。
 - **14 天自动清理**：每日 Cron 清理 14 天前的聚合行与异常摘要。
 
@@ -16,7 +16,7 @@
 
 | 方法与路径 | 说明 |
 | --- | --- |
-| `GET /` | 撒豆·平台气象台（21 平台动画天气页，无外部 CDN，自动跟随浅/深色主题） |
+| `GET /` | 撒豆·平台气象台（23 平台动画天气页，无外部 CDN，自动跟随浅/深色主题） |
 | `GET /health` | 健康检查与 D1 连通性探测 |
 | `GET /api/v1/status?window=24h\|7d\|14d` | 公开聚合状态 JSON（`24h` 按小时、`7d`/`14d` 按天历史，最多保留 14 天；`Cache-Control: public, max-age=60`） |
 | `POST /api/v1/events/publish` | 匿名上报单次非 Dry-Run 投稿终态（上限 4 KB） |

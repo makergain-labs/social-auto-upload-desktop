@@ -267,8 +267,8 @@ def test_open_storage_dir_endpoint(tmp_path: Path, monkeypatch: Any) -> None:
     settings = Settings(home_dir=tmp_path / "sau-open-dir")
     app = create_app(settings=settings, token="test-token-open-dir")
     launched: list[list[str]] = []
-    monkeypatch.setattr("sadou.app.subprocess.Popen", lambda args, **_: launched.append(list(args)))
-    monkeypatch.setattr("sadou.app.sys.platform", "darwin")
+    monkeypatch.setattr("sadou.routers.system.subprocess.Popen", lambda args, **_: launched.append(list(args)))
+    monkeypatch.setattr("sadou.routers.system.sys.platform", "darwin")
 
     headers = {"Authorization": "Bearer test-token-open-dir"}
     with TestClient(app, base_url="http://127.0.0.1:17865") as client:
@@ -296,8 +296,8 @@ def test_open_external_url_endpoint(tmp_path: Path, monkeypatch: Any) -> None:
     settings = Settings(home_dir=tmp_path / "sau-open-url")
     app = create_app(settings=settings, token="test-token-open-url")
     launched: list[list[str]] = []
-    monkeypatch.setattr("sadou.app.subprocess.Popen", lambda args, **_: launched.append(list(args)))
-    monkeypatch.setattr("sadou.app.sys.platform", "darwin")
+    monkeypatch.setattr("sadou.routers.system.subprocess.Popen", lambda args, **_: launched.append(list(args)))
+    monkeypatch.setattr("sadou.routers.system.sys.platform", "darwin")
 
     headers = {"Authorization": "Bearer test-token-open-url"}
     valid_url = "https://github.com/makergain-labs/social-auto-upload-desktop"
