@@ -27,6 +27,11 @@ import {
   X,
 } from "lucide-react";
 import { AddAccountDialog } from "@/components/AddAccountDialog";
+import {
+  OfficialApiGuideBody,
+  OfficialApiGuideTrigger,
+  tryExtractGoogleClientSecret,
+} from "@/components/OfficialApiGuide";
 import { AccountAvatar, PlatformIcon, getGroupColor } from "@/components/PlatformIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -48,6 +53,7 @@ import {
   isPlatformSelectable,
   matchesPlatformOrAccountSearch,
   mergeLoginSession,
+  PLATFORM_CATALOG,
   PLATFORM_LABELS,
   sauApi,
   type Account,
@@ -55,7 +61,9 @@ import {
   type LoginSessionInfo,
   type PlatformPolicyItem,
   type SystemLogEntry,
+  type ThreadsCredentialsStatus,
   type XCredentialsStatus,
+  type YouTubeCredentialsStatus,
 } from "@/lib/api";
 
 type WorkspaceTab = "accounts" | "groups";
@@ -446,6 +454,227 @@ export function AccountsView({
     }
   };
 
+  // YouTube Data API v3 modal
+  const [ytCredAccount, setYtCredAccount] = useState<Account | null>(null);
+  const [ytCredStatus, setYtCredStatus] = useState<YouTubeCredentialsStatus | null>(null);
+  const [ytClientSecretJson, setYtClientSecretJson] = useState("");
+  const [ytClientId, setYtClientId] = useState("");
+  const [ytClientSecret, setYtClientSecret] = useState("");
+  const [ytShowManualToken, setYtShowManualToken] = useState(false);
+  const [ytShowJsonInput, setYtShowJsonInput] = useState(false);
+  const [ytShowGuide, setYtShowGuide] = useState(false);
+  const [ytAccessToken, setYtAccessToken] = useState("");
+  const [ytRefreshToken, setYtRefreshToken] = useState("");
+  const [ytCopiedCallback, setYtCopiedCallback] = useState(false);
+  const [ytCredBusy, setYtCredBusy] = useState(false);
+  const [ytCredMessage, setYtCredMessage] = useState<string | null>(null);
+
+  const openYouTubeCredModal = async (acc: Account) => {
+    setYtCredAccount(acc);
+    setYtCredStatus(null);
+    setYtCredMessage(null);
+    setYtClientSecretJson("");
+    setYtClientId("");
+    setYtClientSecret("");
+    setYtShowManualToken(false);
+    setYtShowJsonInput(false);
+    setYtShowGuide(false);
+    setYtAccessToken("");
+    setYtRefreshToken("");
+    setYtCopiedCallback(false);
+    setOpenMenuId(null);
+    try {
+      const st = await sauApi.getYouTubeCredentials(acc.id);
+      setYtCredStatus(st);
+    } catch (err) {
+      setYtCredMessage(`读取授权状态失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleAuthorizeYouTube = async () => {
+    if (!ytCredAccount) return;
+    setYtCredBusy(true);
+    setYtCredMessage("正在打开浏览器，请在 Google 页面完成 YouTube 授权...");
+    try {
+      const res = await sauApi.authorizeYouTubeOAuth2(ytCredAccount.id, {
+        client_id: ytClientId.trim() || null,
+        client_secret: ytClientSecret.trim() || null,
+        client_secret_json: ytClientSecretJson.trim() || null,
+      });
+      setYtCredStatus(res);
+      setYtCredMessage(res.verify_message || (res.verified ? "YouTube Data API v3 授权成功" : "授权失败"));
+      setFeedbackTone(res.verified ? "success" : "error");
+      setFeedbackAccount(res.verified ? null : ytCredAccount);
+      setFeedback(`${ytCredAccount.display_name} YouTube API：${res.verify_message || "已更新"}`);
+      onRefresh();
+    } catch (err) {
+      setYtCredMessage(`授权失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setYtCredBusy(false);
+    }
+  };
+
+  const handleSaveYouTubeCreds = async () => {
+    if (!ytCredAccount) return;
+    setYtCredBusy(true);
+    setYtCredMessage(null);
+    try {
+      const res = await sauApi.saveYouTubeCredentials(ytCredAccount.id, {
+        client_id: ytClientId.trim() || null,
+        client_secret: ytClientSecret.trim() || null,
+        client_secret_json: ytClientSecretJson.trim() || null,
+        access_token: ytAccessToken.trim() || null,
+        refresh_token: ytRefreshToken.trim() || null,
+        verify_now: true,
+      });
+      setYtCredStatus(res);
+      setYtCredMessage(res.verify_message || (res.verified ? "YouTube API 验证通过" : "已保存，但验证未通过"));
+      setFeedbackTone(res.verified ? "success" : "error");
+      setFeedbackAccount(res.verified ? null : ytCredAccount);
+      setFeedback(`${ytCredAccount.display_name} YouTube API：${res.verify_message || "已更新"}`);
+      onRefresh();
+    } catch (err) {
+      setYtCredMessage(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setYtCredBusy(false);
+    }
+  };
+
+  const handleDeleteYouTubeCreds = async () => {
+    if (!ytCredAccount) return;
+    setYtCredBusy(true);
+    try {
+      const res = await sauApi.deleteYouTubeCredentials(ytCredAccount.id);
+      setYtCredStatus(res);
+      setYtCredMessage(
+        res.browser_configured
+          ? "已清除 YouTube API 凭据（仍保留原有浏览器登录态）"
+          : "已清除本机保存的 YouTube API 凭据",
+      );
+      onRefresh();
+    } catch (err) {
+      setYtCredMessage(`清除失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setYtCredBusy(false);
+    }
+  };
+
+  // Threads official API modal
+  const [thCredAccount, setThCredAccount] = useState<Account | null>(null);
+  const [thCredStatus, setThCredStatus] = useState<ThreadsCredentialsStatus | null>(null);
+  const [thAccessToken, setThAccessToken] = useState("");
+  const [thMediaBaseUrl, setThMediaBaseUrl] = useState("");
+  const [thShowOAuthExchange, setThShowOAuthExchange] = useState(false);
+  const [thShowGuide, setThShowGuide] = useState(false);
+  const [thAppId, setThAppId] = useState("");
+  const [thAppSecret, setThAppSecret] = useState("");
+  const [thRedirectUri, setThRedirectUri] = useState("");
+  const [thCode, setThCode] = useState("");
+  const [thCredBusy, setThCredBusy] = useState(false);
+  const [thCredMessage, setThCredMessage] = useState<string | null>(null);
+
+  const openThreadsCredModal = async (acc: Account) => {
+    setThCredAccount(acc);
+    setThCredStatus(null);
+    setThCredMessage(null);
+    setThAccessToken("");
+    setThMediaBaseUrl("");
+    setThShowOAuthExchange(false);
+    setThShowGuide(false);
+    setThAppId("");
+    setThAppSecret("");
+    setThRedirectUri("");
+    setThCode("");
+    setOpenMenuId(null);
+    try {
+      const st = await sauApi.getThreadsCredentials(acc.id);
+      setThCredStatus(st);
+      setThMediaBaseUrl(st.media_base_url || "");
+    } catch (err) {
+      setThCredMessage(`读取授权状态失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleSaveThreadsCreds = async () => {
+    if (!thCredAccount) return;
+    setThCredBusy(true);
+    setThCredMessage(null);
+    try {
+      const trimmedBase = thMediaBaseUrl.trim();
+      const res = await sauApi.saveThreadsCredentials(thCredAccount.id, {
+        app_id: thAppId.trim() || null,
+        app_secret: thAppSecret.trim() || null,
+        access_token: thAccessToken.trim() || null,
+        media_base_url: trimmedBase || null,
+        clear_media_base_url: !trimmedBase && Boolean(thCredStatus?.media_base_url),
+        verify_now: Boolean(thAccessToken.trim()),
+      });
+      setThCredStatus(res);
+      setThCredMessage(
+        res.verify_message ||
+          (res.verified === true
+            ? "Threads 官方 API 验证通过"
+            : thAccessToken.trim()
+              ? "已保存，但验证未通过"
+              : "已保存 Threads API 配置"),
+      );
+      if (thAccessToken.trim()) {
+        setFeedbackTone(res.verified ? "success" : "error");
+        setFeedbackAccount(res.verified ? null : thCredAccount);
+        setFeedback(`${thCredAccount.display_name} Threads API：${res.verify_message || "已更新"}`);
+      }
+      onRefresh();
+    } catch (err) {
+      setThCredMessage(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setThCredBusy(false);
+    }
+  };
+
+  const handleExchangeThreadsOAuth = async () => {
+    if (!thCredAccount) return;
+    setThCredBusy(true);
+    setThCredMessage("正在换取 60 天长期 Token...");
+    try {
+      const res = await sauApi.exchangeThreadsOAuth(thCredAccount.id, {
+        app_id: thAppId.trim() || null,
+        app_secret: thAppSecret.trim() || null,
+        redirect_uri: thRedirectUri.trim(),
+        code: thCode.trim(),
+        media_base_url: thMediaBaseUrl.trim() || null,
+      });
+      setThCredStatus(res);
+      setThCredMessage(res.verify_message || (res.verified ? "已换取并验证长期 Token" : "换取失败"));
+      setFeedbackTone(res.verified ? "success" : "error");
+      setFeedbackAccount(res.verified ? null : thCredAccount);
+      setFeedback(`${thCredAccount.display_name} Threads API：${res.verify_message || "已更新"}`);
+      onRefresh();
+    } catch (err) {
+      setThCredMessage(`换取失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setThCredBusy(false);
+    }
+  };
+
+  const handleDeleteThreadsCreds = async () => {
+    if (!thCredAccount) return;
+    setThCredBusy(true);
+    try {
+      const res = await sauApi.deleteThreadsCredentials(thCredAccount.id);
+      setThCredStatus(res);
+      setThCredMessage(
+        res.browser_configured
+          ? "已清除 Threads API 凭据（仍保留原有浏览器登录态）"
+          : "已清除本机保存的 Threads API 凭据",
+      );
+      onRefresh();
+    } catch (err) {
+      setThCredMessage(`清除失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setThCredBusy(false);
+    }
+  };
+
   // Edit single account's joined groups
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
@@ -477,9 +706,13 @@ export function AccountsView({
     return ordered;
   }, [accounts, policies]);
 
-  // Manage single group's member accounts
+  // Manage single group's accounts
   const [managingGroup, setManagingGroup] = useState<AccountGroup | null>(null);
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
+  const [manageAccountSearch, setManageAccountSearch] = useState("");
+  const [manageAccountPlatformFilter, setManageAccountPlatformFilter] = useState<string>("all");
+  const [addAccountDefaultGroupIds, setAddAccountDefaultGroupIds] = useState<string[]>([]);
+  const pendingManageGroupRef = useRef<{ group: AccountGroup; draftSelectedIds: string[] } | null>(null);
 
   // Confirm delete group modal
   const [deletingGroup, setDeletingGroup] = useState<AccountGroup | null>(null);
@@ -492,6 +725,93 @@ export function AccountsView({
   const openManageGroupMembers = (group: AccountGroup) => {
     setManagingGroup(group);
     setSelectedMemberIds(Array.from(new Set(group.account_ids ?? [])));
+    setManageAccountSearch("");
+    setManageAccountPlatformFilter("all");
+  };
+
+  const openAddAccountFromManageGroup = () => {
+    if (!managingGroup) return;
+    pendingManageGroupRef.current = {
+      group: managingGroup,
+      draftSelectedIds: Array.from(new Set(selectedMemberIds)),
+    };
+    setAddAccountDefaultGroupIds([managingGroup.id]);
+    setManagingGroup(null);
+    setShowAddAccount(true);
+  };
+
+  const platformCatalogOrder = useMemo(() => {
+    const map = new Map<string, number>();
+    PLATFORM_CATALOG.forEach((p, idx) => map.set(p.key, idx));
+    return map;
+  }, []);
+
+  const managePresentPlatforms = useMemo(() => {
+    const present = Array.from(new Set(accounts.map((a) => a.platform)));
+    return present.sort((a, b) => {
+      const ia = platformCatalogOrder.get(a) ?? Number.MAX_SAFE_INTEGER;
+      const ib = platformCatalogOrder.get(b) ?? Number.MAX_SAFE_INTEGER;
+      if (ia !== ib) return ia - ib;
+      return a.localeCompare(b);
+    });
+  }, [accounts, platformCatalogOrder]);
+
+  const manageFilteredAccounts = useMemo(() => {
+    const q = manageAccountSearch.trim();
+    return accounts.filter((acc) => {
+      if (manageAccountPlatformFilter !== "all" && acc.platform !== manageAccountPlatformFilter) {
+        return false;
+      }
+      if (q) {
+        const matched = matchesPlatformOrAccountSearch(q, {
+          platform: acc.platform,
+          accountName: `${acc.display_name} ${acc.platform_nickname ?? ""}`.trim(),
+          title: acc.notes ?? "",
+          id: acc.id,
+        });
+        if (!matched) return false;
+      }
+      return true;
+    });
+  }, [accounts, manageAccountPlatformFilter, manageAccountSearch]);
+
+  const manageGroupedByPlatform = useMemo(() => {
+    const map: Record<string, Account[]> = {};
+    for (const acc of manageFilteredAccounts) {
+      (map[acc.platform] ||= []).push(acc);
+    }
+    return map;
+  }, [manageFilteredAccounts]);
+
+  const toggleManageVisibleSelection = (select: boolean) => {
+    const eligible = manageFilteredAccounts.filter((acc) =>
+      isPlatformSelectable(acc.platform, policies),
+    );
+    if (eligible.length === 0) return;
+    setSelectedMemberIds((prev) => {
+      const next = new Set(prev);
+      eligible.forEach((acc) => {
+        if (select) next.add(acc.id);
+        else next.delete(acc.id);
+      });
+      return Array.from(next);
+    });
+  };
+
+  const toggleManagePlatformSection = (platformKey: string) => {
+    const eligible = (manageGroupedByPlatform[platformKey] ?? []).filter((acc) =>
+      isPlatformSelectable(acc.platform, policies),
+    );
+    if (eligible.length === 0) return;
+    setSelectedMemberIds((prev) => {
+      const prevSet = new Set(prev);
+      const allSelected = eligible.every((acc) => prevSet.has(acc.id));
+      eligible.forEach((acc) => {
+        if (allSelected) prevSet.delete(acc.id);
+        else prevSet.add(acc.id);
+      });
+      return Array.from(prevSet);
+    });
   };
 
   const openEditAccountInfo = (acc: Account) => {
@@ -712,7 +1032,7 @@ export function AccountsView({
       await sauApi.setGroupMembers(managingGroup.id, Array.from(new Set(selectedMemberIds)));
       setFeedbackTone("success");
       setFeedbackAccount(null);
-      setFeedback(`已更新分组「${managingGroup.name}」的成员`);
+      setFeedback(`已更新分组「${managingGroup.name}」的账号`);
       setManagingGroup(null);
       onRefresh();
     } catch (err) {
@@ -1055,18 +1375,23 @@ export function AccountsView({
 
                 const renderActionMenu = (acc: Account) => {
                   const isOpen = openMenuId === acc.id;
+                  const isChecking = busyAccountId === acc.id && acc.health_status === "ok";
                   return (
                     <div className="relative" data-account-menu>
                       <Button
                         variant="outline"
                         size="icon"
                         className="h-7 w-7"
-                        title="更多操作"
+                        title={isChecking ? "正在检查登录状态..." : "更多操作"}
                         aria-label={`更多操作 ${acc.display_name}`}
                         aria-expanded={isOpen}
                         onClick={() => setOpenMenuId(isOpen ? null : acc.id)}
                       >
-                        <MoreHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
+                        {isChecking ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                        ) : (
+                          <MoreHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
+                        )}
                       </Button>
                       <AnimatePresence>
                         {isOpen && (
@@ -1077,6 +1402,22 @@ export function AccountsView({
                             transition={{ duration: 0.12 }}
                             className="absolute right-0 z-30 mt-1.5 w-40 rounded-xl border border-border bg-card p-1 shadow-lg"
                           >
+                            {(acc.platform === "youtube" || acc.platform === "threads") && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (acc.platform === "youtube") {
+                                    void openYouTubeCredModal(acc);
+                                  } else {
+                                    void openThreadsCredModal(acc);
+                                  }
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+                              >
+                                <KeyRound className="h-3.5 w-3.5" />
+                                <span>API 授权（推荐）</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={openingBrowserId === acc.id || isActiveLoginStatus(effectiveSessions[acc.id]?.status)}
@@ -1167,6 +1508,53 @@ export function AccountsView({
                   );
                 };
 
+                const renderOpenBrowserButton = (acc: Account) => (
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-7 w-7"
+                    disabled={openingBrowserId === acc.id}
+                    title="以当前账号登录态进入平台创作后台查看或操作"
+                    aria-label={`进入 ${acc.display_name} 创作后台`}
+                    onClick={() => void handleOpenBrowser(acc)}
+                  >
+                    {openingBrowserId === acc.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                );
+
+                const renderAuthModePill = (acc: Account) => {
+                  if (acc.platform !== "youtube" && acc.platform !== "threads") return null;
+                  if (!acc.auth_mode) return null;
+                  const label =
+                    acc.auth_mode === "both"
+                      ? "API+浏览器"
+                      : acc.auth_mode === "api"
+                        ? "官方 API"
+                        : "浏览器";
+                  const cls =
+                    acc.auth_mode === "browser"
+                      ? "border-border bg-muted/60 text-muted-foreground"
+                      : "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300";
+                  return (
+                    <span
+                      className={`inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${cls}`}
+                      title={
+                        acc.auth_mode === "both"
+                          ? "已同时配置官方 API 与浏览器登录态，优先走官方 API"
+                          : acc.auth_mode === "api"
+                            ? "已接入官方 API（推荐）"
+                            : "当前使用浏览器登录态；可在「API 授权」升级至官方 API"
+                      }
+                    >
+                      {label}
+                    </span>
+                  );
+                };
+
                 const renderPrimaryButton = (acc: Account) => {
                   if (acc.platform === "x") {
                     return (
@@ -1182,41 +1570,25 @@ export function AccountsView({
                       </Button>
                     );
                   }
+                  if ((acc.platform === "youtube" || acc.platform === "threads") && !acc.api_configured) {
+                    const isApiOpen = acc.platform === "youtube" ? openYouTubeCredModal : openThreadsCredModal;
+                    if (acc.health_status === "ok") {
+                      return (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-7 gap-1 px-2 text-[11px]"
+                          title="升级为官方 API 接入（推荐）"
+                          onClick={() => void isApiOpen(acc)}
+                        >
+                          <KeyRound className="h-3 w-3" />
+                          API 授权
+                        </Button>
+                      );
+                    }
+                  }
                   if (acc.health_status === "ok") {
-                    const isBusy = busyAccountId === acc.id;
-                    return (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 gap-1 px-2 text-[11px]"
-                        disabled={isBusy}
-                        onClick={async () => {
-                          setBusyAccountId(acc.id);
-                          try {
-                            const res = await sauApi.checkAccount(acc.id, true);
-                            setFeedbackTone(res.ok ? "success" : "error");
-                            setFeedback(`${acc.display_name} 登录状态：${res.message}`);
-                            setFeedbackAccount(res.ok ? null : acc);
-                            onRefresh();
-                          } catch (err) {
-                            setFeedbackTone("error");
-                            setFeedback(
-                              `${acc.display_name} 登录状态检测失败：${err instanceof Error ? err.message : String(err)}`,
-                            );
-                            setFeedbackAccount(acc);
-                          } finally {
-                            setBusyAccountId((curr) => (curr === acc.id ? null : curr));
-                          }
-                        }}
-                      >
-                        {isBusy ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <ShieldCheck className="h-3 w-3" />
-                        )}
-                        {isBusy ? "检测中..." : "检测"}
-                      </Button>
-                    );
+                    return null;
                   }
                   const activeSess = effectiveSessions[acc.id];
                   if (activeSess && isActiveLoginStatus(activeSess.status)) {
@@ -1637,28 +2009,29 @@ export function AccountsView({
                                 </button>
                               </div>
 
-                              <div className="flex items-center">
+                              <div className="flex flex-wrap items-center gap-1">
                                 <StatusPill status={acc.health_status} />
+                                {renderAuthModePill(acc)}
                               </div>
 
                               <div className="flex shrink-0 items-center justify-end gap-1">
-                                {!isLoggingIn && (
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    className="h-7 gap-1 px-2 text-[11px]"
-                                    disabled={openingBrowserId === acc.id}
-                                    title="以当前账号登录态进入平台创作后台查看或操作"
-                                    onClick={() => void handleOpenBrowser(acc)}
-                                  >
-                                    {openingBrowserId === acc.id ? (
-                                      <Loader2 className="h-3 w-3 animate-spin" />
-                                    ) : (
-                                      <ExternalLink className="h-3 w-3" />
-                                    )}
-                                    进后台
-                                  </Button>
-                                )}
+                                {!isLoggingIn &&
+                                  (acc.platform === "youtube" || acc.platform === "threads") &&
+                                  acc.health_status !== "ok" && (
+                                    <Button
+                                      size="sm"
+                                      className="h-7 gap-1 px-2 text-[11px]"
+                                      onClick={() =>
+                                        void (acc.platform === "youtube"
+                                          ? openYouTubeCredModal(acc)
+                                          : openThreadsCredModal(acc))
+                                      }
+                                    >
+                                      <KeyRound className="h-3 w-3" />
+                                      API 授权
+                                    </Button>
+                                  )}
+                                {!isLoggingIn && renderOpenBrowserButton(acc)}
                                 {renderPrimaryButton(acc)}
                                 {renderActionMenu(acc)}
                               </div>
@@ -1755,7 +2128,7 @@ export function AccountsView({
                                         type="button"
                                         onClick={() => openEditAccountGroups(acc)}
                                         title={`调整分组（${allGroupNames}）`}
-                                        className="inline-flex max-w-[104px] items-center gap-1 rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground transition-colors hover:border-foreground/25"
+                                        className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground transition-colors hover:border-foreground/25"
                                       >
                                         <span
                                           className="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -1788,40 +2161,24 @@ export function AccountsView({
                                 </div>
 
                                 <div className="flex shrink-0 items-center gap-1">
+                                  {renderAuthModePill(acc)}
                                   {!isLoggingIn &&
-                                    (acc.health_status === "ok" ? (
+                                    (acc.platform === "youtube" || acc.platform === "threads") &&
+                                    acc.health_status !== "ok" && (
                                       <Button
-                                        variant="outline"
                                         size="sm"
                                         className="h-7 gap-1 px-2 text-[11px]"
-                                        disabled={openingBrowserId === acc.id}
-                                        title="以当前账号登录态进入平台创作后台查看或操作"
-                                        onClick={() => void handleOpenBrowser(acc)}
+                                        onClick={() =>
+                                          void (acc.platform === "youtube"
+                                            ? openYouTubeCredModal(acc)
+                                            : openThreadsCredModal(acc))
+                                        }
                                       >
-                                        {openingBrowserId === acc.id ? (
-                                          <Loader2 className="h-3 w-3 animate-spin" />
-                                        ) : (
-                                          <ExternalLink className="h-3 w-3" />
-                                        )}
-                                        进后台
+                                        <KeyRound className="h-3 w-3" />
+                                        API
                                       </Button>
-                                    ) : (
-                                      <Button
-                                        variant="outline"
-                                        size="icon"
-                                        className="h-7 w-7"
-                                        disabled={openingBrowserId === acc.id}
-                                        title="进入创作后台"
-                                        aria-label={`进入 ${acc.display_name} 创作后台`}
-                                        onClick={() => void handleOpenBrowser(acc)}
-                                      >
-                                        {openingBrowserId === acc.id ? (
-                                          <Loader2 className="h-3 w-3 animate-spin" />
-                                        ) : (
-                                          <ExternalLink className="h-3 w-3" />
-                                        )}
-                                      </Button>
-                                    ))}
+                                    )}
+                                  {!isLoggingIn && renderOpenBrowserButton(acc)}
                                   {renderPrimaryButton(acc)}
                                   {renderActionMenu(acc)}
                                 </div>
@@ -1962,7 +2319,7 @@ export function AccountsView({
                               onClick={() => openManageGroupMembers(group)}
                             >
                               <UserPlus className="h-3.5 w-3.5" />
-                              管理成员
+                              管理账号
                             </Button>
                             <Button
                               variant="ghost"
@@ -1979,7 +2336,7 @@ export function AccountsView({
                         <CardContent className="px-4 pb-4 pt-0">
                           {members.length === 0 ? (
                             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-surface-subtle/40 px-3 py-2.5 text-xs text-muted-foreground">
-                              <span>这个分组还没有成员账号。</span>
+                              <span>这个分组还没有账号。</span>
                               <button
                                 type="button"
                                 onClick={() => openManageGroupMembers(group)}
@@ -2044,11 +2401,28 @@ export function AccountsView({
       {/* Dialog: Add Account */}
       <AddAccountDialog
         open={showAddAccount}
-        onClose={() => setShowAddAccount(false)}
+        defaultGroupIds={addAccountDefaultGroupIds}
+        onClose={() => {
+          setShowAddAccount(false);
+          setAddAccountDefaultGroupIds([]);
+          const pending = pendingManageGroupRef.current;
+          if (pending) {
+            pendingManageGroupRef.current = null;
+            const latestGroup = groups.find((g) => g.id === pending.group.id) ?? pending.group;
+            setManagingGroup(latestGroup);
+            setSelectedMemberIds(Array.from(new Set(pending.draftSelectedIds)));
+          }
+        }}
         groups={groups}
         policies={policies}
         onLoginSessionUpdate={applySession}
         onCreated={(created, loginMessage, loginOk) => {
+          if (pendingManageGroupRef.current && isPlatformSelectable(created.platform, policies)) {
+            const draft = pendingManageGroupRef.current.draftSelectedIds;
+            if (!draft.includes(created.id)) {
+              pendingManageGroupRef.current.draftSelectedIds = [...draft, created.id];
+            }
+          }
           if (loginOk === false) {
             setFeedbackTone("error");
             setFeedbackAccount(created);
@@ -2328,86 +2702,230 @@ export function AccountsView({
         </form>
       </Dialog>
 
-      {/* Dialog: Manage Group Members */}
+      {/* Dialog: Manage Group Accounts */}
       <Dialog
         open={managingGroup !== null}
         onClose={() => setManagingGroup(null)}
-        title={managingGroup ? `管理「${managingGroup.name}」成员` : "管理成员"}
-        description="勾选要纳入此分组的账号；系统自动去重，同一账号不会重复出现。"
+        title={managingGroup ? `管理「${managingGroup.name}」账号` : "管理账号"}
+        description="按平台分区多列浏览并勾选要纳入此分组的账号；也可直接添加并登录新账号。"
+        maxWidthClass="max-w-4xl"
       >
         <div className="space-y-3">
-          {accounts.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-border px-3 py-5 text-center text-xs text-muted-foreground">
-              还没有创作者账号，请先切换到「我的账号」添加。
-            </p>
-          ) : (
-            <div className="max-h-64 space-y-1.5 overflow-y-auto">
-              {accounts.map((acc) => {
-                const selectable = isPlatformSelectable(acc.platform, policies);
-                const checked = selectable && selectedMemberIds.includes(acc.id);
-                const disabledReason = !selectable
-                  ? getPlatformDisabledReason(acc.platform, policies)
-                  : undefined;
-                return (
-                  <button
-                    key={acc.id}
+          {/* Toolbar */}
+          <div className="space-y-2 border-b border-border/70 pb-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={manageAccountSearch}
+                  onChange={(e) => setManageAccountSearch(e.target.value)}
+                  placeholder="搜索账号名、平台或备注..."
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+              {manageFilteredAccounts.length > 0 && (
+                <>
+                  <Button
                     type="button"
-                    disabled={!selectable}
-                    aria-disabled={!selectable}
-                    title={disabledReason}
-                    onClick={() => {
-                      if (selectable) setSelectedMemberIds((prev) => toggleId(prev, acc.id));
-                    }}
-                    className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
-                      !selectable
-                        ? "cursor-not-allowed border-dashed border-border/70 bg-muted/40 text-muted-foreground opacity-55"
-                        : checked
-                          ? "border-primary bg-primary/5 text-foreground"
-                          : "border-border hover:border-foreground/25"
-                    }`}
+                    variant="outline"
+                    size="sm"
+                    className="h-8 text-xs"
+                    onClick={() => toggleManageVisibleSelection(true)}
                   >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <AccountAvatar
-                        account={acc}
-                        size="sm"
-                        showPlatformBadge={false}
-                        showStatusDot
-                      />
-                      <span className="truncate font-medium">{acc.display_name}</span>
-                      <Badge variant="outline" className="shrink-0 gap-1">
-                        <PlatformIcon platform={acc.platform} size="xs" />
-                        <span>{PLATFORM_LABELS[acc.platform] ?? acc.platform}</span>
-                      </Badge>
-                      {!selectable && (
-                        <Badge variant="warning" className="shrink-0 px-1.5 py-0 text-[10px]">
-                          不可选
-                        </Badge>
-                      )}
-                    </div>
-                    <span
-                      className={`flex h-4 w-4 items-center justify-center rounded border ${
-                        checked
+                    全选当前
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={() => toggleManageVisibleSelection(false)}
+                  >
+                    取消当前
+                  </Button>
+                </>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={openAddAccountFromManageGroup}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                添加账号
+              </Button>
+            </div>
+
+            {managePresentPlatforms.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setManageAccountPlatformFilter("all")}
+                  className={cn(
+                    "shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                    manageAccountPlatformFilter === "all"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-foreground hover:border-foreground/30",
+                  )}
+                >
+                  全部平台 ({accounts.length})
+                </button>
+                {managePresentPlatforms.map((pk) => {
+                  const cnt = accounts.filter((a) => a.platform === pk).length;
+                  const active = manageAccountPlatformFilter === pk;
+                  return (
+                    <button
+                      key={pk}
+                      type="button"
+                      onClick={() => setManageAccountPlatformFilter(pk)}
+                      className={cn(
+                        "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                        active
                           ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-background"
-                      }`}
+                          : "border-border bg-card text-foreground hover:border-foreground/30",
+                      )}
                     >
-                      {checked && <Check className="h-3 w-3" />}
-                    </span>
-                  </button>
-                );
-              })}
+                      <PlatformIcon platform={pk} size="xs" />
+                      <span>{PLATFORM_LABELS[pk] ?? pk}</span>
+                      <span className={active ? "opacity-85" : "text-muted-foreground"}>{cnt}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {accounts.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border px-4 py-10 text-center">
+              <p className="text-xs text-muted-foreground">还没有创作者账号，先添加并登录第一个账号。</p>
+              <Button
+                type="button"
+                size="sm"
+                className="gap-1.5"
+                onClick={openAddAccountFromManageGroup}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                添加账号
+              </Button>
+            </div>
+          ) : manageFilteredAccounts.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-border px-4 py-10 text-center text-xs text-muted-foreground">
+              没有符合条件的账号，试试清空搜索词或切换平台筛选。
+            </div>
+          ) : (
+            <div className="max-h-[58vh] space-y-4 overflow-y-auto overscroll-contain pr-1">
+              {managePresentPlatforms
+                .filter((pk) => (manageGroupedByPlatform[pk]?.length ?? 0) > 0)
+                .map((pk) => {
+                  const list = manageGroupedByPlatform[pk];
+                  const eligible = list.filter((acc) => isPlatformSelectable(acc.platform, policies));
+                  const selCnt = eligible.filter((acc) => selectedMemberIds.includes(acc.id)).length;
+                  const allSelected = eligible.length > 0 && selCnt === eligible.length;
+                  return (
+                    <section key={pk} className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                          <PlatformIcon platform={pk} size="xs" />
+                          <span>{PLATFORM_LABELS[pk] ?? pk}</span>
+                          <span className="font-normal tabular-nums text-muted-foreground">
+                            {selCnt}/{list.length}
+                          </span>
+                        </div>
+                        {eligible.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => toggleManagePlatformSection(pk)}
+                            className="rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
+                          >
+                            {allSelected ? "取消本平台" : "全选本平台"}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {list.map((acc) => {
+                          const selectable = isPlatformSelectable(acc.platform, policies);
+                          const checked = selectable && selectedMemberIds.includes(acc.id);
+                          const disabledReason = !selectable
+                            ? getPlatformDisabledReason(acc.platform, policies)
+                            : undefined;
+                          const displayName = getAccountDisplayName(acc);
+                          return (
+                            <button
+                              key={acc.id}
+                              type="button"
+                              disabled={!selectable}
+                              aria-disabled={!selectable}
+                              aria-pressed={checked}
+                              title={disabledReason || displayName}
+                              onClick={() => {
+                                if (selectable) setSelectedMemberIds((prev) => toggleId(prev, acc.id));
+                              }}
+                              className={cn(
+                                "flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
+                                !selectable
+                                  ? "cursor-not-allowed border-dashed border-border/70 bg-muted/40 text-muted-foreground opacity-55"
+                                  : checked
+                                    ? "border-primary bg-primary/[0.06] text-foreground ring-1 ring-primary/25"
+                                    : "border-border bg-card text-foreground hover:border-foreground/25 hover:bg-surface-subtle/60",
+                              )}
+                            >
+                              <AccountAvatar
+                                account={acc}
+                                size="sm"
+                                showPlatformBadge={false}
+                                showStatusDot
+                              />
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="truncate font-medium text-foreground">
+                                    {displayName}
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      "flex h-4 w-4 shrink-0 items-center justify-center rounded border",
+                                      checked
+                                        ? "border-primary bg-primary text-primary-foreground"
+                                        : "border-border bg-background",
+                                    )}
+                                  >
+                                    {checked && <Check className="h-3 w-3" />}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center justify-between gap-1">
+                                  <span className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+                                    <PlatformIcon platform={acc.platform} size="xs" />
+                                    <span className="truncate">{PLATFORM_LABELS[acc.platform] ?? acc.platform}</span>
+                                  </span>
+                                  {!selectable ? (
+                                    <Badge variant="warning" className="shrink-0 px-1.5 py-0 text-[10px]">
+                                      不可选
+                                    </Badge>
+                                  ) : (
+                                    <StatusPill status={acc.health_status} />
+                                  )}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  );
+                })}
             </div>
           )}
-          <div className="flex items-center justify-between pt-2">
-            <span className="text-[11px] text-muted-foreground">
-              已选 {selectedMemberIds.length} 个账号
+
+          <div className="flex items-center justify-between border-t border-border/70 pt-3">
+            <span className="text-[11px] tabular-nums text-muted-foreground">
+              已选 {selectedMemberIds.length} / 共 {accounts.length} 个账号
             </span>
             <div className="flex gap-2">
               <Button type="button" variant="outline" onClick={() => setManagingGroup(null)}>
                 取消
               </Button>
               <Button type="button" onClick={handleSaveGroupMembers}>
-                保存成员
+                保存账号
               </Button>
             </div>
           </div>
@@ -2553,6 +3071,263 @@ export function AccountsView({
               >
                 {xCredBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
                 {xCredBusy ? "等待授权..." : "浏览器一键授权"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Dialog: YouTube Data API v3 */}
+      <Dialog
+        open={ytCredAccount !== null}
+        onClose={() => setYtCredAccount(null)}
+        title={ytCredAccount ? `「${ytCredAccount.display_name}」YouTube API 授权` : "YouTube API 授权"}
+        description="凭据仅存本机 0600 文件，原有浏览器登录仍保留。"
+        maxWidthClass="max-w-lg"
+      >
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-subtle/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+            <div className="min-w-0 truncate">
+              <span className="font-medium text-foreground">
+                {ytCredStatus?.configured ? "已接入 API" : "未接入 API"}
+              </span>
+              {ytCredStatus?.browser_configured ? " · 已保留浏览器" : ""}
+              {ytCredStatus?.channel_title ? ` · ${ytCredStatus.channel_title}` : ""}
+              {ytCredStatus?.has_refresh_token ? " · 自动续期" : ""}
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                title={`复制 Web 应用回调地址：${ytCredStatus?.callback_uri || "http://127.0.0.1:8788/callback"}`}
+                onClick={() => {
+                  void navigator.clipboard?.writeText(ytCredStatus?.callback_uri || "http://127.0.0.1:8788/callback");
+                  setYtCopiedCallback(true);
+                  window.setTimeout(() => setYtCopiedCallback(false), 1500);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+              >
+                {ytCopiedCallback ? "已复制回调" : "回调地址"}
+              </button>
+              <OfficialApiGuideTrigger open={ytShowGuide} onToggle={() => setYtShowGuide((v) => !v)} />
+            </div>
+          </div>
+          {ytShowGuide && <OfficialApiGuideBody platform="youtube" />}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Input
+              className="h-8 text-xs"
+              value={ytClientId}
+              onChange={(e) => {
+                const val = e.target.value;
+                const parsed = tryExtractGoogleClientSecret(val);
+                if (parsed) {
+                  setYtClientId(parsed.clientId);
+                  if (parsed.clientSecret) setYtClientSecret(parsed.clientSecret);
+                  setYtClientSecretJson(val);
+                  return;
+                }
+                setYtClientId(val);
+              }}
+              placeholder="Client ID（或直接粘贴 JSON）"
+            />
+            <Input
+              className="h-8 text-xs"
+              type="password"
+              value={ytClientSecret}
+              onChange={(e) => setYtClientSecret(e.target.value)}
+              placeholder="Client Secret（留空沿用已存值）"
+            />
+          </div>
+          {ytShowJsonInput && (
+            <textarea
+              value={ytClientSecretJson}
+              onChange={(e) => {
+                const val = e.target.value;
+                setYtClientSecretJson(val);
+                const parsed = tryExtractGoogleClientSecret(val);
+                if (parsed) {
+                  setYtClientId(parsed.clientId);
+                  if (parsed.clientSecret) setYtClientSecret(parsed.clientSecret);
+                }
+              }}
+              rows={2}
+              placeholder="粘贴 Google Cloud 下载的 client_secret_*.json"
+              className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground/70 focus:outline-none focus:ring-1 focus:ring-primary"
+            />
+          )}
+          {ytShowManualToken && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Input
+                className="h-8 text-xs"
+                type="password"
+                value={ytAccessToken}
+                onChange={(e) => setYtAccessToken(e.target.value)}
+                placeholder="Access Token（选填）"
+              />
+              <Input
+                className="h-8 text-xs"
+                type="password"
+                value={ytRefreshToken}
+                onChange={(e) => setYtRefreshToken(e.target.value)}
+                placeholder="Refresh Token（自动续期）"
+              />
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <span>免费 · 支持定时与断点续传</span>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => setYtShowJsonInput((v) => !v)} className="hover:text-foreground">
+                {ytShowJsonInput ? "收起 JSON" : "粘贴 JSON"}
+              </button>
+              <span className="text-border">·</span>
+              <button type="button" onClick={() => setYtShowManualToken((v) => !v)} className="hover:text-foreground">
+                {ytShowManualToken ? "收起 Token" : "手动 Token"}
+              </button>
+            </div>
+          </div>
+          {ytCredMessage && (
+            <div className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs text-foreground">
+              {ytCredMessage}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            {ytCredStatus?.configured ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={ytCredBusy}
+                onClick={() => void handleDeleteYouTubeCreds()}
+              >
+                清除 API 凭据
+              </Button>
+            ) : (
+              <span />
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="ghost" disabled={ytCredBusy} onClick={() => setYtCredAccount(null)}>
+                关闭
+              </Button>
+              {ytShowManualToken && (
+                <Button type="button" variant="outline" disabled={ytCredBusy} onClick={() => void handleSaveYouTubeCreds()}>
+                  保存并验证
+                </Button>
+              )}
+              <Button type="button" disabled={ytCredBusy} onClick={() => void handleAuthorizeYouTube()}>
+                {ytCredBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
+                {ytCredBusy ? "等待授权..." : "浏览器一键授权"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Dialog: Threads Official API */}
+      <Dialog
+        open={thCredAccount !== null}
+        onClose={() => setThCredAccount(null)}
+        title={thCredAccount ? `「${thCredAccount.display_name}」Threads API 授权` : "Threads API 授权"}
+        description="凭据仅存本机 0600 文件，原有浏览器登录仍保留。"
+        maxWidthClass="max-w-lg"
+      >
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-subtle/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+            <div className="min-w-0 truncate">
+              <span className="font-medium text-foreground">
+                {thCredStatus?.configured ? "已接入 API" : "未接入 API"}
+              </span>
+              {thCredStatus?.browser_configured ? " · 已保留浏览器" : ""}
+              {thCredStatus?.username ? ` · @${thCredStatus.username}` : ""}
+              {thCredStatus?.media_base_url ? " · 已设前缀" : ""}
+            </div>
+            <OfficialApiGuideTrigger open={thShowGuide} onToggle={() => setThShowGuide((v) => !v)} />
+          </div>
+          {thShowGuide && <OfficialApiGuideBody platform="threads" />}
+          <div className="grid gap-2 sm:grid-cols-[1.3fr_1fr]">
+            <Input
+              className="h-8 text-xs"
+              type="password"
+              value={thAccessToken}
+              onChange={(e) => setThAccessToken(e.target.value)}
+              placeholder="User Access Token（留空沿用）"
+            />
+            <Input
+              className="h-8 text-xs"
+              value={thMediaBaseUrl}
+              onChange={(e) => setThMediaBaseUrl(e.target.value)}
+              placeholder="公网媒体前缀（选填）"
+            />
+          </div>
+          {thShowOAuthExchange && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Input
+                className="h-8 text-xs"
+                value={thAppId}
+                onChange={(e) => setThAppId(e.target.value)}
+                placeholder="Threads App ID"
+              />
+              <Input
+                className="h-8 text-xs"
+                type="password"
+                value={thAppSecret}
+                onChange={(e) => setThAppSecret(e.target.value)}
+                placeholder="Threads App Secret"
+              />
+              <Input
+                className="h-8 text-xs"
+                value={thRedirectUri}
+                onChange={(e) => setThRedirectUri(e.target.value)}
+                placeholder="HTTPS Redirect URI"
+              />
+              <Input
+                className="h-8 text-xs"
+                value={thCode}
+                onChange={(e) => setThCode(e.target.value)}
+                placeholder="回调 code 参数"
+              />
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <span>本地视频未配前缀时自动回退浏览器</span>
+            <button type="button" onClick={() => setThShowOAuthExchange((v) => !v)} className="hover:text-foreground">
+              {thShowOAuthExchange ? "收起 OAuth 换取" : "OAuth 换取 Token ▾"}
+            </button>
+          </div>
+          {thCredMessage && (
+            <div className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs text-foreground">
+              {thCredMessage}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            {thCredStatus?.configured ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={thCredBusy}
+                onClick={() => void handleDeleteThreadsCreds()}
+              >
+                清除 API 凭据
+              </Button>
+            ) : (
+              <span />
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="ghost" disabled={thCredBusy} onClick={() => setThCredAccount(null)}>
+                关闭
+              </Button>
+              {thShowOAuthExchange && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={thCredBusy || !thCode.trim() || !thRedirectUri.trim()}
+                  onClick={() => void handleExchangeThreadsOAuth()}
+                >
+                  换取长期 Token
+                </Button>
+              )}
+              <Button type="button" disabled={thCredBusy} onClick={() => void handleSaveThreadsCreds()}>
+                {thCredBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
+                {thCredBusy ? "验证中..." : thAccessToken.trim() ? "保存并验证" : "保存配置"}
               </Button>
             </div>
           </div>

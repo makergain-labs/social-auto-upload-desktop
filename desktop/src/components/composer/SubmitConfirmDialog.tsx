@@ -203,6 +203,16 @@ export function SubmitConfirmDialog({
                             {item.effective_tags.length} 个标签
                           </span>
                         )}
+                        {item.skipped_tags && item.skipped_tags.length > 0 && (
+                          <span
+                            className="text-[10px] text-amber-600 dark:text-amber-400"
+                            title={item.skipped_tags
+                              .map((s) => `#${s.tag}（${s.detail || s.reason}）`)
+                              .join("、")}
+                          >
+                            （已自动跳过 {item.skipped_tags.length} 个）
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="px-3 py-2.5 align-top">

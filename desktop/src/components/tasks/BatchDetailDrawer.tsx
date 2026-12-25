@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Bell,
@@ -14,6 +13,7 @@ import {
   ExternalLink,
   FileText,
   Film,
+  Headphones,
   FolderOpen,
   Images,
   Loader2,
@@ -22,7 +22,6 @@ import {
   QrCode,
   RefreshCw,
   Send,
-  ShieldCheck,
   Sparkles,
   Trash2,
   X,
@@ -30,6 +29,7 @@ import {
 import { AccountIdentity } from "@/components/PlatformIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { FailureSnapshotPanel } from "@/components/tasks/FailureSnapshotPanel";
 import { formatLogMessage, stripAnsi } from "@/lib/logFormat";
 import {
   CONTENT_TYPE_LABELS,
@@ -65,6 +65,7 @@ export type DrawerFilterTab = "all" | "attention" | "running" | "success";
 function contentIcon(ct: ContentType) {
   if (ct === "image_note") return Images;
   if (ct === "article") return FileText;
+  if (ct === "audio") return Headphones;
   return Film;
 }
 
@@ -140,11 +141,11 @@ export function BatchDetailDrawer({
   onRetryJob,
   onReportTelemetry,
   onOpenAccountBackend,
-  onOpenResolve,
+  onOpenResolve: _onOpenResolve,
   onPauseJob,
   onResumeJob,
   onCancelJob,
-  onVerifyJob,
+  onVerifyJob: _onVerifyJob,
   onOpenMarkDraft,
   onOpenDeleteWork,
   onDismissJobAttention,
@@ -187,11 +188,11 @@ export function BatchDetailDrawer({
   onRetryJob: (job: PublishJob, options?: { switch_to_immediate?: boolean }) => void;
   onReportTelemetry: (job: PublishJob) => void;
   onOpenAccountBackend: (job: PublishJob, targetUrl?: string) => void;
-  onOpenResolve: (job: PublishJob) => void;
+  onOpenResolve?: (job: PublishJob) => void;
   onPauseJob: (job: PublishJob) => void;
   onResumeJob: (job: PublishJob) => void;
   onCancelJob: (job: PublishJob) => void;
-  onVerifyJob: (job: PublishJob) => void;
+  onVerifyJob?: (job: PublishJob) => void;
   onOpenMarkDraft: (job: PublishJob) => void;
   onOpenDeleteWork: (job: PublishJob) => void;
   onDismissJobAttention?: (job: PublishJob) => void;
@@ -362,7 +363,9 @@ export function BatchDetailDrawer({
                         ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
                         : ct === "article"
                           ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                          : "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20";
+                          : ct === "audio"
+                            ? "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20"
+                            : "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20";
                     return (
                       <div
                         className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${iconTone}`}
@@ -585,7 +588,10 @@ export function BatchDetailDrawer({
                           !Boolean(job.payload?.draft_publish_uncertain) &&
                           !Boolean(job.payload?.draft_publishing_in_progress);
                         const hasPrimaryBackendBtn =
-                          hasAccount && (job.status === "unknown" || isPendingDraftPublish);
+                          hasAccount &&
+                          (job.status === "unknown" ||
+                            (job.status === "success" && !isJobDryRun(job)) ||
+                            isPendingDraftPublish);
                         const activeRow = selectedJob?.id === job.id;
                         const isQueuedSched =
                           job.status === "queued" &&
@@ -836,14 +842,6 @@ export function BatchDetailDrawer({
                                         </a>
                                       )
                                     )}
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => onOpenResolve(job)}
-                                    >
-                                      <AlertTriangle className="h-3.5 w-3.5" />
-                                      去核对
-                                    </Button>
                                   </>
                                 )}
                                 {job.status === "queued" && !isJobDryRun(job) && (
@@ -882,28 +880,35 @@ export function BatchDetailDrawer({
                                   )}
                                 {job.status === "success" && !isJobDryRun(job) && (
                                   <>
-                                    {job.work_url && (
-                                      <a
-                                        href={job.work_url}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted"
-                                      >
-                                        查看作品
-                                        <ExternalLink className="h-3 w-3" />
-                                      </a>
-                                    )}
-                                    {policies?.[job.platform]?.supports_verify && (
-                                      <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        disabled={actionBusy}
-                                        onClick={() => onVerifyJob(job)}
-                                      >
-                                        <ShieldCheck className="h-3.5 w-3.5" />
-                                        线上核验
-                                      </Button>
-                                    )}
+                                    {!isPendingDraftPublish &&
+                                      (hasAccount ? (
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          disabled={openingBrowserJobId === job.id}
+                                          title="以当前账号登录态打开平台创作后台"
+                                          onClick={() => onOpenAccountBackend(job)}
+                                        >
+                                          打开后台
+                                          {openingBrowserJobId === job.id ? (
+                                            <Loader2 className="h-3 w-3 animate-spin" />
+                                          ) : (
+                                            <ExternalLink className="h-3 w-3" />
+                                          )}
+                                        </Button>
+                                      ) : (
+                                        creatorUrl && (
+                                          <a
+                                            href={creatorUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted"
+                                          >
+                                            打开后台
+                                            <ExternalLink className="h-3 w-3" />
+                                          </a>
+                                        )
+                                      ))}
                                     {isPendingDraftPublish && (
                                       <>
                                         {hasAccount ? (
@@ -987,24 +992,17 @@ export function BatchDetailDrawer({
                                   hasAccount &&
                                   !hasPrimaryBackendBtn && (
                                     <Button
-                                      size="icon"
+                                      size="sm"
                                       variant="outline"
-                                      className="h-8 w-8"
                                       disabled={openingBrowserJobId === job.id}
-                                      title={
-                                        job.work_url
-                                          ? "以当前账号登录态打开作品/创作后台查看"
-                                          : "进后台查看（以当前账号登录态打开平台创作后台）"
-                                      }
-                                      aria-label="进后台查看"
-                                      onClick={() =>
-                                        onOpenAccountBackend(job, job.work_url || undefined)
-                                      }
+                                      title="以当前账号登录态打开平台创作后台"
+                                      onClick={() => onOpenAccountBackend(job)}
                                     >
+                                      打开后台
                                       {openingBrowserJobId === job.id ? (
-                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        <Loader2 className="h-3 w-3 animate-spin" />
                                       ) : (
-                                        <ExternalLink className="h-3.5 w-3.5" />
+                                        <ExternalLink className="h-3 w-3" />
                                       )}
                                     </Button>
                                   )}
@@ -1038,6 +1036,10 @@ export function BatchDetailDrawer({
                 </button>
                 {showTechDetails && selectedJob && (
                   <div className="space-y-3 border-t border-border p-4">
+                    <FailureSnapshotPanel
+                      jobId={selectedJob.id}
+                      status={selectedJob.status}
+                    />
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap gap-1.5">
                         {(

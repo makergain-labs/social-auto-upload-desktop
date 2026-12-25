@@ -20,8 +20,9 @@ export type PlatformAggregateState =
   | "error"
   | "warning"
   | "running"
-  | "success"
   | "queued"
+  | "draft"
+  | "success"
   | "dismissed";
 
 export type PublishModeKind = "automatic" | "scheduled" | "draft" | "mixed";
@@ -339,7 +340,7 @@ export interface BatchSummary {
   platforms: string[];
   platformStates: Record<string, PlatformAggregateState>;
   activeJob: PublishJob | null;
-  primaryCta: "去验证" | "去核对" | "重新登录" | "重选文件" | "处理失败" | null;
+  primaryCta: "去验证" | "重新登录" | "重选文件" | "处理失败" | null;
   isDry: boolean;
   isActive: boolean;
   isAttention: boolean;
@@ -348,10 +349,11 @@ export interface BatchSummary {
 }
 
 const STATE_PRIORITY: Record<PlatformAggregateState, number> = {
-  error: 5,
-  warning: 4,
-  running: 3,
-  queued: 2,
+  error: 6,
+  warning: 5,
+  running: 4,
+  queued: 3,
+  draft: 2,
   success: 1,
   dismissed: 0,
 };
@@ -453,7 +455,7 @@ export function summarizeBatch(
     } else if (job.status === "cancelled") {
       cancelled += 1;
       jState = "queued";
-    } else if (job.status === "queued") {
+    } else if (job.status === "queued" || job.status === "draft") {
       queued += 1;
       if (job.paused) paused += 1;
       if (mode === "scheduled") scheduledQueued += 1;
@@ -462,7 +464,7 @@ export function summarizeBatch(
       const verStatus = String(job.payload?.verification_status ?? "").toLowerCase();
       if (isJobDraftSaved(job)) {
         draftSaved += 1;
-        jState = "success";
+        jState = "draft";
       } else if (!dry && verStatus === "unconfirmed") {
         if (isDismissed) {
           dismissed += 1;
@@ -496,7 +498,7 @@ export function summarizeBatch(
     if (waitingHuman > 0) {
       primaryCta = "去验证";
     } else if (unknown > 0) {
-      primaryCta = "去核对";
+      primaryCta = null;
     } else if (failed > 0) {
       const hasAuth = jobs.some(
         (j) => j.status === "failed" && !isJobAttentionDismissed(j) && j.error_code === "auth_required",
@@ -510,7 +512,7 @@ export function summarizeBatch(
       );
       primaryCta = hasAuth ? "重新登录" : hasMissingFile ? "重选文件" : "处理失败";
     } else if (unconfirmed > 0) {
-      primaryCta = "去核对";
+      primaryCta = null;
     }
   }
 

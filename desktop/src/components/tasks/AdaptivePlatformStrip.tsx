@@ -4,46 +4,70 @@ import { PLATFORM_LABELS } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { PlatformAggregateState } from "@/components/tasks/taskStatus";
 
-function estimatePillWidth(platform: string): number {
-  const label = PLATFORM_LABELS[platform] ?? platform;
-  let units = 0;
-  for (const ch of label) {
-    units += ch.charCodeAt(0) > 127 ? 11.5 : 6.8;
-  }
-  // icon (16) + gap (4) + horizontal padding (12) + border (2) + small status dot slack (4)
-  return Math.ceil(38 + units);
-}
+const STATE_PRIORITY: Record<PlatformAggregateState, number> = {
+  error: 6,
+  warning: 5,
+  running: 4,
+  queued: 3,
+  draft: 2,
+  success: 1,
+  dismissed: 0,
+};
 
-function statusDotClass(state?: PlatformAggregateState): string | null {
+function statusDotClass(state?: PlatformAggregateState): string {
   switch (state) {
+    case "success":
+      return "bg-emerald-500";
     case "error":
       return "bg-rose-500";
     case "warning":
       return "bg-amber-500";
     case "running":
       return "bg-sky-500 animate-pulse";
+    case "draft":
+      return "bg-violet-500";
+    case "dismissed":
+      return "bg-slate-300 dark:bg-slate-600";
+    case "queued":
     default:
-      return null;
+      return "bg-slate-400 dark:bg-slate-500";
   }
 }
 
 function statusStateLabel(state?: PlatformAggregateState): string {
   switch (state) {
     case "error":
-      return "异常/失败";
+      return "失败";
     case "warning":
-      return "待处理";
+      return "未知/待确认";
     case "running":
       return "执行中";
     case "queued":
-      return "排队/定时";
+      return "未开始";
+    case "draft":
+      return "草稿已保存";
     case "success":
       return "已成功";
     case "dismissed":
       return "已忽略";
     default:
-      return "";
+      return "未开始";
   }
+}
+
+function highestOverflowAlertState(
+  hiddenPlatforms: string[],
+  platformStates: Record<string, PlatformAggregateState>,
+): PlatformAggregateState | null {
+  let best: PlatformAggregateState | null = null;
+  for (const p of hiddenPlatforms) {
+    const st = platformStates[p];
+    if (st !== "error" && st !== "warning" && st !== "running") continue;
+    if (!best || STATE_PRIORITY[st] > STATE_PRIORITY[best]) {
+      best = st;
+    }
+  }
+  return best;
 }
 
 export function AdaptivePlatformStrip({
@@ -60,7 +84,7 @@ export function AdaptivePlatformStrip({
   platformAccountNames?: Record<string, string[]>;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [width, setWidth] = useState<number>(240);
+  const [width, setWidth] = useState<number>(280);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -84,11 +108,6 @@ export function AdaptivePlatformStrip({
     return () => ro.disconnect();
   }, []);
 
-  const allLabels = useMemo(
-    () => platforms.map((p) => PLATFORM_LABELS[p] ?? p),
-    [platforms],
-  );
-
   const fullSummaryTooltip = useMemo(() => {
     if (platforms.length === 0) return `共 ${accountCount} 个账号`;
     return platforms
@@ -97,43 +116,102 @@ export function AdaptivePlatformStrip({
         const names = platformAccountNames?.[p];
         const stateText = statusStateLabel(platformStates[p]);
         const acctText = names && names.length > 0 ? `：${names.join("、")}` : "";
-        const stSuffix = stateText ? ` [${stateText}]` : "";
-        return `${label}${acctText}${stSuffix}`;
+        return `${label}${acctText} [${stateText}]`;
       })
       .join("\n");
   }, [accountCount, platformAccountNames, platformStates, platforms]);
 
-  // First check: can ALL platforms fit cleanly as labeled real-logo pills?
-  const pillGap = 4;
-  const totalLabeledWidth = useMemo(() => {
-    if (platforms.length === 0) return 0;
-    return (
-      platforms.reduce((sum, p) => sum + estimatePillWidth(p), 0) +
-      Math.max(0, platforms.length - 1) * pillGap
-    );
-  }, [platforms]);
+  // Leave a small right/bottom buffer so bottom-right status dots never clip
+  const effectiveWidth = Math.max(width - 6, 120);
 
-  const canShowAllLabeled =
-    platforms.length > 0 && !compact && totalLabeledWidth <= Math.max(width, 160);
+  const layout = useMemo(() => {
+    const count = platforms.length;
+    if (compact) {
+      const gap = 6;
+      const iconPx = 20;
+      const slot = iconPx + gap;
+      const perRow = Math.max(3, Math.floor((effectiveWidth + gap) / slot));
+      const maxVisible = perRow * 2;
+      const overflows = count > maxVisible;
+      const visibleCount = overflows ? Math.max(1, maxVisible - 1) : count;
+      return {
+        iconClass: "h-5 w-5 rounded-[6px]",
+        badgeClass: "h-5 min-w-[20px] rounded-[6px] px-1 text-[10px]",
+        dotClass: "h-2 w-2",
+        gapClass: "gap-1.5",
+        wrapClass: "flex-wrap",
+        visibleCount,
+        hiddenCount: Math.max(0, count - visibleCount),
+      };
+    }
 
-  // Fallback: render crisp real logos, expanding to as many as fit before +N
-  const logoSlot = compact ? 22 : 26;
-  const allLogosFit = platforms.length * logoSlot <= Math.max(width, 160);
-  const visibleLogoCount = allLogosFit
-    ? platforms.length
-    : Math.max(2, Math.floor((Math.max(width, 120) - 36) / logoSlot));
-  const hiddenCount = Math.max(0, platforms.length - visibleLogoCount);
+    // Tier 1: Large single-row logos when only a few platforms are present
+    if (count <= 5 && count * 32 + Math.max(0, count - 1) * 8 <= effectiveWidth) {
+      return {
+        iconClass: "h-8 w-8 rounded-[9px]",
+        badgeClass: "h-8 min-w-[32px] rounded-[9px] px-1.5 text-xs",
+        dotClass: "h-2.5 w-2.5",
+        gapClass: "gap-2",
+        wrapClass: "flex-nowrap",
+        visibleCount: count,
+        hiddenCount: 0,
+      };
+    }
+
+    // Tier 2: Medium single-row logos when all fit on one line
+    if (count * 28 + Math.max(0, count - 1) * 6 <= effectiveWidth) {
+      return {
+        iconClass: "h-7 w-7 rounded-lg",
+        badgeClass: "h-7 min-w-[28px] rounded-lg px-1.5 text-[11px]",
+        dotClass: "h-2.5 w-2.5",
+        gapClass: "gap-1.5",
+        wrapClass: "flex-nowrap",
+        visibleCount: count,
+        hiddenCount: 0,
+      };
+    }
+
+    // Tier 3: Wrap cleanly up to 2 rows, capping overflow with +N
+    const gap = 6;
+    const iconPx = 26;
+    const slot = iconPx + gap;
+    const perRow = Math.max(3, Math.floor((effectiveWidth + gap) / slot));
+    const maxVisible = perRow * 2;
+    const overflows = count > maxVisible;
+    const visibleCount = overflows ? Math.max(1, maxVisible - 1) : count;
+    return {
+      iconClass: "h-[26px] w-[26px] rounded-[7px]",
+      badgeClass: "h-[26px] min-w-[26px] rounded-[7px] px-1.5 text-[11px]",
+      dotClass: "h-2 w-2",
+      gapClass: "gap-1.5",
+      wrapClass: "flex-wrap",
+      visibleCount,
+      hiddenCount: Math.max(0, count - visibleCount),
+    };
+  }, [compact, effectiveWidth, platforms.length]);
+
+  const hiddenPlatforms = useMemo(
+    () => (layout.hiddenCount > 0 ? platforms.slice(layout.visibleCount) : []),
+    [layout.hiddenCount, layout.visibleCount, platforms],
+  );
+
   const hiddenTooltip = useMemo(() => {
-    if (hiddenCount <= 0) return "";
-    return platforms
-      .slice(visibleLogoCount)
+    if (hiddenPlatforms.length === 0) return "";
+    return hiddenPlatforms
       .map((p) => {
         const label = PLATFORM_LABELS[p] ?? p;
+        const names = platformAccountNames?.[p];
         const st = statusStateLabel(platformStates[p]);
-        return st ? `${label}（${st}）` : label;
+        const acct = names && names.length > 0 ? `（${names.join("、")}）` : "";
+        return `${label}${acct}：${st}`;
       })
-      .join("、");
-  }, [hiddenCount, platformStates, platforms, visibleLogoCount]);
+      .join("\n");
+  }, [hiddenPlatforms, platformAccountNames, platformStates]);
+
+  const overflowAlertState = useMemo(
+    () => highestOverflowAlertState(hiddenPlatforms, platformStates),
+    [hiddenPlatforms, platformStates],
+  );
 
   if (platforms.length === 0) {
     return (
@@ -144,87 +222,56 @@ export function AdaptivePlatformStrip({
   }
 
   return (
-    <div ref={containerRef} className="w-full min-w-0 space-y-1" title={fullSummaryTooltip}>
-      {canShowAllLabeled ? (
-        <div className="flex flex-nowrap items-center gap-1 overflow-hidden">
-          {platforms.map((p) => {
-            const dot = statusDotClass(platformStates[p]);
-            const label = PLATFORM_LABELS[p] ?? p;
-            const names = platformAccountNames?.[p];
-            const tip =
-              names && names.length > 0
-                ? `${label}（${names.join("、")}）${statusStateLabel(platformStates[p]) ? ` · ${statusStateLabel(platformStates[p])}` : ""}`
-                : label;
-            return (
-              <span
-                key={p}
-                title={tip}
-                className={cn(
-                  "relative inline-flex shrink-0 items-center gap-1 rounded-md border bg-card px-1.5 py-0.5 text-[11px] leading-none text-foreground",
-                  platformStates[p] === "error"
-                    ? "border-rose-300 dark:border-rose-800/80"
-                    : platformStates[p] === "warning"
-                      ? "border-amber-300 dark:border-amber-800/80"
-                      : "border-border/80",
-                )}
-              >
-                <PlatformIcon platform={p} size="xs" />
-                <span>{label}</span>
-                {dot && (
-                  <span
-                    className={cn(
-                      "h-1.5 w-1.5 shrink-0 rounded-full",
-                      dot,
-                    )}
-                  />
-                )}
-              </span>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="flex flex-nowrap items-center gap-1.5 overflow-hidden">
-          {platforms.slice(0, visibleLogoCount).map((p) => {
-            const dot = statusDotClass(platformStates[p]);
-            const label = PLATFORM_LABELS[p] ?? p;
-            const names = platformAccountNames?.[p];
-            const tip =
-              names && names.length > 0
-                ? `${label}（${names.join("、")}）${statusStateLabel(platformStates[p]) ? ` · ${statusStateLabel(platformStates[p])}` : ""}`
-                : label;
-            return (
-              <span key={p} title={tip} className="relative inline-flex shrink-0">
-                <PlatformIcon platform={p} size={compact ? "xs" : "sm"} />
-                {dot && (
-                  <span
-                    className={cn(
-                      "absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-card",
-                      dot,
-                    )}
-                  />
-                )}
-              </span>
-            );
-          })}
-          {hiddenCount > 0 && (
+    <div ref={containerRef} className="w-full min-w-0 py-0.5 pr-1" title={fullSummaryTooltip}>
+      <div className={cn("flex items-center", layout.gapClass, layout.wrapClass)}>
+        {platforms.slice(0, layout.visibleCount).map((p) => {
+          const state = platformStates[p];
+          const dot = statusDotClass(state);
+          const label = PLATFORM_LABELS[p] ?? p;
+          const names = platformAccountNames?.[p];
+          const stateText = statusStateLabel(state);
+          const tip =
+            names && names.length > 0
+              ? `${label}（${names.join("、")}）· ${stateText}`
+              : `${label} · ${stateText}`;
+          return (
             <span
-              title={`其余平台：${hiddenTooltip}`}
-              className="inline-flex h-5 shrink-0 items-center rounded-md border border-border bg-muted/70 px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground"
+              key={p}
+              title={tip}
+              aria-label={tip}
+              className="relative inline-flex shrink-0"
             >
-              +{hiddenCount}
+              <PlatformIcon platform={p} size="md" className={layout.iconClass} />
+              <span
+                className={cn(
+                  "absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-card",
+                  layout.dotClass,
+                  dot,
+                )}
+              />
             </span>
-          )}
-        </div>
-      )}
-
-      <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
-        {!canShowAllLabeled && (
-          <>
-            <span className="min-w-0 truncate">{allLabels.join("、")}</span>
-            <span className="shrink-0">·</span>
-          </>
+          );
+        })}
+        {layout.hiddenCount > 0 && (
+          <span
+            title={`其余 ${layout.hiddenCount} 个平台：\n${hiddenTooltip}`}
+            className={cn(
+              "relative inline-flex shrink-0 items-center justify-center border border-border bg-muted/70 font-medium tabular-nums text-muted-foreground",
+              layout.badgeClass,
+            )}
+          >
+            +{layout.hiddenCount}
+            {overflowAlertState && (
+              <span
+                className={cn(
+                  "absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-card",
+                  layout.dotClass,
+                  statusDotClass(overflowAlertState),
+                )}
+              />
+            )}
+          </span>
         )}
-        <span className="shrink-0 tabular-nums">{accountCount} 个账号</span>
       </div>
     </div>
   );

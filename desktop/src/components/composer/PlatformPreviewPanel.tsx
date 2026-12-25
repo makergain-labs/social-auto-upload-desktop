@@ -12,9 +12,13 @@ import {
   type AccountOverride,
   type CoverRatioKey,
   type ExecutionMode,
+  type TagOverflowPolicy,
 } from "@/components/composer/draftStorage";
 import { Badge } from "@/components/ui/badge";
-import type { PerAccountLiveValidation } from "@/lib/publishValidation";
+import {
+  resolveTagsForPlatformClient,
+  type PerAccountLiveValidation,
+} from "@/lib/publishValidation";
 import {
   PLATFORM_LABELS,
   type Account,
@@ -48,6 +52,7 @@ export function PlatformPreviewPanel({
   shortTitle,
   description,
   tags,
+  tagOverflowPolicy = "strict",
   category,
   articleBody,
   articleTheme,
@@ -68,6 +73,7 @@ export function PlatformPreviewPanel({
   shortTitle: string;
   description: string;
   tags: string;
+  tagOverflowPolicy?: TagOverflowPolicy;
   category: string;
   articleBody: string;
   articleTheme: ArticleTheme;
@@ -127,10 +133,55 @@ export function PlatformPreviewPanel({
     const effTitle = ov.title?.trim() || title.trim() || "（未填写标题）";
     const effShortTitle = ov.shortTitle?.trim() || shortTitle.trim();
     const effDesc = ov.description?.trim() || description.trim();
-    const effTags = ov.tags?.trim() ? parseTagsInput(ov.tags) : parseTagsInput(tags);
+    const rawEffTags = ov.tags?.trim() ? parseTagsInput(ov.tags) : parseTagsInput(tags);
+    const tagFit = resolveTagsForPlatformClient(
+      acc.platform,
+      pol,
+      rawEffTags,
+      tagOverflowPolicy,
+    );
+    const effTags = tagFit.applied;
     const effCat = ov.category?.trim() || category.trim();
     const effCover = resolveEffectiveCover(acc);
     const aiSupported = (pol?.ai_declaration_content_types ?? []).includes(contentType);
+
+    if (contentType === "audio") {
+      return (
+        <div className="space-y-2.5 rounded-xl border border-border bg-surface-subtle/50 p-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-border bg-muted">
+              {effCover?.url ? (
+                <img src={effCover.url} alt="播客单集封面" className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-[10px] text-muted-foreground">
+                  1:1 封面
+                </div>
+              )}
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="line-clamp-2 text-xs font-semibold text-foreground">{effTitle}</div>
+              <div className="truncate text-[11px] text-muted-foreground">
+                {acc.display_name} · {PLATFORM_LABELS[acc.platform] ?? acc.platform}
+              </div>
+              {effTags.length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {effTags.slice(0, 4).map((t) => (
+                    <span key={t} className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      #{t}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          {effDesc && (
+            <p className="line-clamp-4 whitespace-pre-wrap border-t border-border/60 pt-2 text-[11px] leading-relaxed text-muted-foreground">
+              {effDesc}
+            </p>
+          )}
+        </div>
+      );
+    }
 
     if (contentType === "image_note") {
       const safeIdx = noteImages.length > 0 ? slideIdx % noteImages.length : 0;
@@ -318,6 +369,24 @@ export function PlatformPreviewPanel({
           </div>
 
           {renderMockup(acc)}
+          {(() => {
+            const ov = accountOverrides[acc.id] ?? {};
+            const rawTags = ov.tags?.trim() ? parseTagsInput(ov.tags) : parseTagsInput(tags);
+            const fit = resolveTagsForPlatformClient(
+              acc.platform,
+              pol,
+              rawTags,
+              tagOverflowPolicy,
+            );
+            if (!fit.skipped.length) return null;
+            return (
+              <div className="rounded-lg border border-amber-200/80 bg-amber-50/60 px-2.5 py-1.5 text-[11px] text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/25 dark:text-amber-200">
+                已自动采用前 {fit.applied.length} 个标签 · 跳过 {fit.skipped.length} 个（
+                {fit.skipped.slice(0, 3).map((s) => `#${s.tag}`).join("、")}
+                {fit.skipped.length > 3 ? " 等" : ""}）
+              </div>
+            );
+          })()}
 
           <div className="space-y-2 rounded-xl border border-border bg-surface-subtle/50 p-3 text-[11px]">
             <div className="text-xs font-semibold text-foreground">最终生效配置核对</div>

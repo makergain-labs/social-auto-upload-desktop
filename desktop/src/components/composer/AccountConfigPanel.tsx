@@ -39,12 +39,14 @@ const COVER_KEY_LABEL: Record<string, string> = {
   portrait_3_4: "3:4 竖版",
   landscape_4_3: "4:3 横版",
   landscape_16_9: "16:9 横版",
+  square_1_1: "1:1 方形",
 };
 
 const COVER_KEY_TO_RATIO: Record<string, CoverRatioKey> = {
   portrait_3_4: "3:4",
   landscape_4_3: "4:3",
   landscape_16_9: "16:9",
+  square_1_1: "1:1",
 };
 
 export function getRecommendedCoverLabel(policy?: PlatformPolicyItem, platform?: string): string {

@@ -7,6 +7,7 @@ import {
   ChevronRight,
   FileText,
   Film,
+  Headphones,
   Images,
   Pause,
   Play,
@@ -47,6 +48,7 @@ function shiftMonth(ym: string, delta: number): string {
 function contentIcon(ct: ContentType) {
   if (ct === "image_note") return Images;
   if (ct === "article") return FileText;
+  if (ct === "audio") return Headphones;
   return Film;
 }
 
@@ -297,7 +299,7 @@ export function CalendarView({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            {(["all", "video", "image_note", "article"] as const).map((ct) => (
+            {(["all", "video", "image_note", "article", "audio"] as const).map((ct) => (
               <button
                 key={ct}
                 type="button"

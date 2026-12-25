@@ -41,6 +41,57 @@ export interface ComposerValidationResult {
   tagMaxCount: number | null;
 }
 
+export interface TagFitSkippedItem {
+  tag: string;
+  reason: "too_long" | "over_limit";
+  detail: string;
+}
+
+export interface TagFitResolution {
+  applied: string[];
+  skipped: TagFitSkippedItem[];
+  changed: boolean;
+}
+
+export function resolveTagsForPlatformClient(
+  platform: string,
+  policy: PlatformPolicyItem | undefined,
+  tags: string[],
+  tagOverflowPolicy: "strict" | "auto_fit" = "strict",
+): TagFitResolution {
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const raw of tags) {
+    const item = String(raw ?? "").trim().replace(/^#+/, "").trim();
+    if (!item || seen.has(item)) continue;
+    seen.add(item);
+    clean.push(item);
+  }
+  if (tagOverflowPolicy !== "auto_fit") {
+    return { applied: clean, skipped: [], changed: false };
+  }
+  const plat = platform.trim().toLowerCase();
+  const maxChars = policy?.tag_max_chars ?? null;
+  let maxCount = policy?.tag_max_count ?? null;
+  if (maxCount == null && plat === "threads") {
+    maxCount = 1;
+  }
+  const applied: string[] = [];
+  const skipped: TagFitSkippedItem[] = [];
+  for (const tag of clean) {
+    if (maxChars != null && Array.from(tag).length > maxChars) {
+      skipped.push({ tag, reason: "too_long", detail: `超过 ${maxChars} 字` });
+      continue;
+    }
+    if (maxCount != null && applied.length >= maxCount) {
+      skipped.push({ tag, reason: "over_limit", detail: `超出上限 ${maxCount} 个` });
+      continue;
+    }
+    applied.push(tag);
+  }
+  return { applied, skipped, changed: skipped.length > 0 };
+}
+
 export interface ComposerValidationInput {
   accounts: Account[];
   selectedIds: string[];
@@ -49,6 +100,7 @@ export interface ComposerValidationInput {
   title: string;
   description: string;
   tags: string[];
+  tagOverflowPolicy?: "strict" | "auto_fit";
   shortTitle: string;
   channelName: string;
   paidPromotion: boolean;
@@ -139,6 +191,7 @@ export function evaluateComposerValidation(
     title,
     description,
     tags,
+    tagOverflowPolicy = "strict",
     shortTitle,
     channelName,
     paidPromotion,
@@ -285,8 +338,17 @@ export function evaluateComposerValidation(
       addAccError("description", msg);
       if (!hasDescOv) pushUnique(descriptionErrors, msg);
     }
+    const tagFit = resolveTagsForPlatformClient(
+      platform,
+      pol,
+      effTags,
+      tagOverflowPolicy,
+    );
+    const effectiveTagsForChecks =
+      tagOverflowPolicy === "auto_fit" ? tagFit.applied : effTags;
+
     if (platform === "x") {
-      const xLen = computeXBodyLength(cleanTitle, cleanDesc, effTags);
+      const xLen = computeXBodyLength(cleanTitle, cleanDesc, effectiveTagsForChecks);
       if (xLen > 280) {
         const msg = `X / Twitter 合成正文（含标题、简介与话题标签）超过 280 字符上限（当前 ${xLen}/280 字符）`;
         addAccError("description", msg);
@@ -299,17 +361,19 @@ export function evaluateComposerValidation(
     }
 
     // Tags rules
-    if (pol?.tag_max_count != null && effTags.length > pol.tag_max_count) {
-      const msg = `${label} 标签数量超过上限（${effTags.length}/${pol.tag_max_count}）`;
-      addAccError("tags", msg);
-      if (!hasTagsOv) pushUnique(tagsErrors, msg);
-    }
-    if (pol?.tag_max_chars != null) {
-      for (const tag of effTags) {
-        if (tag.length > pol.tag_max_chars) {
-          const msg = `${label} 单个标签「${tag}」超过 ${pol.tag_max_chars} 字符`;
-          addAccError("tags", msg);
-          if (!hasTagsOv) pushUnique(tagsErrors, msg);
+    if (tagOverflowPolicy !== "auto_fit") {
+      if (pol?.tag_max_count != null && effTags.length > pol.tag_max_count) {
+        const msg = `${label} 标签数量超过上限（${effTags.length}/${pol.tag_max_count}）`;
+        addAccError("tags", msg);
+        if (!hasTagsOv) pushUnique(tagsErrors, msg);
+      }
+      if (pol?.tag_max_chars != null) {
+        for (const tag of effTags) {
+          if (Array.from(tag).length > pol.tag_max_chars) {
+            const msg = `${label} 单个标签「${tag}」超过 ${pol.tag_max_chars} 字符`;
+            addAccError("tags", msg);
+            if (!hasTagsOv) pushUnique(tagsErrors, msg);
+          }
         }
       }
     }

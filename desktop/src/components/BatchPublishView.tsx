@@ -792,7 +792,7 @@ export function BatchPublishView({
             path: info.path,
             width: info.width,
             height: info.height,
-            coverRatio: info.cover_ratio,
+            coverRatio: info.cover_ratio === "1:1" ? undefined : info.cover_ratio,
             previewUrl,
           });
           continue;
@@ -916,7 +916,7 @@ export function BatchPublishView({
           path: info.path,
           width: info.width,
           height: info.height,
-          coverRatio: info.cover_ratio,
+          coverRatio: info.cover_ratio === "1:1" ? undefined : info.cover_ratio,
           previewUrl,
         });
       }
@@ -1139,7 +1139,7 @@ export function BatchPublishView({
             path: info.path,
             width: info.width,
             height: info.height,
-            coverRatio: info.cover_ratio,
+            coverRatio: info.cover_ratio === "1:1" ? undefined : info.cover_ratio,
             previewUrl: URL.createObjectURL(file),
           });
           continue;
@@ -1854,7 +1854,7 @@ export function BatchPublishView({
           path: info.path,
           width: info.width,
           height: info.height,
-          coverRatio: info.cover_ratio,
+          coverRatio: info.cover_ratio === "1:1" ? undefined : info.cover_ratio,
           previewUrl,
         });
       }
@@ -2865,7 +2865,7 @@ export function BatchPublishView({
                         if (!f) return;
                         const info = await sauApi.intakeMediaFile(f);
                         const url = URL.createObjectURL(f);
-                        const slot = info.cover_ratio ?? classifyCoverRatio(info.width, info.height) ?? "16:9";
+                        const slot: CoverRatioSlot = (info.cover_ratio && info.cover_ratio !== "1:1" ? info.cover_ratio : undefined) ?? classifyCoverRatio(info.width, info.height) ?? "16:9";
                         updateRow(targetId, (r) => {
                           const nextMap: Partial<Record<"16:9" | "4:3" | "3:4" | "default", string>> = {
                             ...(r.coverMap ?? {}),
@@ -2914,7 +2914,7 @@ export function BatchPublishView({
                           async (paths) => {
                             const info = await sauApi.inspectLocalMedia(paths[0]);
                             const url = (await sauApi.fetchMediaBlobUrl(info.path)) ?? undefined;
-                            const slot = info.cover_ratio ?? classifyCoverRatio(info.width, info.height) ?? "16:9";
+                            const slot: CoverRatioSlot = (info.cover_ratio && info.cover_ratio !== "1:1" ? info.cover_ratio : undefined) ?? classifyCoverRatio(info.width, info.height) ?? "16:9";
                             updateRow(targetId, (r) => {
                               const nextMap: Partial<Record<"16:9" | "4:3" | "3:4" | "default", string>> = {
                                 ...(r.coverMap ?? {}),

@@ -14,6 +14,7 @@ import {
   Film,
   FolderOpen,
   GripVertical,
+  Headphones,
   History,
   ImagePlus,
   Images,
@@ -32,6 +33,7 @@ import {
   X,
 } from "lucide-react";
 import { AddAccountDialog } from "@/components/AddAccountDialog";
+import { getDesktopBridge } from "@/lib/desktopBridge";
 import { AccountAvatar, PlatformIcon, getGroupColor } from "@/components/PlatformIcon";
 import { PlatformStatusBadge } from "@/components/PlatformStatusBadge";
 import { AccountConfigPanel } from "@/components/composer/AccountConfigPanel";
@@ -45,6 +47,7 @@ import {
 import { CoverToolsDialog } from "@/components/composer/CoverToolsDialog";
 import { PublishTemplatesDialog } from "@/components/composer/PublishTemplatesDialog";
 import { SubmitConfirmDialog } from "@/components/composer/SubmitConfirmDialog";
+import { TagQuickFillInput } from "@/components/composer/TagQuickFillInput";
 import {
   clearAutosaveDraft,
   deriveOrthogonalModes,
@@ -55,13 +58,16 @@ import {
   loadLastPublishSettings,
   normalizeDeliveryMode,
   parseTagsInput,
+  readTagOverflowPolicy,
   saveAutosaveDraft,
   saveLastPublishSettings,
+  saveTagOverflowPolicy,
   type AccountOverride,
   type ComposerDraftData,
   type CoverRatioKey,
   type DeliveryMode,
   type ExecutionMode,
+  type TagOverflowPolicy,
   type UnifiedPublishAction,
 } from "@/components/composer/draftStorage";
 import {
@@ -113,10 +119,17 @@ import {
 } from "@/lib/api";
 
 const COVER_SLOTS: Array<{ key: CoverRatioKey; label: string; hint: string }> = [
-  { key: "16:9", label: "16:9 横版", hint: "B 站 / YouTube" },
+  { key: "16:9", label: "16:9 横版", hint: "B 站 / YouTube / 爱奇艺" },
   { key: "4:3", label: "4:3 横版", hint: "抖音横版 / B 站" },
   { key: "3:4", label: "3:4 竖版", hint: "抖音 / 视频号 / 快手" },
+  { key: "1:1", label: "1:1 方形", hint: "小宇宙播客单集封面" },
 ];
+
+const AUDIO_COVER_SLOT: { key: CoverRatioKey; label: string; hint: string } = {
+  key: "1:1",
+  label: "1:1 方形封面",
+  hint: "小宇宙推荐 1400×1400",
+};
 
 const PLATFORM_SUPPORTED_MAP: Record<string, ContentType[]> = Object.fromEntries(
   PLATFORM_CATALOG.map((p) => [p.key, p.supportedContentTypes]),
@@ -140,7 +153,8 @@ function detectImageRatioFromFile(file: File): Promise<{ ratioKey: CoverRatioKey
     const img = new Image();
     img.onload = () => {
       const r = img.naturalWidth / Math.max(1, img.naturalHeight);
-      const ratioKey: CoverRatioKey = r >= 1.55 ? "16:9" : r >= 1.1 ? "4:3" : "3:4";
+      const ratioKey: CoverRatioKey =
+        r >= 1.55 ? "16:9" : r >= 1.15 ? "4:3" : r >= 0.88 ? "1:1" : "3:4";
       resolve({ ratioKey, previewUrl });
     };
     img.onerror = () => resolve({ ratioKey: "16:9", previewUrl });
@@ -403,6 +417,9 @@ export function PublishComposer({
   autoSmartFillRef.current = autoSmartFill;
   const [description, setDescription] = useState("");
   const [tags, setTags] = useState("");
+  const [tagOverflowPolicy, setTagOverflowPolicy] = useState<TagOverflowPolicy>(() =>
+    readTagOverflowPolicy(),
+  );
   const [executionMode, setExecutionMode] = useState<ExecutionMode>("live");
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>("immediate");
   useEffect(() => {
@@ -529,7 +546,10 @@ export function PublishComposer({
     const map: Record<string, string> = {};
     for (const slot of COVER_SLOTS) {
       const p = covers[slot.key]?.path?.trim();
-      if (p) map[slot.key] = p;
+      if (p) {
+        map[slot.key] = p;
+        if (slot.key === "1:1") map.square_1_1 = p;
+      }
     }
     return map;
   }, [covers]);
@@ -721,6 +741,9 @@ export function PublishComposer({
     setShortTitle(d.shortTitle ?? "");
     setDescription(d.description ?? "");
     setTags(d.tags ?? "");
+    if (d.tagOverflowPolicy === "auto_fit" || d.tagOverflowPolicy === "strict") {
+      setTagOverflowPolicy(d.tagOverflowPolicy);
+    }
     setCategory(d.category ?? "");
     setOriginality(d.originality ?? "");
     setRepostSource(d.repostSource ?? "");
@@ -883,6 +906,7 @@ export function PublishComposer({
       shortTitle,
       description,
       tags,
+      tagOverflowPolicy,
       category,
       originality,
       repostSource,
@@ -947,6 +971,7 @@ export function PublishComposer({
       selectedIds,
       shortTitle,
       tags,
+      tagOverflowPolicy,
       title,
       titleWasAutoFilled,
       videoMeta,
@@ -1252,7 +1277,7 @@ export function PublishComposer({
       seen.add(s);
       toCheck.push(s);
     };
-    if (contentType === "video") add(videoPath);
+    if (contentType === "video" || contentType === "audio") add(videoPath);
     if (contentType === "image_note") {
       for (const img of noteImages) add(img.path);
     }
@@ -1276,7 +1301,8 @@ export function PublishComposer({
       }),
     );
     const vp = videoPath.trim();
-    const isVideoMissing = contentType === "video" && Boolean(vp) && missing.includes(vp);
+    const isVideoMissing =
+      (contentType === "video" || contentType === "audio") && Boolean(vp) && missing.includes(vp);
     setVideoMissing(isVideoMissing);
     setMissingExtraPaths(missing.filter((p) => p !== vp));
     return missing;
@@ -1329,9 +1355,10 @@ export function PublishComposer({
           infos.push(info);
         }
         const videos = infos.filter((i) => i.kind === "video");
+        const audios = infos.filter((i) => i.kind === "audio");
         const images = infos.filter((i) => i.kind === "image");
         const articles = infos.filter((i) => i.kind === "article");
-        const hasVideoOrArticle = videos.length > 0 || articles.length > 0;
+        const hasVideoOrArticle = videos.length > 0 || articles.length > 0 || audios.length > 0;
         const treatImagesAsNote = isIsolated ? !hasVideoOrArticle : contentType === "image_note";
 
         if (treatImagesAsNote) {
@@ -1354,7 +1381,14 @@ export function PublishComposer({
         const filledSummary: string[] = [];
         const skippedSummary: string[] = [];
 
-        if (videos.length > 1) {
+        if (audios.length >= 1 && videos.length === 0) {
+          setContentType("audio");
+          applyVideoInfo(audios[0], undefined, { forceFreshTitle: isIsolated });
+          if (autoSmartFillRef.current) {
+            const parsed = parseTitleAndTagsFromFilename(audios[0].filename || audios[0].suggested_title);
+            filledSummary.push(parsed.tags.length > 0 ? `音频（含 ${parsed.tags.length} 个标签）` : "音频");
+          }
+        } else if (videos.length > 1) {
           setPendingMultiVideo({ items: videos, sourceFiles: [] });
           skippedSummary.push(`发现 ${videos.length} 个视频`);
         } else if (videos.length === 1) {
@@ -2295,6 +2329,7 @@ export function PublishComposer({
         title,
         description,
         tags: parsedCommonTags,
+        tagOverflowPolicy,
         shortTitle,
         channelName,
         paidPromotion,
@@ -2313,6 +2348,7 @@ export function PublishComposer({
       title,
       description,
       parsedCommonTags,
+      tagOverflowPolicy,
       shortTitle,
       channelName,
       paidPromotion,
@@ -2399,6 +2435,7 @@ export function PublishComposer({
         creation_statement: snapDraftData.creationStatement || null,
         description: snapDraftData.description.trim(),
         tags: tagList,
+        tag_overflow_policy: snapDraftData.tagOverflowPolicy ?? tagOverflowPolicy,
         cover_map: snapCoverMap,
         publish_mode: snapScheduleMode,
         save_draft: false,
@@ -2448,6 +2485,9 @@ export function PublishComposer({
     setError(null);
     if (contentType === "video" && !videoPath.trim()) {
       return setError("请先拖入或选择视频文件");
+    }
+    if (contentType === "audio" && !videoPath.trim()) {
+      return setError("请先拖入或选择音频文件");
     }
     if (contentType === "image_note" && noteImages.length === 0) {
       return setError("请至少拖入或添加 1 张图片");
@@ -2520,6 +2560,7 @@ export function PublishComposer({
       ai_declaration: d.aiDeclaration,
       dry_run: sIsDry,
       allow_high_risk_auto_publish: false,
+      tag_overflow_policy: d.tagOverflowPolicy ?? tagOverflowPolicy,
       group_ids: sGroupIds,
       composer_snapshot: composerSnapshot,
       jobs: accountIdsToSubmit.map((account_id) => {
@@ -2578,7 +2619,7 @@ export function PublishComposer({
 
     setSubmitting(true);
     try {
-      if (d.contentType === "video") {
+      if (d.contentType === "video" || d.contentType === "audio") {
         const cleanPath = d.videoPath.trim();
         const info = await sauApi.inspectLocalMedia(cleanPath);
         if (sessionSeqRef.current !== submitSession) return;
@@ -2844,6 +2885,7 @@ export function PublishComposer({
               { value: "video", label: "视频" },
               { value: "image_note", label: "图文" },
               { value: "article", label: "文章" },
+              { value: "audio", label: "音频" },
             ]}
           />
         </div>
@@ -3226,6 +3268,7 @@ export function PublishComposer({
                 {contentType === "video" && <Film className="h-4 w-4" />}
                 {contentType === "image_note" && <Images className="h-4 w-4" />}
                 {contentType === "article" && <FileText className="h-4 w-4" />}
+                {contentType === "audio" && <Headphones className="h-4 w-4" />}
                 <span>{CONTENT_TYPE_LABELS[contentType]}素材与通用文案</span>
               </CardTitle>
               <CardDescription className="mt-1">
@@ -3233,7 +3276,9 @@ export function PublishComposer({
                   ? "支持拖入视频、多比例封面或整个文件夹；文件名支持「标题 #标签1 #标签2」自动拆分。"
                   : contentType === "image_note"
                     ? "支持一次性拖入多张图片并调整顺序，第 1 张默认作为封面。"
-                    : "在线编写 Markdown 或导入 .md / .html 文件，支持一键切换编辑/预览。"}
+                    : contentType === "audio"
+                      ? "支持拖入 MP3 / M4A / WAV 等播客音频及 1:1 方形封面（小宇宙推荐 1400×1400）。"
+                      : "在线编写 Markdown 或导入 .md / .html 文件，支持一键切换编辑/预览。"}
               </CardDescription>
             </div>
             <label className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface-subtle/60 px-2.5 py-1.5 text-xs">
@@ -3320,6 +3365,16 @@ export function PublishComposer({
                       setIsDragging(false);
                       if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
                         return;
+                      }
+                      const electron = getDesktopBridge();
+                      if (electron && e.dataTransfer.files?.length) {
+                        const nativePaths = Array.from(e.dataTransfer.files)
+                          .map((f) => electron.getPathForFile(f))
+                          .filter(Boolean);
+                        if (nativePaths.length > 0) {
+                          void handleNativePaths(nativePaths);
+                          return;
+                        }
                       }
                       void extractFilesFromDataTransfer(e.dataTransfer).then(({ files, hadDirectory }) => {
                         if (files.length > 0) {
@@ -3706,6 +3761,156 @@ export function PublishComposer({
                         </motion.div>
                       )}
                     </AnimatePresence>
+                  </div>
+                </motion.div>
+              )}
+
+              {contentType === "audio" && (
+                <motion.div
+                  key="pane-audio"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.14 }}
+                  className="space-y-4"
+                >
+                  <div
+                    className={`rounded-xl border-2 border-dashed p-5 text-center transition-all ${
+                      videoMissing
+                        ? "border-amber-400 bg-amber-50/50 dark:border-amber-800 dark:bg-amber-950/20"
+                        : videoPath
+                          ? "border-emerald-300/80 bg-emerald-50/40 dark:border-emerald-900 dark:bg-emerald-950/20"
+                          : "border-border bg-surface-subtle/60 hover:border-foreground/30"
+                    }`}
+                  >
+                    {videoMeta ? (
+                      <div className="flex flex-wrap items-center justify-between gap-3 text-left">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                            <Headphones className="h-5 w-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-medium">{videoMeta.filename}</div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                              {videoMeta.size_bytes > 0 && <span>{formatBytes(videoMeta.size_bytes)}</span>}
+                              {videoMeta.duration_sec ? (
+                                <span>{Math.floor(videoMeta.duration_sec / 60)}:{String(Math.round(videoMeta.duration_sec % 60)).padStart(2, "0")}</span>
+                              ) : null}
+                              {videoMissing ? (
+                                <Badge variant="warning">原文件已移动，请重新关联</Badge>
+                              ) : (
+                                <Badge variant="success">音频已就绪</Badge>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              void pickZeroCopyMedia(
+                                {
+                                  multiple: false,
+                                  title: "选择播客音频文件",
+                                  extensions: ["mp3", "m4a", "wav", "aac", "flac", "ogg"],
+                                },
+                                () => mainInputRef.current?.click(),
+                              )
+                            }
+                          >
+                            更换音频
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label="移除音频"
+                            onClick={() => {
+                              activeVideoPathRef.current = "";
+                              setVideoMeta(null);
+                              setVideoPath("");
+                              setVideoSha("");
+                              setVideoMissing(false);
+                              invalidatePreflight();
+                            }}
+                          >
+                            <X className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center gap-2.5 py-2">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-sky-500/10 text-sky-600 dark:text-sky-400">
+                          <Headphones className="h-5 w-5" />
+                        </div>
+                        <div>
+                          <div className="text-sm font-medium">选择播客音频文件</div>
+                          <div className="mt-0.5 text-xs text-muted-foreground">
+                            支持 MP3、M4A、WAV、AAC、FLAC、OGG（小宇宙单集推荐 MP3/M4A）
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            void pickZeroCopyMedia(
+                              {
+                                multiple: false,
+                                title: "选择播客音频文件",
+                                extensions: ["mp3", "m4a", "wav", "aac", "flac", "ogg"],
+                              },
+                              () => mainInputRef.current?.click(),
+                            )
+                          }
+                        >
+                          选择音频文件
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Dedicated 1:1 square cover slot for podcasts */}
+                  <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface-subtle/40 p-3">
+                    <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-border bg-muted">
+                      {covers["1:1"]?.previewUrl ? (
+                        <img
+                          src={covers["1:1"].previewUrl}
+                          alt="1:1 方形封面"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-[10px] text-muted-foreground">
+                          1:1
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-medium">{AUDIO_COVER_SLOT.label}</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {covers["1:1"]?.name || AUDIO_COVER_SLOT.hint}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        void pickZeroCopyMedia(
+                          {
+                            multiple: false,
+                            title: "选择 1:1 方形封面",
+                            extensions: ["jpg", "jpeg", "png", "webp"],
+                            forcedCoverSlot: "1:1",
+                          },
+                          () => coverInputRefs.current["1:1"]?.click(),
+                        )
+                      }
+                    >
+                      {covers["1:1"] ? "更换封面" : "选择封面"}
+                    </Button>
                   </div>
                 </motion.div>
               )}
@@ -4300,7 +4505,13 @@ export function PublishComposer({
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <label htmlFor="composer-desc" className="block text-xs font-medium">
-                  {contentType === "image_note" ? "通用图文正文" : contentType === "article" ? "摘要（可选）" : "通用简介"}
+                  {contentType === "image_note"
+                    ? "通用图文正文"
+                    : contentType === "article"
+                      ? "摘要（可选）"
+                      : contentType === "audio"
+                        ? "单集简介 / Shownotes"
+                        : "通用简介"}
                 </label>
                 {liveValidation.descriptionMax != null && description.trim().length > 0 && (
                   <span
@@ -4328,7 +4539,9 @@ export function PublishComposer({
                     ? "输入图文笔记正文内容"
                     : contentType === "article"
                       ? "用于公众号、头条等平台的文章摘要"
-                      : "输入作品简介"
+                      : contentType === "audio"
+                        ? "输入播客单集简介与 Shownotes 时间戳"
+                        : "输入作品简介"
                 }
                 className={
                   liveValidation.descriptionErrors.length > 0
@@ -4364,62 +4577,23 @@ export function PublishComposer({
               )}
             </div>
 
-            <div>
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <label htmlFor="composer-tags" className="block text-xs font-medium">
-                  通用标签（支持中英文逗号或换行分隔，自动去重）
-                </label>
-                {liveValidation.tagMaxCount != null && parsedCommonTags.length > 0 && (
-                  <span
-                    className={`text-[11px] tabular-nums ${
-                      liveValidation.tagsErrors.length > 0
-                        ? "font-medium text-rose-600 dark:text-rose-400"
-                        : "text-muted-foreground"
-                    }`}
-                  >
-                    {parsedCommonTags.length} / {liveValidation.tagMaxCount} 个
-                  </span>
-                )}
-              </div>
-              <Input
-                id="composer-tags"
-                value={tags}
-                aria-invalid={liveValidation.tagsErrors.length > 0 || undefined}
-                onChange={(e) => {
-                  setTags(e.target.value);
-                  setTagsWasAutoFilled(false);
-                  invalidatePreflight();
-                }}
-                placeholder="例如：AI, 效率工具, 创作者"
-                className={
-                  liveValidation.tagsErrors.length > 0
-                    ? "border-rose-500 focus-visible:border-rose-500 focus-visible:ring-rose-500/25"
-                    : undefined
-                }
-              />
-              {parsedCommonTags.length > 0 && (
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {parsedCommonTags.map((t) => (
-                    <Badge key={t} variant="secondary" className="font-normal">
-                      #{t}
-                    </Badge>
-                  ))}
-                </div>
-              )}
-              {liveValidation.tagsErrors.length > 0 && (
-                <div className="mt-1.5 space-y-1">
-                  {liveValidation.tagsErrors.map((err, i) => (
-                    <div
-                      key={i}
-                      className="flex items-start gap-1.5 text-[11px] text-rose-600 dark:text-rose-400"
-                    >
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                      <span>{err}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            <TagQuickFillInput
+              id="composer-tags"
+              value={tags}
+              onChange={(nextRaw) => {
+                setTags(nextRaw);
+                setTagsWasAutoFilled(false);
+                invalidatePreflight();
+              }}
+              tagOverflowPolicy={tagOverflowPolicy}
+              onTagOverflowPolicyChange={(next) => {
+                setTagOverflowPolicy(next);
+                saveTagOverflowPolicy(next);
+                invalidatePreflight();
+              }}
+              tagMaxCount={liveValidation.tagMaxCount}
+              errors={liveValidation.tagsErrors}
+            />
 
             {/* Platform optional extra params */}
             {hasAnyExtraParam && (
@@ -4731,6 +4905,7 @@ export function PublishComposer({
                 shortTitle={shortTitle}
                 description={description}
                 tags={tags}
+                tagOverflowPolicy={tagOverflowPolicy}
                 category={category}
                 articleBody={articleBody}
                 articleTheme={articleTheme}

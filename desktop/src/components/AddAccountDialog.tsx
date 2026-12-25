@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, Check, ChevronDown, ExternalLink, KeyRound, Loader2, QrCode, X } from "lucide-react";
+import {
+  OfficialApiGuideBody,
+  OfficialApiGuideTrigger,
+  tryExtractGoogleClientSecret,
+} from "@/components/OfficialApiGuide";
 import { PlatformIcon } from "@/components/PlatformIcon";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -58,6 +63,7 @@ export function AddAccountDialog({
   onCreated,
   onLoginSessionUpdate,
   defaultPlatform = "douyin",
+  defaultGroupIds,
 }: {
   open: boolean;
   onClose: () => void;
@@ -66,6 +72,7 @@ export function AddAccountDialog({
   onCreated: (account: Account, loginMessage?: string, loginOk?: boolean) => void;
   onLoginSessionUpdate?: (session: LoginSessionInfo) => void;
   defaultPlatform?: string;
+  defaultGroupIds?: string[];
 }) {
   const pickSelectablePlatform = (candidate: string): string => {
     if (isPlatformSelectable(candidate, policies)) return candidate;
@@ -86,6 +93,26 @@ export function AddAccountDialog({
   const [xOAuth2Token, setXOAuth2Token] = useState("");
   const [xOAuth2RefreshToken, setXOAuth2RefreshToken] = useState("");
   const [xCopiedCallback, setXCopiedCallback] = useState(false);
+  // Dual-mode selector for YouTube & Threads (default to recommended official API)
+  const [ytAuthMode, setYtAuthMode] = useState<"api" | "browser">("api");
+  const [ytClientSecretJson, setYtClientSecretJson] = useState("");
+  const [ytClientId, setYtClientId] = useState("");
+  const [ytClientSecret, setYtClientSecret] = useState("");
+  const [ytShowManualToken, setYtShowManualToken] = useState(false);
+  const [ytShowJsonInput, setYtShowJsonInput] = useState(false);
+  const [ytShowGuide, setYtShowGuide] = useState(false);
+  const [ytAccessToken, setYtAccessToken] = useState("");
+  const [ytRefreshToken, setYtRefreshToken] = useState("");
+  const [ytCopiedCallback, setYtCopiedCallback] = useState(false);
+  const [thAuthMode, setThAuthMode] = useState<"api" | "browser">("api");
+  const [thAccessToken, setThAccessToken] = useState("");
+  const [thMediaBaseUrl, setThMediaBaseUrl] = useState("");
+  const [thShowOAuthExchange, setThShowOAuthExchange] = useState(false);
+  const [thShowGuide, setThShowGuide] = useState(false);
+  const [thAppId, setThAppId] = useState("");
+  const [thAppSecret, setThAppSecret] = useState("");
+  const [thCode, setThCode] = useState("");
+  const [thRedirectUri, setThRedirectUri] = useState("");
   const [busy, setBusy] = useState<"idle" | "creating" | "logging_in">("idle");
   const [error, setError] = useState<string | null>(null);
   const [statusText, setStatusText] = useState<string | null>(null);
@@ -97,6 +124,7 @@ export function AddAccountDialog({
   const topAlertRef = useRef<HTMLDivElement | null>(null);
   const lastSavedProxyRef = useRef<string>("");
   const lastSavedNotesRef = useRef<string>("");
+  const wasOpenRef = useRef<boolean>(false);
 
   const matchesContentFilter = (key: string, fallbackTypes: ContentType[]) => {
     if (contentFilter === "all") return true;
@@ -179,11 +207,20 @@ export function AddAccountDialog({
   };
 
   useEffect(() => {
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
     if (!open) return;
     setPlatform((curr) =>
       isPlatformSelectable(curr, policies) ? curr : pickSelectablePlatform(defaultPlatform),
     );
-  }, [open, defaultPlatform, policies]);
+    if (justOpened) {
+      const validIds = new Set(groups.map((g) => g.id));
+      const initialGroups = Array.from(
+        new Set((defaultGroupIds ?? []).filter((id) => validIds.has(id))),
+      );
+      setSelectedGroupIds(initialGroups);
+    }
+  }, [open, defaultPlatform, policies, defaultGroupIds, groups]);
 
   useEffect(() => {
     if (!error) return;
@@ -258,6 +295,25 @@ export function AddAccountDialog({
     setXOAuth2Token("");
     setXOAuth2RefreshToken("");
     setXCopiedCallback(false);
+    setYtAuthMode("api");
+    setYtClientSecretJson("");
+    setYtClientId("");
+    setYtClientSecret("");
+    setYtShowManualToken(false);
+    setYtShowJsonInput(false);
+    setYtShowGuide(false);
+    setYtAccessToken("");
+    setYtRefreshToken("");
+    setYtCopiedCallback(false);
+    setThAuthMode("api");
+    setThAccessToken("");
+    setThMediaBaseUrl("");
+    setThShowOAuthExchange(false);
+    setThShowGuide(false);
+    setThAppId("");
+    setThAppSecret("");
+    setThCode("");
+    setThRedirectUri("");
     setError(null);
     setStatusText(null);
     setCreatedAccount(null);
@@ -328,6 +384,107 @@ export function AddAccountDialog({
         onCreated(target);
         resetForm();
         onClose();
+        return;
+      }
+      if (platform === "youtube" && ytAuthMode === "api") {
+        setBusy("logging_in");
+        const hasManualToken = Boolean(ytAccessToken.trim() || ytRefreshToken.trim());
+        setStatusText(
+          hasManualToken
+            ? `正在验证「${target.display_name}」的 YouTube Data API v3 凭据...`
+            : `请在浏览器中完成「${target.display_name}」的 YouTube OAuth 2.0 授权...`,
+        );
+        try {
+          const res = hasManualToken
+            ? await sauApi.saveYouTubeCredentials(target.id, {
+                client_id: ytClientId.trim() || null,
+                client_secret: ytClientSecret.trim() || null,
+                client_secret_json: ytClientSecretJson.trim() || null,
+                access_token: ytAccessToken.trim() || null,
+                refresh_token: ytRefreshToken.trim() || null,
+                verify_now: true,
+              })
+            : await sauApi.authorizeYouTubeOAuth2(target.id, {
+                client_id: ytClientId.trim() || null,
+                client_secret: ytClientSecret.trim() || null,
+                client_secret_json: ytClientSecretJson.trim() || null,
+              });
+          if (res.verified) {
+            const latest = await resolveLatestAccount(target);
+            onCreated(
+              { ...latest, health_status: "ok" },
+              res.verify_message || "YouTube Data API v3 授权成功",
+              true,
+            );
+            resetForm();
+            onClose();
+            return;
+          }
+          const failMsg = res.verify_message || "YouTube API 授权失败";
+          setCreatedAccount({ ...target, health_status: "unknown" });
+          onCreated({ ...target, health_status: "unknown" }, failMsg, false);
+          setStatusText(null);
+          setError(`账号「${target.display_name}」已创建，但 YouTube API 授权失败：${failMsg}`);
+          setBusy("idle");
+        } catch (ytErr) {
+          const failMsg = ytErr instanceof Error ? ytErr.message : String(ytErr);
+          setCreatedAccount(target);
+          onCreated(target, failMsg, false);
+          setStatusText(null);
+          setError(`账号「${target.display_name}」已创建，但 YouTube API 授权失败：${failMsg}`);
+          setBusy("idle");
+        }
+        return;
+      }
+      if (platform === "threads" && thAuthMode === "api") {
+        setBusy("logging_in");
+        const hasCodeExchange = Boolean(thCode.trim() && thRedirectUri.trim());
+        setStatusText(
+          hasCodeExchange
+            ? `正在换取「${target.display_name}」的 Threads 长期 Token...`
+            : `正在验证「${target.display_name}」的 Threads 官方 API Token...`,
+        );
+        try {
+          const res = hasCodeExchange
+            ? await sauApi.exchangeThreadsOAuth(target.id, {
+                app_id: thAppId.trim() || null,
+                app_secret: thAppSecret.trim() || null,
+                code: thCode.trim(),
+                redirect_uri: thRedirectUri.trim(),
+                media_base_url: thMediaBaseUrl.trim() || null,
+              })
+            : await sauApi.saveThreadsCredentials(target.id, {
+                app_id: thAppId.trim() || null,
+                app_secret: thAppSecret.trim() || null,
+                access_token: thAccessToken.trim() || null,
+                media_base_url: thMediaBaseUrl.trim() || null,
+                verify_now: true,
+              });
+          if (res.verified) {
+            const latest = await resolveLatestAccount(target);
+            onCreated(
+              { ...latest, health_status: "ok" },
+              res.verify_message || "Threads 官方 API 验证通过",
+              true,
+            );
+            resetForm();
+            onClose();
+            return;
+          }
+          const failMsg = res.verify_message || "Threads API 验证失败";
+          setCreatedAccount({ ...target, health_status: "unknown" });
+          onCreated({ ...target, health_status: "unknown" }, failMsg, false);
+          setStatusText(null);
+          setError(`账号「${target.display_name}」已创建，但 Threads API 验证失败：${failMsg}`);
+          setBusy("idle");
+        } catch (thErr) {
+          const failMsg = thErr instanceof Error ? thErr.message : String(thErr);
+          setCreatedAccount(target);
+          onCreated(target, failMsg, false);
+          setStatusText(null);
+          setError(`账号「${target.display_name}」已创建，但 Threads API 验证失败：${failMsg}`);
+          setBusy("idle");
+        }
         return;
       }
       if (platform === "x") {
@@ -671,6 +828,7 @@ export function AddAccountDialog({
                   { value: "video", label: "视频" },
                   { value: "image_note", label: "图文" },
                   { value: "article", label: "文章" },
+                  { value: "audio", label: "音频" },
                 ] as const
               ).map((opt) => {
                 const active = contentFilter === opt.value;
@@ -756,6 +914,250 @@ export function AddAccountDialog({
             placeholder={`例如：${selectedEntry?.label ?? ""}主号 / 科技号（可不填）`}
           />
         </div>
+
+        {/* Dual-mode YouTube Data API v3 config */}
+        {platform === "youtube" && (
+          <div className="space-y-2 rounded-xl border border-border bg-surface-subtle/40 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-lg border border-border bg-card p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setYtAuthMode("api")}
+                  className={`rounded-md px-2.5 py-0.5 font-medium transition-colors ${
+                    ytAuthMode === "api"
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  官方 API · 推荐
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setYtAuthMode("browser")}
+                  className={`rounded-md px-2.5 py-0.5 font-medium transition-colors ${
+                    ytAuthMode === "browser"
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  浏览器
+                </button>
+              </div>
+              {ytAuthMode === "api" && (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    title="复制 Web 应用回调地址：http://127.0.0.1:8788/callback"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText("http://127.0.0.1:8788/callback");
+                      setYtCopiedCallback(true);
+                      window.setTimeout(() => setYtCopiedCallback(false), 1500);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+                  >
+                    {ytCopiedCallback ? "已复制回调" : "回调地址"}
+                  </button>
+                  <OfficialApiGuideTrigger
+                    open={ytShowGuide}
+                    onToggle={() => setYtShowGuide((v) => !v)}
+                  />
+                </div>
+              )}
+            </div>
+
+            {ytAuthMode === "api" ? (
+              <div className="space-y-2">
+                {ytShowGuide && <OfficialApiGuideBody platform="youtube" />}
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Input
+                    className="h-8 text-xs"
+                    value={ytClientId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const parsed = tryExtractGoogleClientSecret(val);
+                      if (parsed) {
+                        setYtClientId(parsed.clientId);
+                        if (parsed.clientSecret) setYtClientSecret(parsed.clientSecret);
+                        setYtClientSecretJson(val);
+                        return;
+                      }
+                      setYtClientId(val);
+                    }}
+                    placeholder="Client ID（或直接粘贴 JSON）"
+                  />
+                  <Input
+                    className="h-8 text-xs"
+                    type="password"
+                    value={ytClientSecret}
+                    onChange={(e) => setYtClientSecret(e.target.value)}
+                    placeholder="Client Secret"
+                  />
+                </div>
+                {ytShowJsonInput && (
+                  <textarea
+                    value={ytClientSecretJson}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setYtClientSecretJson(val);
+                      const parsed = tryExtractGoogleClientSecret(val);
+                      if (parsed) {
+                        setYtClientId(parsed.clientId);
+                        if (parsed.clientSecret) setYtClientSecret(parsed.clientSecret);
+                      }
+                    }}
+                    rows={2}
+                    placeholder="粘贴 Google Cloud 下载的 client_secret_*.json"
+                    className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground/70 focus:outline-none focus:ring-1 focus:ring-primary"
+                  />
+                )}
+                {ytShowManualToken && (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <Input
+                      className="h-8 text-xs"
+                      type="password"
+                      value={ytAccessToken}
+                      onChange={(e) => setYtAccessToken(e.target.value)}
+                      placeholder="Access Token（选填）"
+                    />
+                    <Input
+                      className="h-8 text-xs"
+                      type="password"
+                      value={ytRefreshToken}
+                      onChange={(e) => setYtRefreshToken(e.target.value)}
+                      placeholder="Refresh Token（自动续期）"
+                    />
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <span>免费 · 支持定时与断点续传</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setYtShowJsonInput((v) => !v)}
+                      className="hover:text-foreground"
+                    >
+                      {ytShowJsonInput ? "收起 JSON" : "粘贴 JSON"}
+                    </button>
+                    <span className="text-border">·</span>
+                    <button
+                      type="button"
+                      onClick={() => setYtShowManualToken((v) => !v)}
+                      className="hover:text-foreground"
+                    >
+                      {ytShowManualToken ? "收起 Token" : "手动 Token"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px] text-muted-foreground">
+                使用传统浏览器登录，后续可随时补充官方 API。
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Dual-mode Threads API config */}
+        {platform === "threads" && (
+          <div className="space-y-2 rounded-xl border border-border bg-surface-subtle/40 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-lg border border-border bg-card p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setThAuthMode("api")}
+                  className={`rounded-md px-2.5 py-0.5 font-medium transition-colors ${
+                    thAuthMode === "api"
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  官方 API · 推荐
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setThAuthMode("browser")}
+                  className={`rounded-md px-2.5 py-0.5 font-medium transition-colors ${
+                    thAuthMode === "browser"
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  浏览器
+                </button>
+              </div>
+              {thAuthMode === "api" && (
+                <OfficialApiGuideTrigger
+                  open={thShowGuide}
+                  onToggle={() => setThShowGuide((v) => !v)}
+                />
+              )}
+            </div>
+
+            {thAuthMode === "api" ? (
+              <div className="space-y-2">
+                {thShowGuide && <OfficialApiGuideBody platform="threads" />}
+                <div className="grid gap-2 sm:grid-cols-[1.3fr_1fr]">
+                  <Input
+                    className="h-8 text-xs"
+                    type="password"
+                    value={thAccessToken}
+                    onChange={(e) => setThAccessToken(e.target.value)}
+                    placeholder="User Access Token（必填）"
+                  />
+                  <Input
+                    className="h-8 text-xs"
+                    value={thMediaBaseUrl}
+                    onChange={(e) => setThMediaBaseUrl(e.target.value)}
+                    placeholder="公网媒体前缀（选填，HTTPS）"
+                  />
+                </div>
+                {thShowOAuthExchange && (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <Input
+                      className="h-8 text-xs"
+                      value={thAppId}
+                      onChange={(e) => setThAppId(e.target.value)}
+                      placeholder="Threads App ID"
+                    />
+                    <Input
+                      className="h-8 text-xs"
+                      type="password"
+                      value={thAppSecret}
+                      onChange={(e) => setThAppSecret(e.target.value)}
+                      placeholder="Threads App Secret"
+                    />
+                    <Input
+                      className="h-8 text-xs"
+                      value={thRedirectUri}
+                      onChange={(e) => setThRedirectUri(e.target.value)}
+                      placeholder="HTTPS Redirect URI"
+                    />
+                    <Input
+                      className="h-8 text-xs"
+                      value={thCode}
+                      onChange={(e) => setThCode(e.target.value)}
+                      placeholder="回调 code 参数"
+                    />
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <span>本地视频未配前缀时自动回退浏览器</span>
+                  <button
+                    type="button"
+                    onClick={() => setThShowOAuthExchange((v) => !v)}
+                    className="hover:text-foreground"
+                  >
+                    {thShowOAuthExchange ? "收起 OAuth 换取" : "OAuth 换取 Token ▾"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px] text-muted-foreground">
+                使用传统浏览器登录，后续可随时补充官方 API。
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Inline X OAuth 2.0 PKCE config */}
         {platform === "x" && (
@@ -947,7 +1349,7 @@ export function AddAccountDialog({
           >
             {busy === "logging_in" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : platform === "x" ? (
+            ) : platform === "x" || (platform === "youtube" && ytAuthMode === "api") || (platform === "threads" && thAuthMode === "api") ? (
               <KeyRound className="h-3.5 w-3.5" />
             ) : (
               <QrCode className="h-3.5 w-3.5" />
@@ -957,18 +1359,36 @@ export function AddAccountDialog({
                 ? xOAuth2Token.trim()
                   ? "验证 Token 中..."
                   : "等待浏览器授权..."
-                : "等待扫码登录..."
+                : platform === "youtube" && ytAuthMode === "api"
+                  ? "等待 YouTube 授权..."
+                  : platform === "threads" && thAuthMode === "api"
+                    ? "验证 Threads Token..."
+                    : "等待扫码登录..."
               : createdAccount
                 ? platform === "x"
                   ? xOAuth2Token.trim()
                     ? "重试验证 Token"
                     : "重试 X 授权"
-                  : "重试扫码登录"
+                  : platform === "youtube" && ytAuthMode === "api"
+                    ? "重试 YouTube API 授权"
+                    : platform === "threads" && thAuthMode === "api"
+                      ? "重试 Threads API 验证"
+                      : "重试扫码登录"
                 : platform === "x"
                   ? xOAuth2Token.trim()
                     ? "添加并验证 Token"
                     : "添加并一键授权 X"
-                  : "添加并扫码登录"}
+                  : platform === "youtube" && ytAuthMode === "api"
+                    ? ytAccessToken.trim() || ytRefreshToken.trim()
+                      ? "添加并验证 YouTube Token"
+                      : "添加并一键授权 YouTube"
+                    : platform === "threads" && thAuthMode === "api"
+                      ? thCode.trim()
+                        ? "添加并换取长期 Token"
+                        : "添加并验证 Threads Token"
+                      : platform === "youtube" || platform === "threads"
+                        ? "添加并浏览器登录"
+                        : "添加并扫码登录"}
           </Button>
         </div>
       </div>

@@ -949,6 +949,7 @@ export function SettingsView({
                     <th className="px-2.5 py-2 text-center font-medium">视频</th>
                     <th className="px-2.5 py-2 text-center font-medium">图文</th>
                     <th className="px-2.5 py-2 text-center font-medium">文章</th>
+                    <th className="px-2.5 py-2 text-center font-medium">音频</th>
                     <th className="px-2.5 py-2 text-center font-medium">平台草稿</th>
                     <th className="px-3 py-2 font-medium">AI 声明</th>
                     <th className="px-3 py-2 font-medium">定时方式</th>
@@ -957,7 +958,7 @@ export function SettingsView({
                 <tbody className="divide-y divide-border/70">
                   {filteredCompatPlatforms.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="px-3 py-6 text-center text-muted-foreground">
+                      <td colSpan={10} className="px-3 py-6 text-center text-muted-foreground">
                         没有匹配的平台
                       </td>
                     </tr>
@@ -1002,7 +1003,7 @@ export function SettingsView({
                               entry={platformStatus?.enabled ? platformStatus.platforms?.[entry.key] : null}
                             />
                           </td>
-                          {(["video", "image_note", "article"] as const).map((ct) => (
+                          {(["video", "image_note", "article", "audio"] as const).map((ct) => (
                             <td key={ct} className="px-2.5 py-2 text-center whitespace-nowrap">
                               {selectable && types.includes(ct) ? (
                                 <span

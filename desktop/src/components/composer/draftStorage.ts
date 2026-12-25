@@ -1,10 +1,11 @@
 import type { ContentType } from "@/lib/api";
 import type { ArticleTheme } from "@/components/MarkdownPreview";
 
-export type CoverRatioKey = "16:9" | "4:3" | "3:4";
+export type CoverRatioKey = "16:9" | "4:3" | "3:4" | "1:1";
 export type ExecutionMode = "dry_run" | "live";
 export type DeliveryMode = "immediate" | "scheduled";
 export type UnifiedPublishAction = "dry_run" | "immediate" | "scheduled";
+export type TagOverflowPolicy = "strict" | "auto_fit";
 
 export function normalizeDeliveryMode(mode?: string): DeliveryMode {
   return mode === "scheduled" ? "scheduled" : "immediate";
@@ -63,6 +64,7 @@ export interface ComposerDraftData {
   shortTitle: string;
   description: string;
   tags: string;
+  tagOverflowPolicy?: TagOverflowPolicy;
   category: string;
   originality: string;
   repostSource: string;
@@ -98,6 +100,25 @@ export const LAST_SETTINGS_STORAGE_KEY = "sadou_last_publish_settings_v1";
 const LEGACY_LAST_SETTINGS_STORAGE_KEY = "sau_desktop_last_publish_settings_v1";
 export const DEV_DRY_RUN_STORAGE_KEY = "sadou_dev_dry_run_enabled_v1";
 const LEGACY_DEV_DRY_RUN_STORAGE_KEY = "sau_desktop_dev_dry_run_enabled_v1";
+export const TAG_OVERFLOW_POLICY_STORAGE_KEY = "sadou_tag_overflow_policy_v1";
+
+export function readTagOverflowPolicy(): TagOverflowPolicy {
+  try {
+    return localStorage.getItem(TAG_OVERFLOW_POLICY_STORAGE_KEY) === "auto_fit"
+      ? "auto_fit"
+      : "strict";
+  } catch {
+    return "strict";
+  }
+}
+
+export function saveTagOverflowPolicy(policy: TagOverflowPolicy): void {
+  try {
+    localStorage.setItem(TAG_OVERFLOW_POLICY_STORAGE_KEY, policy);
+  } catch {
+    // ignore
+  }
+}
 
 export function readDevDryRunEnabled(): boolean {
   try {
@@ -124,13 +145,14 @@ export function saveDevDryRunEnabled(enabled: boolean): void {
 }
 
 /**
- * Split tags by English comma, Chinese comma, semicolon, or newline and deduplicate.
+ * Split tags by English/Chinese comma, enumeration comma (、), semicolon, or newline and deduplicate.
  */
-export function parseTagsInput(raw: string): string[] {
+export function parseTagsInput(raw: string, options?: { splitSpaces?: boolean }): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const part of (raw || "").split(/[,，;；\n\r]+/)) {
-    const clean = part.trim().replace(/^#+/, "");
+  const sep = options?.splitSpaces ? /[,，、;；\n\r\s]+/ : /[,，、;；\n\r]+/;
+  for (const part of (raw || "").split(sep)) {
+    const clean = part.trim().replace(/^#+/, "").trim();
     if (clean && !seen.has(clean)) {
       seen.add(clean);
       out.push(clean);

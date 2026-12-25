@@ -7,9 +7,10 @@ import { sauApi, type MediaFileInfo } from "@/lib/api";
 import type { CoverRatioKey } from "@/components/composer/draftStorage";
 
 const TARGET_SPECS: Array<{ key: CoverRatioKey; label: string; width: number; height: number; hint: string }> = [
-  { key: "16:9", label: "16:9 横版", width: 1280, height: 720, hint: "B 站 / YouTube / 头条" },
+  { key: "16:9", label: "16:9 横版", width: 1280, height: 720, hint: "B 站 / YouTube / 爱奇艺 / 头条" },
   { key: "4:3", label: "4:3 横版", width: 1200, height: 900, hint: "抖音横版 / B 站 / 小红书" },
   { key: "3:4", label: "3:4 竖版", width: 900, height: 1200, hint: "抖音 / 视频号 / 快手" },
+  { key: "1:1", label: "1:1 方形", width: 1400, height: 1400, hint: "小宇宙播客单集封面" },
 ];
 
 async function renderCroppedBlob(
@@ -78,11 +79,13 @@ export function CoverToolsDialog({
     "16:9": { x: 50, y: 50 },
     "4:3": { x: 50, y: 50 },
     "3:4": { x: 50, y: 50 },
+    "1:1": { x: 50, y: 50 },
   });
   const [enabledSlots, setEnabledSlots] = useState<Record<CoverRatioKey, boolean>>({
     "16:9": true,
     "4:3": true,
     "3:4": true,
+    "1:1": false,
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

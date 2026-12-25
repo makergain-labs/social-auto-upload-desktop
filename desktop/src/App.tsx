@@ -5,6 +5,7 @@ import { AccountsView } from "@/components/AccountsView";
 import { BatchPublishView } from "@/components/BatchPublishView";
 import { BrowserBanner } from "@/components/BrowserBanner";
 import { DashboardView } from "@/components/DashboardView";
+import { OpenBrowsersBar } from "@/components/OpenBrowsersBar";
 import { DISCLAIMER_STORAGE_KEY, DisclaimerDialog, LEGACY_DISCLAIMER_STORAGE_KEY } from "@/components/DisclaimerDialog";
 import { DraftsView } from "@/components/DraftsView";
 import { LogsView } from "@/components/LogsView";
@@ -28,6 +29,7 @@ import { Sidebar, type NavKey } from "@/components/Sidebar";
 import type { UiFontScalePreset } from "@/components/FontScalePopover";
 import { formatLogMessage } from "@/lib/logFormat";
 import { getVersionStage } from "@/lib/version";
+import { getDesktopBridge, isElectronRuntime, type EmbeddedBrowserTab } from "@/lib/desktopBridge";
 import {
   mergeLoginSession,
   sauApi,
@@ -41,6 +43,7 @@ import {
   type LocalDraft,
   type LoginSessionInfo,
   type MediaFileInfo,
+  type OpenBrowserItem,
   type PlatformLiveStatusResponse,
   type PlatformPolicyItem,
   type PublishBatch,
@@ -80,6 +83,12 @@ export default function App() {
   const [groups, setGroups] = useState<AccountGroup[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loginSessions, setLoginSessions] = useState<Record<string, LoginSessionInfo>>({});
+  const [openBrowsers, setOpenBrowsers] = useState<OpenBrowserItem[]>([]);
+  const [embeddedTabs, setEmbeddedTabs] = useState<EmbeddedBrowserTab[]>([]);
+  const [activeEmbeddedTabId, setActiveEmbeddedTabId] = useState<string | null>(null);
+  const [pickerOverlayOpen, setPickerOverlayOpen] = useState(false);
+  const browserHostRef = useRef<HTMLDivElement | null>(null);
+  const electronMode = useMemo(() => isElectronRuntime(), []);
   const [batches, setBatches] = useState<PublishBatch[]>([]);
   const [providers, setProviders] = useState<AIProvider[]>([]);
   const [templates, setTemplates] = useState<PublishTemplate[]>([]);
@@ -297,6 +306,11 @@ export default function App() {
     }
   }, []);
 
+  const refreshOpenBrowsers = useCallback(async () => {
+    const items = await sauApi.listOpenBrowsers();
+    setOpenBrowsers(Array.isArray(items) ? items : []);
+  }, []);
+
   const upsertLoginSession = useCallback((session: LoginSessionInfo) => {
     const incomingEpoch = session.daemon_epoch;
     let epochReplaced = false;
@@ -400,7 +414,7 @@ export default function App() {
   const refreshAll = useCallback(async () => {
     const listGen = ++listReqGenRef.current;
     try {
-      const [h, b, m, pol, g, a, bat, p, tpls, dfts, upd, tel, lss] = await Promise.all([
+      const [h, b, m, pol, g, a, bat, p, tpls, dfts, upd, tel, lss, obs] = await Promise.all([
         sauApi.health(),
         sauApi.browsers(),
         sauApi.manifest(),
@@ -414,6 +428,7 @@ export default function App() {
         sauApi.getUpdateState().catch(() => null),
         sauApi.getTelemetryState().catch(() => null),
         sauApi.listLoginSessions().catch(() => null),
+        sauApi.listOpenBrowsers().catch(() => null),
       ]);
       if (listGen !== listReqGenRef.current) {
         return;
@@ -426,6 +441,9 @@ export default function App() {
       setAccounts(a);
       if (lss !== null) {
         upsertLoginSessions(lss, listGen);
+      }
+      if (obs !== null) {
+        setOpenBrowsers(Array.isArray(obs) ? obs : []);
       }
       setBatches(bat);
       if (!hydratedRef.current) {
@@ -490,6 +508,10 @@ export default function App() {
             return next;
           });
           scheduleRefreshAll();
+          return;
+        }
+        if (eventName === "open_browsers_updated") {
+          setOpenBrowsers(Array.isArray(data.items) ? (data.items as OpenBrowserItem[]) : []);
           return;
         }
         if (eventName === "login_session_updated" && typeof data.account_id === "string") {
@@ -653,6 +675,9 @@ export default function App() {
 
   const handleSelectNav = useCallback(
     (next: NavKey) => {
+      if (electronMode) {
+        void getDesktopBridge()?.browserTabs.hideAll();
+      }
       if (next === "publish") {
         openComposer({ kind: "new_blank" });
         return;
@@ -662,8 +687,65 @@ export default function App() {
       }
       setNav(next);
     },
-    [openComposer, refreshDrafts],
+    [electronMode, openComposer, refreshDrafts],
   );
+
+  // Sync Electron embedded WebContentsView tab list & active tab
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    let disposed = false;
+    void bridge.browserTabs
+      .list()
+      .then((state) => {
+        if (disposed || !state) return;
+        setEmbeddedTabs(Array.isArray(state.tabs) ? state.tabs : []);
+        setActiveEmbeddedTabId(state.activeAccountId ?? null);
+      })
+      .catch(() => {});
+    const unsubscribe = bridge.browserTabs.onUpdate((state) => {
+      if (disposed || !state) return;
+      setEmbeddedTabs(Array.isArray(state.tabs) ? state.tabs : []);
+      setActiveEmbeddedTabId(state.activeAccountId ?? null);
+    });
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
+  }, []);
+
+  // Measure host container and sync exact bounds to native WebContentsView
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge || !activeEmbeddedTabId) return;
+    const hostEl = browserHostRef.current;
+    if (!hostEl) return;
+    const syncBounds = () => {
+      const rect = hostEl.getBoundingClientRect();
+      void bridge.browserTabs.setBounds({
+        x: Math.round(rect.left),
+        y: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      });
+    };
+    syncBounds();
+    const ro = new ResizeObserver(syncBounds);
+    ro.observe(hostEl);
+    window.addEventListener("resize", syncBounds);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", syncBounds);
+    };
+  }, [activeEmbeddedTabId, sidebarCollapsed]);
+
+  // Hide native WebContentsView whenever any React popover/dialog overlay is open
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    const hidden = pickerOverlayOpen || disclaimerOpen || updatePromptOpen;
+    void bridge.browserTabs.setOverlayHidden(hidden);
+  }, [disclaimerOpen, pickerOverlayOpen, updatePromptOpen]);
 
   return (
     <div className="flex h-screen overflow-hidden bg-background text-foreground">
@@ -698,8 +780,29 @@ export default function App() {
         }}
       />
 
-      <main className="bg-studio-canvas relative h-screen flex-1 overflow-y-auto px-5 py-5 sm:px-7">
-        <div className={nav === "logs" || nav === "accounts" ? "mx-auto max-w-[1440px]" : "mx-auto max-w-6xl"}>
+      <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
+        <OpenBrowsersBar
+          openBrowsers={openBrowsers}
+          accounts={accounts}
+          onSyncList={refreshOpenBrowsers}
+          onNavigateAccounts={() => handleSelectNav("accounts")}
+          embeddedMode={electronMode}
+          embeddedTabs={embeddedTabs}
+          activeEmbeddedTabId={activeEmbeddedTabId}
+          onSelectWorkspace={() => void getDesktopBridge()?.browserTabs.hideAll()}
+          onOverlayChange={setPickerOverlayOpen}
+        />
+        {electronMode && activeEmbeddedTabId ? (
+          <div ref={browserHostRef} className="relative flex-1 bg-background" />
+        ) : null}
+        <main
+          className={
+            electronMode && activeEmbeddedTabId
+              ? "hidden"
+              : "bg-studio-canvas relative flex-1 overflow-y-auto px-5 py-5 sm:px-7"
+          }
+        >
+          <div className={nav === "logs" || nav === "accounts" ? "mx-auto max-w-[1440px]" : "mx-auto max-w-6xl"}>
           {bootError && (
             <div className="mb-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
               <AlertCircle className="h-4 w-4 shrink-0" />
@@ -870,7 +973,8 @@ export default function App() {
             </motion.div>
           </AnimatePresence>
         </div>
-      </main>
+        </main>
+      </div>
 
       <DisclaimerDialog
         open={disclaimerOpen}

@@ -9,6 +9,7 @@ import {
   FileEdit,
   FileText,
   Film,
+  Headphones,
   Images,
   Plus,
   RefreshCw,
@@ -46,6 +47,7 @@ const CONTRIBUTION_MILESTONES = [100, 50, 10] as const;
 function dashboardDraftIcon(ct: ContentType) {
   if (ct === "image_note") return Images;
   if (ct === "article") return FileText;
+  if (ct === "audio") return Headphones;
   return Film;
 }
 
@@ -869,7 +871,7 @@ export function DashboardView({
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-1">
-              {(["all", "video", "image_note", "article"] as const).map((ct) => (
+              {(["all", "video", "image_note", "article", "audio"] as const).map((ct) => (
                 <button
                   key={ct}
                   type="button"

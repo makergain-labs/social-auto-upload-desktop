@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getDesktopBridge, isDesktopRuntime, isElectronRuntime } from "@/lib/desktopBridge";
 
 export interface DaemonConnection {
   host: string;
@@ -73,6 +74,9 @@ export interface Account {
   identity_verified_at?: string | null;
   identity_source?: string | null;
   duplicate_uid_account_names?: string[];
+  api_configured?: boolean;
+  browser_configured?: boolean;
+  auth_mode?: "api" | "browser" | "both" | null;
 }
 
 export interface LocalDraftVersion {
@@ -171,12 +175,13 @@ export interface NotificationSettings {
   updated_at: string;
 }
 
-export type ContentType = "video" | "image_note" | "article";
+export type ContentType = "video" | "image_note" | "article" | "audio";
 
 export const CONTENT_TYPE_LABELS: Record<ContentType, string> = {
   video: "视频",
   image_note: "图文",
   article: "文章",
+  audio: "音频",
 };
 
 export interface MediaFileInfo {
@@ -184,13 +189,13 @@ export interface MediaFileInfo {
   filename: string;
   sha256: string;
   size_bytes: number;
-  kind: "video" | "image" | "article" | "other";
+  kind: "video" | "audio" | "image" | "article" | "other";
   suggested_title: string;
   text_content?: string;
   width?: number;
   height?: number;
   duration_sec?: number;
-  cover_ratio?: "16:9" | "4:3" | "3:4";
+  cover_ratio?: "16:9" | "4:3" | "3:4" | "1:1";
 }
 
 export interface ResolvedCoverInfo {
@@ -204,6 +209,41 @@ export interface ResolvedCoverInfo {
   effective_files?: Array<{ slot: string; slot_label: string; path: string; fallback?: boolean }>;
 }
 
+export interface FailureSnapshotDomClues {
+  errors?: string[];
+  dialogs?: Array<{ tag: string; cls: string; text: string }>;
+  file_inputs?: Array<{ accept: string; visible: boolean }>;
+  buttons?: string[];
+}
+
+export interface FailureSnapshotPage {
+  index: number;
+  url: string;
+  title: string;
+  text_snippet: string;
+  dom_clues: FailureSnapshotDomClues;
+  screenshot: string | null;
+  redacted_reason: string | null;
+}
+
+export interface FailureSnapshotItem {
+  snapshot_id: string;
+  attempt_index: number;
+  ts: string;
+  platform: string;
+  action: string;
+  error_type: string;
+  error_message: string;
+  legacy_redacted: boolean;
+  safe_screenshots: string[];
+  pages: FailureSnapshotPage[];
+}
+
+export interface JobFailureSnapshotsResponse {
+  job_id: string;
+  snapshots: FailureSnapshotItem[];
+}
+
 export interface PreflightAccountResult {
   account_id: string;
   display_name: string;
@@ -213,6 +253,7 @@ export interface PreflightAccountResult {
   effective_title?: string;
   effective_description?: string;
   effective_tags?: string[];
+  skipped_tags?: Array<{ tag: string; reason: string; detail?: string }>;
   effective_save_draft?: boolean;
   ai_declaration_requested?: boolean;
   ai_declaration_status?: "off" | "auto" | "unsupported";
@@ -481,6 +522,16 @@ export interface PublishJob {
   updated_at: string;
 }
 
+export interface OpenBrowserItem {
+  account_id: string;
+  platform: string;
+  display_name?: string;
+  url: string;
+  pid?: number | null;
+  browser_name?: string;
+  opened_at?: string;
+}
+
 export interface BulkDismissAttentionResponse {
   dismissed_job_ids: string[];
   skipped_waiting_human: number;
@@ -720,6 +771,12 @@ function isTauriRuntime(): boolean {
 
 export async function getDaemonConnection(): Promise<DaemonConnection> {
   if (cachedConn) return cachedConn;
+  const electron = getDesktopBridge();
+  if (electron) {
+    const conn = await electron.getDaemonConnection();
+    cachedConn = conn;
+    return conn;
+  }
   if (isTauriRuntime()) {
     const conn = await invoke<DaemonConnection>("get_daemon_connection");
     cachedConn = conn;
@@ -728,7 +785,7 @@ export async function getDaemonConnection(): Promise<DaemonConnection> {
   const url = import.meta.env.VITE_DAEMON_URL as string | undefined;
   const token = import.meta.env.VITE_DAEMON_TOKEN as string | undefined;
   if (!url || !token) {
-    throw new Error("未检测到 Tauri 运行时，也未配置 VITE_DAEMON_URL / VITE_DAEMON_TOKEN");
+    throw new Error("未检测到桌面运行时，也未配置 VITE_DAEMON_URL / VITE_DAEMON_TOKEN");
   }
   const parsed = new URL(url);
   cachedConn = {
@@ -762,7 +819,7 @@ export async function apiRequest<T>(
   try {
     res = await doFetch(conn);
   } catch (err) {
-    if (isTauriRuntime() && err instanceof TypeError) {
+    if (isDesktopRuntime() && err instanceof TypeError) {
       resetDaemonConnectionCache();
       conn = await getDaemonConnection();
       res = await doFetch(conn);
@@ -770,7 +827,7 @@ export async function apiRequest<T>(
       throw err;
     }
   }
-  if (res.status === 401 && isTauriRuntime()) {
+  if (res.status === 401 && isDesktopRuntime()) {
     resetDaemonConnectionCache();
     conn = await getDaemonConnection();
     res = await doFetch(conn);
@@ -924,10 +981,12 @@ export const sauApi = {
       `/api/v1/accounts/${accountId}/clear-session`,
       { method: "POST" },
     ),
-  openAccountBrowser: (accountId: string, url?: string) =>
+  listOpenBrowsers: () => apiRequest<OpenBrowserItem[]>("/api/v1/accounts/open-browsers"),
+  openAccountBrowserExternal: (accountId: string, url?: string) =>
     apiRequest<{
       account_id: string;
       platform: string;
+      display_name?: string;
       ok: boolean;
       already_open: boolean;
       url: string;
@@ -937,6 +996,63 @@ export const sauApi = {
       method: "POST",
       body: JSON.stringify(url ? { url } : {}),
     }),
+  openAccountBrowser: async (accountId: string, url?: string) => {
+    const electron = getDesktopBridge();
+    if (electron) {
+      return await electron.browserTabs.open(accountId, url);
+    }
+    return await apiRequest<{
+      account_id: string;
+      platform: string;
+      display_name?: string;
+      ok: boolean;
+      already_open: boolean;
+      url: string;
+      pid?: number | null;
+      message: string;
+    }>(`/api/v1/accounts/${accountId}/open-browser`, {
+      method: "POST",
+      body: JSON.stringify(url ? { url } : {}),
+    });
+  },
+  focusAccountBrowser: (accountId: string) =>
+    apiRequest<{
+      ok: boolean;
+      focused: boolean;
+      account_id: string;
+      platform: string;
+      display_name?: string;
+      message: string;
+    }>(`/api/v1/accounts/${accountId}/open-browser/focus`, { method: "POST" }),
+  refreshAccountBrowser: (accountId: string, url?: string) =>
+    apiRequest<{
+      ok: boolean;
+      refreshed: boolean;
+      account_id: string;
+      platform: string;
+      display_name?: string;
+      url: string;
+      pid?: number | null;
+      message: string;
+    }>(`/api/v1/accounts/${accountId}/open-browser/refresh`, {
+      method: "POST",
+      body: JSON.stringify(url ? { url } : {}),
+    }),
+  closeAccountBrowser: (accountId: string) =>
+    apiRequest<{
+      ok: boolean;
+      closed: boolean;
+      already_closed?: boolean;
+      account_id: string;
+      message: string;
+    }>(`/api/v1/accounts/${accountId}/open-browser/close`, { method: "POST" }),
+  closeAllAccountBrowsers: () =>
+    apiRequest<{
+      ok: boolean;
+      closed_count: number;
+      closed_account_ids: string[];
+      message: string;
+    }>("/api/v1/accounts/open-browsers/close-all", { method: "POST" }),
   getXCredentials: (accountId: string) =>
     apiRequest<XCredentialsStatus>(`/api/v1/accounts/${accountId}/x-credentials`),
   saveXCredentials: (accountId: string, body: XCredentialsUpdateRequest) =>
@@ -958,6 +1074,55 @@ export const sauApi = {
     }),
   deleteXCredentials: (accountId: string) =>
     apiRequest<XCredentialsStatus>(`/api/v1/accounts/${accountId}/x-credentials`, {
+      method: "DELETE",
+    }),
+  getYouTubeCredentials: (accountId: string) =>
+    apiRequest<YouTubeCredentialsStatus>(`/api/v1/accounts/${accountId}/youtube-credentials`),
+  saveYouTubeCredentials: (accountId: string, body: YouTubeCredentialsUpdateRequest) =>
+    apiRequest<YouTubeCredentialsStatus>(`/api/v1/accounts/${accountId}/youtube-credentials`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  authorizeYouTubeOAuth2: (
+    accountId: string,
+    body?: {
+      client_id?: string | null;
+      client_secret?: string | null;
+      client_secret_json?: string | null;
+      port?: number;
+    },
+  ) =>
+    apiRequest<YouTubeCredentialsStatus>(`/api/v1/accounts/${accountId}/youtube-oauth2/authorize`, {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    }),
+  deleteYouTubeCredentials: (accountId: string) =>
+    apiRequest<YouTubeCredentialsStatus>(`/api/v1/accounts/${accountId}/youtube-credentials`, {
+      method: "DELETE",
+    }),
+  getThreadsCredentials: (accountId: string) =>
+    apiRequest<ThreadsCredentialsStatus>(`/api/v1/accounts/${accountId}/threads-credentials`),
+  saveThreadsCredentials: (accountId: string, body: ThreadsCredentialsUpdateRequest) =>
+    apiRequest<ThreadsCredentialsStatus>(`/api/v1/accounts/${accountId}/threads-credentials`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  exchangeThreadsOAuth: (
+    accountId: string,
+    body: {
+      app_id?: string | null;
+      app_secret?: string | null;
+      code: string;
+      redirect_uri: string;
+      media_base_url?: string | null;
+    },
+  ) =>
+    apiRequest<ThreadsCredentialsStatus>(`/api/v1/accounts/${accountId}/threads-oauth/exchange`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteThreadsCredentials: (accountId: string) =>
+    apiRequest<ThreadsCredentialsStatus>(`/api/v1/accounts/${accountId}/threads-credentials`, {
       method: "DELETE",
     }),
   verifyAccountIdentity: (
@@ -998,6 +1163,7 @@ export const sauApi = {
     creation_statement?: string | null;
     description: string;
     tags: string[];
+    tag_overflow_policy?: "strict" | "auto_fit";
     cover_map: Record<string, string>;
     publish_mode?: string;
     save_draft?: boolean;
@@ -1442,6 +1608,38 @@ export const sauApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  async getJobFailureSnapshots(
+    jobId: string,
+    signal?: AbortSignal,
+  ): Promise<JobFailureSnapshotsResponse> {
+    return apiRequest<JobFailureSnapshotsResponse>(
+      `/api/v1/jobs/${encodeURIComponent(jobId)}/failure-snapshots`,
+      { signal },
+    );
+  },
+  async fetchFailureSnapshotBlobUrl(
+    jobId: string,
+    filename: string,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
+    if (!jobId || !filename) return null;
+    try {
+      const conn = await getDaemonConnection();
+      const res = await fetch(
+        `http://${conn.host}:${conn.port}/api/v1/jobs/${encodeURIComponent(jobId)}/failure-snapshots/${encodeURIComponent(filename)}`,
+        {
+          headers: { Authorization: `Bearer ${conn.token}` },
+          signal,
+        },
+      );
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      if (signal?.aborted) return null;
+      return URL.createObjectURL(blob);
+    } catch {
+      return null;
+    }
+  },
   async fetchMediaBlobUrl(path: string): Promise<string | null> {
     if (!path) return null;
     try {
@@ -1588,6 +1786,14 @@ export const sauApi = {
       body: JSON.stringify(body),
     }),
   async keychainSupported(): Promise<boolean> {
+    const electron = getDesktopBridge();
+    if (electron) {
+      try {
+        return await electron.keychainSupported();
+      } catch {
+        return false;
+      }
+    }
     if (!isTauriRuntime()) return false;
     try {
       return await invoke<boolean>("keychain_supported");
@@ -1596,11 +1802,21 @@ export const sauApi = {
     }
   },
   async keychainSet(account: string, secret: string): Promise<void> {
+    const electron = getDesktopBridge();
+    if (electron) {
+      await electron.keychainSet(account, secret);
+      return;
+    }
     if (isTauriRuntime()) {
       await invoke("keychain_set", { account, secret });
     }
   },
   async keychainDelete(account: string): Promise<void> {
+    const electron = getDesktopBridge();
+    if (electron) {
+      await electron.keychainDelete(account);
+      return;
+    }
     if (isTauriRuntime()) {
       await invoke("keychain_delete", { account });
     }
@@ -1639,6 +1855,11 @@ export const sauApi = {
       body: JSON.stringify({ defer_if_busy: deferIfBusy }),
     }),
   async quitApp(): Promise<void> {
+    const electron = getDesktopBridge();
+    if (electron) {
+      await electron.quitApp();
+      return;
+    }
     if (isTauriRuntime()) {
       await invoke("quit_app");
     }
@@ -1646,6 +1867,15 @@ export const sauApi = {
   async openExternalUrl(rawUrl: string): Promise<void> {
     const url = rawUrl.trim();
     if (!/^https?:\/\//i.test(url)) return;
+    const electron = getDesktopBridge();
+    if (electron) {
+      try {
+        await electron.openExternalUrl(url);
+        return;
+      } catch {
+        // Fallback to local daemon
+      }
+    }
     if (isTauriRuntime()) {
       try {
         await invoke("open_external_url", { url });
@@ -1653,6 +1883,8 @@ export const sauApi = {
       } catch {
         // Fallback to local daemon if Tauri binary hasn't been rebuilt yet
       }
+    }
+    if (isElectronRuntime() || isTauriRuntime()) {
       try {
         await apiRequest<{ ok: boolean; url: string }>("/api/v1/system/open-url", {
           method: "POST",
@@ -1977,6 +2209,62 @@ export interface XCredentialsUpdateRequest {
   verify_now?: boolean;
 }
 
+export interface YouTubeCredentialsStatus {
+  account_id: string;
+  configured: boolean;
+  browser_configured: boolean;
+  has_access_token: boolean;
+  has_refresh_token: boolean;
+  client_id_masked: string | null;
+  has_client_secret: boolean;
+  callback_uri: string;
+  channel_id: string | null;
+  channel_title: string | null;
+  custom_url: string | null;
+  avatar_url: string | null;
+  updated_at: string | null;
+  verified?: boolean | null;
+  verify_message?: string | null;
+  health_status?: string | null;
+}
+
+export interface YouTubeCredentialsUpdateRequest {
+  client_id?: string | null;
+  client_secret?: string | null;
+  client_secret_json?: string | null;
+  access_token?: string | null;
+  refresh_token?: string | null;
+  verify_now?: boolean;
+}
+
+export interface ThreadsCredentialsStatus {
+  account_id: string;
+  configured: boolean;
+  browser_configured: boolean;
+  has_access_token: boolean;
+  app_id_masked: string | null;
+  has_app_secret: boolean;
+  media_base_url: string | null;
+  user_id: string | null;
+  username: string | null;
+  name: string | null;
+  avatar_url: string | null;
+  expires_at: string | null;
+  updated_at: string | null;
+  verified?: boolean | null;
+  verify_message?: string | null;
+  health_status?: string | null;
+}
+
+export interface ThreadsCredentialsUpdateRequest {
+  app_id?: string | null;
+  app_secret?: string | null;
+  access_token?: string | null;
+  media_base_url?: string | null;
+  clear_media_base_url?: boolean;
+  verify_now?: boolean;
+}
+
 export interface PlatformCatalogEntry {
   key: string;
   label: string;
@@ -2002,6 +2290,8 @@ export const PLATFORM_CATALOG: PlatformCatalogEntry[] = [
   { key: "alipay", label: "支付宝生活号", region: "domestic", supportedContentTypes: ["video"] },
   { key: "hupu", label: "虎扑", region: "domestic", supportedContentTypes: ["video"] },
   { key: "xueqiu", label: "雪球", region: "domestic", supportedContentTypes: ["article"] },
+  { key: "iqiyi", label: "爱奇艺", region: "domestic", supportedContentTypes: ["video"] },
+  { key: "xiaoyuzhou", label: "小宇宙", region: "domestic", supportedContentTypes: ["audio"] },
   {
     key: "xiaohongshu",
     label: "小红书",
@@ -2104,6 +2394,8 @@ export const PLATFORM_SEARCH_ALIASES: Record<string, string[]> = {
   alipay: ["alipay", "支付宝", "生活号", "支付宝生活号"],
   hupu: ["hupu", "虎扑"],
   xueqiu: ["xueqiu", "雪球"],
+  iqiyi: ["iqiyi", "爱奇艺", "爱奇艺号", "aqy"],
+  xiaoyuzhou: ["xiaoyuzhou", "小宇宙", "播客", "xyz", "podcast"],
   xiaohongshu: ["xiaohongshu", "小红书", "xhs"],
   youtube: ["youtube", "油管", "yt"],
   tiktok: ["tiktok", "tt", "国际版抖音"],

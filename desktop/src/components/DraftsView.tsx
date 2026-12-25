@@ -5,6 +5,7 @@ import {
   FileEdit,
   FileText,
   Film,
+  Headphones,
   History,
   Images,
   Loader2,
@@ -61,6 +62,7 @@ function formatBeijingTime(iso: string | null | undefined): string {
 function contentIcon(ct: ContentType) {
   if (ct === "image_note") return Images;
   if (ct === "article") return FileText;
+  if (ct === "audio") return Headphones;
   return Film;
 }
 
@@ -472,7 +474,7 @@ export function DraftsView({
                       size="sm"
                       onClick={() => onOpenLogs(batch.id, job.id)}
                     >
-                      {job.status === "unknown" && !draftPublished ? "去核对" : "查看详情"}
+                      查看详情
                     </Button>
                     {canPublish && (
                       <>

@@ -7,6 +7,7 @@ import {
   Clock,
   FileText,
   Film,
+  Headphones,
   Images,
   RefreshCw,
   Search,
@@ -69,6 +70,7 @@ type LiveFilterKey = "running" | "queued" | "waiting_human" | "unknown" | "faile
 function contentIcon(ct: ContentType) {
   if (ct === "image_note") return Images;
   if (ct === "article") return FileText;
+  if (ct === "audio") return Headphones;
   return Film;
 }
 
@@ -78,6 +80,9 @@ function contentIconTone(ct: ContentType): string {
   }
   if (ct === "article") {
     return "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20";
+  }
+  if (ct === "audio") {
+    return "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20";
   }
   return "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20";
 }
@@ -1291,6 +1296,7 @@ export function LogsView({
                 { value: "video", label: CONTENT_TYPE_LABELS.video },
                 { value: "image_note", label: CONTENT_TYPE_LABELS.image_note },
                 { value: "article", label: CONTENT_TYPE_LABELS.article },
+                { value: "audio", label: CONTENT_TYPE_LABELS.audio },
               ]}
             />
             <Select
@@ -1452,12 +1458,17 @@ export function LogsView({
                         className="h-3.5 w-3.5 cursor-pointer rounded border-input accent-primary"
                       />
                     </th>
-                    <th className="min-w-[260px] px-3 py-2.5 font-medium">作品</th>
-                    <th className="w-[290px] min-w-[230px] px-3 py-2.5 font-medium">分发范围</th>
-                    <th className="w-[128px] px-3 py-2.5 font-medium">发布方式</th>
-                    <th className="w-[215px] px-3 py-2.5 font-medium">执行结果</th>
-                    <th className="w-[96px] px-3 py-2.5 font-medium">创建时间</th>
-                    <th className="w-[100px] px-3 py-2.5 text-right font-medium">操作</th>
+                    <th className="w-[24%] min-w-[190px] max-w-[280px] px-3 py-2.5 font-medium">作品</th>
+                    <th
+                      className="w-[32%] min-w-[260px] px-3 py-2.5 font-medium"
+                      title="绿：成功 · 红：失败 · 橘黄：未知/待确认 · 蓝：执行中 · 灰：未开始 · 紫：草稿"
+                    >
+                      分发范围
+                    </th>
+                    <th className="w-[116px] px-3 py-2.5 font-medium">发布方式</th>
+                    <th className="w-[196px] px-3 py-2.5 font-medium">执行结果</th>
+                    <th className="w-[92px] px-3 py-2.5 font-medium">创建时间</th>
+                    <th className="w-[96px] px-3 py-2.5 text-right font-medium">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
@@ -1488,11 +1499,13 @@ export function LogsView({
                           const isDrawerTarget = drawerBatchId === batch.id;
                           const rowTint = isDrawerTarget
                             ? "bg-primary/5 shadow-[inset_3px_0_0_var(--color-primary)]"
-                            : s.waitingHuman > 0 || s.unknown > 0 || s.unconfirmed > 0
-                              ? "bg-amber-500/[0.035] hover:bg-amber-500/[0.07]"
-                              : s.failed > 0 && !s.isDry
-                                ? "bg-rose-500/[0.035] hover:bg-rose-500/[0.07]"
-                                : "hover:bg-surface-subtle/60";
+                            : s.running > 0
+                              ? "bg-sky-500/[0.03] hover:bg-sky-500/[0.06]"
+                              : s.waitingHuman > 0 || s.unknown > 0 || s.unconfirmed > 0
+                                ? "bg-amber-500/[0.035] hover:bg-amber-500/[0.07]"
+                                : s.failed > 0 && !s.isDry
+                                  ? "bg-rose-500/[0.035] hover:bg-rose-500/[0.07]"
+                                  : "hover:bg-surface-subtle/60";
 
                           const platformAccountNames: Record<string, string[]> = {};
                           for (const j of batch.jobs) {
@@ -1533,8 +1546,8 @@ export function LogsView({
                               </td>
 
                               {/* Work Title + Lightweight Type Icon (NO images) */}
-                              <td className="px-3 py-3 align-middle">
-                                <div className="flex min-w-0 items-center gap-2.5">
+                              <td className="max-w-[280px] px-3 py-3 align-middle">
+                                <div className="flex max-w-[260px] min-w-0 items-center gap-2.5">
                                   <span
                                     className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${contentIconTone(ct)}`}
                                     title={CONTENT_TYPE_LABELS[ct] ?? "视频"}
@@ -1629,6 +1642,43 @@ export function LogsView({
                                       {s.ok}/{s.total} 账号检查
                                     </div>
                                   </div>
+                                ) : s.running > 0 ? (
+                                  <div className="space-y-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <Badge variant="info" className="tabular-nums">
+                                        {s.running} 执行中
+                                      </Badge>
+                                      {s.attention > 0 ? (
+                                        <span
+                                          className={`text-[11px] font-medium tabular-nums ${
+                                            s.waitingHuman > 0 || s.unknown > 0 || s.unconfirmed > 0
+                                              ? "text-amber-700 dark:text-amber-400"
+                                              : "text-rose-600 dark:text-rose-400"
+                                          }`}
+                                        >
+                                          · {s.attention} 待处理
+                                        </span>
+                                      ) : (
+                                        <span className="text-[11px] tabular-nums text-muted-foreground">
+                                          {s.ok}/{s.total}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {s.activeJob && (
+                                      <>
+                                        <div className="h-1.5 w-full max-w-[160px] overflow-hidden rounded-full bg-muted">
+                                          <div
+                                            className="h-full rounded-full bg-sky-500 transition-all duration-300"
+                                            style={{ width: `${pct}%` }}
+                                          />
+                                        </div>
+                                        <div className="truncate text-[11px] tabular-nums text-muted-foreground">
+                                          {PLATFORM_LABELS[s.activeJob.platform] ?? s.activeJob.platform}{" "}
+                                          {pct}% · {formatProgressPhase(prog?.phase || s.activeJob.status, prog?.message)}
+                                        </div>
+                                      </>
+                                    )}
+                                  </div>
                                 ) : s.attention > 0 ? (
                                   <div className="space-y-1">
                                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1642,11 +1692,6 @@ export function LogsView({
                                       >
                                         {s.attention} 待处理
                                       </Badge>
-                                      {s.running > 0 && (
-                                        <span className="text-[11px] font-medium tabular-nums text-sky-600 dark:text-sky-400">
-                                          · {s.running} 执行中
-                                        </span>
-                                      )}
                                     </div>
                                     <div className="text-[11px] tabular-nums text-muted-foreground">
                                       {[
@@ -1659,45 +1704,6 @@ export function LogsView({
                                         .filter(Boolean)
                                         .join(" · ")}
                                     </div>
-                                    {s.activeJob && (
-                                      <div className="space-y-0.5">
-                                        <div className="h-1 w-full max-w-[160px] overflow-hidden rounded-full bg-muted">
-                                          <div
-                                            className="h-full rounded-full bg-sky-500 transition-all duration-300"
-                                            style={{ width: `${pct}%` }}
-                                          />
-                                        </div>
-                                        <div className="truncate text-[10px] tabular-nums text-muted-foreground">
-                                          {PLATFORM_LABELS[s.activeJob.platform] ?? s.activeJob.platform}{" "}
-                                          {pct}% · {formatProgressPhase(prog?.phase || s.activeJob.status, prog?.message)}
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>
-                                ) : s.running > 0 ? (
-                                  <div className="space-y-1">
-                                    <div className="flex items-center gap-1.5">
-                                      <Badge variant="info" className="tabular-nums">
-                                        {s.running} 执行中
-                                      </Badge>
-                                      <span className="text-[11px] tabular-nums text-muted-foreground">
-                                        {s.ok}/{s.total}
-                                      </span>
-                                    </div>
-                                    {s.activeJob && (
-                                      <>
-                                        <div className="h-1.5 w-full max-w-[160px] overflow-hidden rounded-full bg-muted">
-                                          <div
-                                            className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-                                            style={{ width: `${pct}%` }}
-                                          />
-                                        </div>
-                                        <div className="truncate text-[11px] tabular-nums text-muted-foreground">
-                                          {PLATFORM_LABELS[s.activeJob.platform] ?? s.activeJob.platform}{" "}
-                                          {pct}%
-                                        </div>
-                                      </>
-                                    )}
                                   </div>
                                 ) : s.draftSaved > 0 && s.draftSaved === s.total ? (
                                   <Badge variant="secondary" className="tabular-nums">
@@ -1761,7 +1767,7 @@ export function LogsView({
                                 className="px-3 py-3 align-middle text-right"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                {s.primaryCta ? (
+                                {s.primaryCta && s.running === 0 ? (
                                   <Button
                                     size="sm"
                                     variant="outline"

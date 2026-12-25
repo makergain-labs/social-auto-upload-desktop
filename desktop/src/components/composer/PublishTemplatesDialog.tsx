@@ -228,6 +228,7 @@ export function PublishTemplatesDialog({
                   { value: "video", label: "视频" },
                   { value: "image_note", label: "图文" },
                   { value: "article", label: "文章" },
+                  { value: "audio", label: "音频" },
                 ]}
               />
               <Select
