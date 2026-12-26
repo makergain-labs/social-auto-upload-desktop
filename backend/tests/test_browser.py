@@ -92,10 +92,21 @@ def test_ensure_account_profile_dir_rejects_traversal(tmp_path: Path, bad_id: st
         ensure_account_profile_dir(tmp_path / "profiles", bad_id)
 
 
-def test_build_desktop_chrome_user_agent_extracts_version_and_os(tmp_path: Path) -> None:
-    fake_chrome = tmp_path / "Google Chrome"
-    fake_chrome.write_text("#!/bin/sh\necho 'Google Chrome 145.0.7500.12'\n", encoding="utf-8")
-    os.chmod(fake_chrome, 0o755)
+def test_build_desktop_chrome_user_agent_extracts_version_and_os(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if os.name == "nt":
+        fake_chrome = tmp_path / "chrome.exe"
+        fake_chrome.write_bytes(b"")
+        monkeypatch.setattr(
+            "sadou.browser._probe_browser_version",
+            lambda _p: "Google Chrome 145.0.7500.12",
+        )
+    else:
+        fake_chrome = tmp_path / "Google Chrome"
+        fake_chrome.write_text("#!/bin/sh\necho 'Google Chrome 145.0.7500.12'\n", encoding="utf-8")
+        os.chmod(fake_chrome, 0o755)
 
     ua_mac = build_desktop_chrome_user_agent(fake_chrome, platform_name="Darwin")
     assert "HeadlessChrome" not in ua_mac
