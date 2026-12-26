@@ -21,6 +21,7 @@ export function createWebHost(): DesktopHost {
       throw new Error("Web 预览模式不支持系统凭据库");
     },
     keychainDelete: async () => {},
+    setBrandMood: async () => {},
     quitApp: async () => {},
     openExternalUrl: async (url) => {
       if (typeof window !== "undefined") {

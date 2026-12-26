@@ -361,6 +361,13 @@ export default function App() {
   const logoMood: BrandLogoMood =
     publishingCount > 0 ? "publishing" : harvestActive ? "harvest" : "idle";
 
+  // Local click previews stay in the sidebar. Only real state changes reach the OS.
+  useEffect(() => {
+    getDesktopHost().setBrandMood(logoMood).catch((error) => {
+      console.warn("无法切换系统投稿图标", error);
+    });
+  }, [logoMood]);
+
   const hasUpdateAvailable = Boolean(
     updateState && ["available", "downloaded", "waiting_idle"].includes(updateState.status),
   );

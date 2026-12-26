@@ -53,5 +53,5 @@ node --test telemetry-worker/test/worker.test.mjs
 
 1. 在 Cloudflare 创建 D1 数据库 `sadou-telemetry` 并执行 [`schema.sql`](schema.sql)。
 2. 在 [`cloudflare.config.ts`](cloudflare.config.ts) 中替换 Worker 名称、D1 数据库名与 ID、限流命名空间以及自定义域名。保留绑定名 `DB` 和 `INGEST_LIMITER`。
-3. 在 `telemetry-worker` 目录执行 `npm ci`，再执行 `npx cf deploy --dry-run` 核对配置。确认目标账号及绑定后，用 `npx cf deploy` 发布。每日定时任务会清理超过 14 天的记录。
+3. 在 `telemetry-worker` 目录执行 `npm ci`，再执行 `npm run deploy -- --dry-run` 核对配置。确认目标账号及绑定后，用 `npm run deploy` 发布。该命令通过 cf CLI 构建，并从仓库的 `desktop/` 目录同步夜森林图标到同域静态资源。每日定时任务会清理超过 14 天的记录。
 4. 在桌面端设置或环境变量 `SAU_TELEMETRY_ENDPOINT` 中填入你的私有实例地址。

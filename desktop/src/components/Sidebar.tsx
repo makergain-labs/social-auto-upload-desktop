@@ -242,8 +242,8 @@ export function Sidebar({
     >
       {/* Brand mark + top collapse toggle */}
       {!collapsed ? (
-        <div className="mb-4 flex shrink-0 items-center justify-between gap-1.5 px-1">
-          <div className="flex min-w-0 items-center gap-2.5 overflow-visible" title={brandTooltip}>
+        <div className="mb-4 flex shrink-0 items-center justify-between gap-1 pl-0.5">
+          <div className="flex min-w-0 items-center gap-2 overflow-visible" title={brandTooltip}>
             <BrandLogo
               size={34}
               animated
@@ -252,14 +252,14 @@ export function Sidebar({
               interactivePreview
             />
             <div className="min-w-0 leading-tight">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <div className="truncate text-sm font-semibold tracking-tight">撒豆自动投稿</div>
+              <div className="flex min-w-0 items-center gap-1">
+                <div className="truncate text-[13px] font-semibold tracking-tight">撒豆自动投稿</div>
                 {versionStage.isPrerelease && (
                   <button
                     type="button"
                     onClick={() => onOpenAbout?.()}
                     title={`${versionStage.fullLabel} · 快速迭代中，点击查看版本与反馈入口`}
-                    className="shrink-0 rounded-md border border-amber-500/30 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-semibold leading-none tracking-wide text-amber-700 transition-colors hover:bg-amber-500/20 dark:border-amber-400/30 dark:text-amber-300"
+                    className="shrink-0 rounded-md border border-amber-500/30 bg-amber-500/12 px-0.5 py-0.5 text-[10px] font-semibold leading-none text-amber-700 transition-colors hover:bg-amber-500/20 dark:border-amber-400/30 dark:text-amber-300"
                   >
                     {versionStage.shortLabel}
                   </button>
@@ -269,9 +269,9 @@ export function Sidebar({
                 className={cn(
                   "truncate text-[11px] transition-colors",
                   logoMood === "publishing"
-                    ? "font-medium text-emerald-600 dark:text-emerald-400"
+                    ? "font-medium text-sky-700 dark:text-cyan-300"
                     : logoMood === "harvest"
-                      ? "font-medium text-amber-600 dark:text-amber-400"
+                      ? "font-medium text-amber-700 dark:text-amber-400"
                       : "text-muted-foreground",
                 )}
               >

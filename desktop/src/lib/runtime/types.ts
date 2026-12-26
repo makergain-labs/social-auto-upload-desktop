@@ -1,3 +1,5 @@
+import type { BrandLogoMood } from "@/assets/brandMark";
+
 export type DesktopRuntimeKind = "tauri" | "web";
 
 export interface DaemonConnectionInfo {
@@ -21,6 +23,7 @@ export interface DesktopHost {
   keychainSet: (account: string, secret: string) => Promise<void>;
   keychainGet: (account: string) => Promise<string>;
   keychainDelete: (account: string) => Promise<void>;
+  setBrandMood: (mood: BrandLogoMood) => Promise<void>;
   quitApp: () => Promise<void>;
   openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
   getPathForFile: (file: File) => string;

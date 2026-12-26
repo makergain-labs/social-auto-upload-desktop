@@ -1,8 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { BEAN_BODY, SEEDS } from "@/assets/brandMark";
+import { BEAN_BODY, BEAN_OUTLINE, SEEDS, type BrandLogoMood } from "@/assets/brandMark";
 
-export type BrandLogoMood = "idle" | "publishing" | "harvest";
+export type { BrandLogoMood } from "@/assets/brandMark";
+
+// Keep the counter transparent on both light and dark sidebar surfaces.
+const marks = {
+  idle: BEAN_BODY,
+  publishing: BEAN_OUTLINE +
+    "M249 616 Q249 596 264 581 L432 413 Q467 378 502 413 L670 581 " +
+    "A50 50 0 0 1 600 651 L517 568 V766 A50 50 0 0 1 417 766 V568 L334 651 A50 50 0 0 1 249 616 Z",
+  harvest: BEAN_OUTLINE +
+    "M228 640 A50 50 0 0 1 298 568 L403 670 L641 460 A50 50 0 0 1 707 534 " +
+    "L434 776 Q400 806 366 775 Z",
+};
 
 type PreviewStage = "toss" | "gold" | null;
 
@@ -132,28 +143,38 @@ export function BrandLogo({
       className={`shrink-0 select-none overflow-visible ${interactivePreview && mood === "idle" ? "cursor-pointer" : ""} ${className}`.trim()}
     >
       <motion.path
-        d={BEAN_BODY}
+        d={marks[effectiveMood]}
         fillRule="evenodd"
-        className={isGold ? "fill-amber-500 dark:fill-amber-300" : "fill-[#008B57] dark:fill-[#67F89B]"}
-        initial={false}
-        animate={{ y: toss ? [0, isGold ? -48 : 24, 0] : 0 }}
+        className={isGold ? "fill-amber-500 dark:fill-amber-300"
+          : isPublishing ? "fill-sky-600 dark:fill-cyan-300" : "fill-[#008B57] dark:fill-[#67F89B]"}
+        initial={{ y: 0 }}
+        animate={{ y: toss ? (isGold ? [0, -70, 12, 0] : [0, 44, -28, 0]) : 0 }}
         transition={{
-          duration: isPublishing ? 1.45 : 0.6,
+          duration: isPublishing ? 1.25 : 0.6,
           repeat: isPublishing && toss ? Infinity : 0,
           ease: "easeInOut",
         }}
       />
-      <g className={isGold ? "fill-amber-400 dark:fill-yellow-200" : "fill-[#008B57] dark:fill-[#D1FC56]"}>
+      <g className={isGold ? "fill-amber-400 dark:fill-yellow-200"
+        : isPublishing ? "fill-cyan-500 dark:fill-cyan-100" : "fill-[#008B57] dark:fill-[#D1FC56]"}>
         {SEEDS.map(({ transform, rx, ry, dx, dy }, index) => (
           <motion.g
             key={transform}
-            initial={false}
-            animate={toss ? { x: [0, dx, 0], y: [0, dy, 0] } : { x: 0, y: 0 }}
+            initial={{ x: 0, y: 0, opacity: 1 }}
+            animate={isPublishing && toss ? {
+              x: [0, -dx, dx * 2.5, dx * 3, -dx, 0],
+              y: [0, -dy, dy * 2.5, dy * 3, -dy, 0],
+              opacity: [1, 1, 1, 0, 0, 1],
+            } : {
+              x: toss ? [0, dx * 1.6, 0] : 0,
+              y: toss ? [0, dy * 1.6, 0] : 0,
+              opacity: 1,
+            }}
             transition={{
-              duration: isPublishing ? 1.45 : 0.6,
+              duration: isPublishing ? 1.25 : 0.6,
               repeat: isPublishing && toss ? Infinity : 0,
               ease: "easeInOut",
-              delay: toss ? index * 0.12 : 0,
+              delay: toss ? index * (isPublishing ? 0.48 : 0.1) : 0,
             }}
           >
             <ellipse transform={transform} rx={rx} ry={ry} />

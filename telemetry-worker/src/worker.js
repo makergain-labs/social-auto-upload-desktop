@@ -12,6 +12,8 @@
  *   crash summaries (crash_groups). Automatically purges rows older than 14 days.
  */
 
+import { BEAN_BODY, SEEDS } from "../../desktop/src/assets/brandMark.ts";
+
 export const MAX_BODY_BYTES = 4096;
 export const GITHUB_REPO_URL = "https://github.com/makergain-labs/social-auto-upload-desktop";
 export const WORKER_SOURCE_URL = `${GITHUB_REPO_URL}/tree/main/telemetry-worker`;
@@ -2048,6 +2050,10 @@ export function renderStatusHtml(payload) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>撒豆 · 平台气象台</title>
+  <link rel="icon" href="/favicon.ico?v=3" sizes="any" />
+  <link rel="icon" href="/favicon.png?v=3" type="image/png" sizes="64x64" />
+  <link rel="icon" href="/favicon.svg?v=3" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3" sizes="180x180" />
   <style>
     :root {
       color-scheme: light dark;
@@ -2109,7 +2115,12 @@ export function renderStatusHtml(payload) {
     }
     .wrap { max-width: 920px; margin: 0 auto; padding: 28px 18px 64px; }
     header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 14px; margin-bottom: 18px; }
-    h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+    h1 { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+    .brand-logo { width: 1.45em; height: 1.45em; flex: none; fill: #008B57; }
+    @media (prefers-color-scheme: dark) {
+      .brand-logo { fill: #67F89B; }
+      .brand-logo ellipse { fill: #D1FC56; }
+    }
     .sub { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
     .wins { display: inline-flex; border: 1px solid var(--border); background: var(--card); border-radius: 10px; padding: 3px; gap: 2px; }
     .wins a { text-decoration: none; font-size: 12px; font-weight: 500; padding: 6px 12px; border-radius: 7px; color: var(--muted); white-space: nowrap; }
@@ -2511,7 +2522,13 @@ export function renderStatusHtml(payload) {
   <div class="wrap">
     <header>
       <div>
-        <h1>撒豆 · 平台气象台</h1>
+        <h1>
+          <svg class="brand-logo" aria-hidden="true" viewBox="0 0 1000 1000">
+            <path fill-rule="evenodd" d="${BEAN_BODY}"/>
+            ${SEEDS.map(({ transform, rx, ry }) => `<ellipse transform="${transform}" rx="${rx}" ry="${ry}"/>`).join("")}
+          </svg>
+          撒豆 · 平台气象台
+        </h1>
         <p class="sub">${latestBanner}统计口径：<strong>${scopeLabel}</strong> · 健康率已剔除登录过期与参数错误 · 最多保留 ${RETENTION_DAYS} 天</p>
       </div>
       <nav class="wins" aria-label="统计时间粒度">

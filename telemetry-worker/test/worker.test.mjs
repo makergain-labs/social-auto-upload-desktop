@@ -398,6 +398,10 @@ test("status HTML page includes all 23 platforms and privacy disclosure", async 
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-type") || "", /text\/html/);
   const html = await res.text();
+  assert.match(html, /<h1>\s*<svg class="brand-logo"[^>]*>[\s\S]*?<\/svg>\s*撒豆 · 平台气象台/);
+  for (const file of ["favicon.svg", "favicon.png", "favicon.ico", "apple-touch-icon.png"]) {
+    assert.ok(html.includes(`href="/${file}?v=3"`));
+  }
   for (const p of PLATFORMS) {
     assert.ok(html.includes(p.display_name), `missing ${p.display_name}`);
   }

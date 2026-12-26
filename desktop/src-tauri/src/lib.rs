@@ -1,10 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::{fs::{self, OpenOptions}, io::Write, net::{SocketAddr, TcpStream}, path::PathBuf, process::{Child, Command, Stdio}, sync::{Arc, Mutex}, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
+use std::{fs::{self, OpenOptions}, io::Write, net::{SocketAddr, TcpStream}, path::PathBuf, process::{Child, Command, Stdio}, sync::{Arc, Mutex}, thread, time::Duration};
 use tauri::{menu::{Menu, MenuItem}, tray::{MouseButton, TrayIconBuilder, TrayIconEvent}, Manager, RunEvent, WindowEvent};
-
 #[derive(Default)] struct DaemonState(Arc<Mutex<Option<Child>>>);
 #[derive(Serialize, Deserialize)] struct DaemonConnection { host: String, port: u16, token: String }
-
 fn platform_home_dir() -> PathBuf {
     #[cfg(target_os = "windows")] if let Some(p) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) { return PathBuf::from(p); }
     #[cfg(target_os = "windows")] if let (Some(d), Some(p)) = (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH")) {
@@ -12,7 +10,6 @@ fn platform_home_dir() -> PathBuf {
     }
     std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
-
 fn sadou_home() -> PathBuf {
     for key in ["SADOU_HOME", "SAU_DESKTOP_HOME"] {
         if let Ok(raw) = std::env::var(key) { let t = raw.trim();
@@ -38,16 +35,10 @@ fn request_graceful_daemon_shutdown(child: &mut Child) {
     let _ = child.kill(); let _ = child.wait();
 }
 fn utc_date_ts() -> (String, String) {
-    let s = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
-    let (days, sod) = (s.div_euclid(86_400), s.rem_euclid(86_400));
-    let z = days + 719_468; let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097;
-    let doe = (z - era * 146_097) as u64; let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); let mp = (5 * doy + 2) / 153;
-    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
-    let date = format!("{:04}-{m:02}-{d:02}", (yoe as i64) + era * 400 + i64::from(m <= 2));
-    (date.clone(), format!("{date}T{:02}:{:02}:{:02}Z", sod / 3_600, (sod % 3_600) / 60, sod % 60))
+    let now = time::OffsetDateTime::now_utc();
+    let (h, m, s) = now.to_hms();
+    (now.date().to_string(), format!("{}T{h:02}:{m:02}:{s:02}Z", now.date()))
 }
-
 fn bootstrap_log_path() -> PathBuf { sadou_home().join("logs").join(format!("daemon-bootstrap-{}.log", utc_date_ts().0)) }
 fn open_bootstrap_log() -> Option<fs::File> {
     let p = bootstrap_log_path();
@@ -84,8 +75,7 @@ fn resolve_embedded_python(app: &tauri::AppHandle) -> Option<(PathBuf, PathBuf)>
     None
 }
 
-#[tauri::command]
-async fn get_daemon_connection(state: tauri::State<'_, DaemonState>) -> Result<DaemonConnection, String> {
+#[tauri::command] async fn get_daemon_connection(state: tauri::State<'_, DaemonState>) -> Result<DaemonConnection, String> {
     let child_arc = Arc::clone(&state.0);
     tauri::async_runtime::spawn_blocking(move || {
         for _ in 0..80 {
@@ -99,36 +89,26 @@ async fn get_daemon_connection(state: tauri::State<'_, DaemonState>) -> Result<D
         Err("等待本地 Python 控制面启动超时".into())
     }).await.map_err(|e| format!("读取控制面连接失败: {e}"))?
 }
-
-#[tauri::command]
-fn keychain_supported() -> bool { cfg!(any(target_os = "macos", target_os = "windows")) }
-
-#[tauri::command]
-fn keychain_set(account: String, secret: String) -> Result<(), String> {
+#[tauri::command] fn keychain_supported() -> bool { cfg!(any(target_os = "macos", target_os = "windows")) }
+#[tauri::command] fn keychain_set(account: String, secret: String) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     { let e = keyring::Entry::new("com.makergain.sadou", &account).map_err(|e| format!("系统凭据库初始化失败: {e}"))?; return e.set_password(&secret).map_err(|e| format!("系统凭据库写入失败: {e}")); }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     { let _ = (account, secret); Err("当前操作系统暂未启用系统凭据库安全存储，请暂勿在此保存外部 API 密钥".into()) }
 }
-
-#[tauri::command]
-fn keychain_get(account: String) -> Result<String, String> {
+#[tauri::command] fn keychain_get(account: String) -> Result<String, String> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     { for svc in ["com.makergain.sadou", "com.makergain.saudesktop"] { if let Ok(p) = keyring::Entry::new(svc, &account).and_then(|e| e.get_password()) { return Ok(p); } } return Err("系统凭据库未找到该条目".into()); }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     { let _ = account; Err("当前平台暂未启用系统凭据库桥接".into()) }
 }
-
-#[tauri::command]
-fn keychain_delete(account: String) -> Result<(), String> {
+#[tauri::command] fn keychain_delete(account: String) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     for svc in ["com.makergain.sadou", "com.makergain.saudesktop"] { if let Ok(e) = keyring::Entry::new(svc, &account) { if let Err(err) = e.delete_credential() { if !matches!(err, keyring::Error::NoEntry) { return Err(format!("系统凭据库删除失败: {err}")); } } } }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))] { let _ = account; } Ok(())
 }
 #[tauri::command] fn quit_app(app: tauri::AppHandle) { app.exit(0); }
-
-#[tauri::command]
-fn open_external_url(url: String) -> Result<(), String> {
+#[tauri::command] fn open_external_url(url: String) -> Result<(), String> {
     let t = url.trim();
     let rest = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://"));
     if !rest.is_some_and(|r| !r.is_empty()) || t.chars().any(|c| matches!(c, '\r' | '\n' | '\0')) { return Err("仅支持打开 http/https 链接".into()); }
@@ -137,7 +117,6 @@ fn open_external_url(url: String) -> Result<(), String> {
     #[cfg(all(unix, not(target_os = "macos")))] let mut cmd = { let mut c = Command::new("xdg-open"); c.arg(t); c };
     cmd.spawn().map_err(|e| format!("无法打开浏览器: {e}"))?; Ok(())
 }
-
 fn spawn_python_daemon(app: &tauri::AppHandle) -> Option<Child> {
     if let Ok(conn) = read_daemon_info() { if is_port_reachable(&conn.host, conn.port) { return None; } }
     let _ = fs::remove_file(sadou_home().join("daemon.json"));
@@ -168,15 +147,37 @@ fn spawn_python_daemon(app: &tauri::AppHandle) -> Option<Child> {
     }
 }
 
+#[tauri::command] fn set_brand_mood(app: tauri::AppHandle, mood: &str) -> Result<(), String> {
+    let tray = app.tray_by_id("main").ok_or("Missing tray")?;
+    let icon = match mood {
+        "publishing" => Some(tauri::include_image!("./icons/tray-publishing.png")),
+        "harvest" => Some(tauri::include_image!("./icons/tray-harvest.png")),
+        "idle" => None, _ => return Err("Unknown icon".into()),
+    };
+    #[cfg(target_os = "macos")] {
+        use objc2::{AllocAnyThread, MainThreadMarker};
+        use objc2_app_kit::{NSApplication, NSImage};
+        let png: Option<&[u8]> = match mood { "publishing" => Some(include_bytes!("../icons/publishing.png")), "harvest" => Some(include_bytes!("../icons/harvest.png")), _ => None };
+        app.run_on_main_thread(move || {
+            let image = png.and_then(|bytes| NSImage::initWithData(NSImage::alloc(), &objc2_foundation::NSData::with_bytes(bytes)));
+            // AppKit runs on the main thread. Passing nil restores the bundle icon.
+            unsafe { NSApplication::sharedApplication(MainThreadMarker::new().unwrap()).setApplicationIconImage(image.as_deref()) }
+        }).map_err(|e| e.to_string())?;
+        if icon.is_none() { return tray.set_icon_templated(Some(tauri::include_image!("./icons/tray-icon-macos.png"))).map_err(|e| e.to_string()); }
+    }
+    #[cfg(not(target_os = "macos"))] if let (Some(w), Some(img)) = (app.get_webview_window("main"), icon.clone().or_else(|| app.default_window_icon().cloned())) { let _ = w.set_icon(img); }
+    tray.set_icon(icon.or_else(|| Some(tauri::include_image!("./icons/tray-icon.png")))).map_err(|e| e.to_string())
+}
+
 pub fn run() {
     let app = tauri::Builder::default().manage(DaemonState::default())
-        .invoke_handler(tauri::generate_handler![get_daemon_connection, keychain_supported, keychain_set, keychain_get, keychain_delete, quit_app, open_external_url])
+        .invoke_handler(tauri::generate_handler![get_daemon_connection, keychain_supported, keychain_set, keychain_get, keychain_delete, quit_app, open_external_url, set_brand_mood])
         .setup(|app| {
             let handle = app.handle().clone();
         if let Some(child) = spawn_python_daemon(&handle) { *app.state::<DaemonState>().0.lock().unwrap() = Some(child); }
         let menu = Menu::with_items(app, &[&MenuItem::with_id(app, "show", "打开主界面", true, None::<&str>)?, &MenuItem::with_id(app, "quit", "退出 撒豆自动投稿", true, None::<&str>)?])?;
-        #[cfg(target_os = "macos")] let tray = TrayIconBuilder::new().menu(&menu).icon_templated(tauri::include_image!("./icons/tray-icon-macos.png"));
-        #[cfg(not(target_os = "macos"))] let tray = TrayIconBuilder::new().menu(&menu).icon(tauri::include_image!("./icons/tray-icon.png"));
+        #[cfg(target_os = "macos")] let tray = TrayIconBuilder::with_id("main").menu(&menu).icon_templated(tauri::include_image!("./icons/tray-icon-macos.png"));
+        #[cfg(not(target_os = "macos"))] let tray = TrayIconBuilder::with_id("main").menu(&menu).icon(tauri::include_image!("./icons/tray-icon.png"));
         let _tray = tray
             .on_menu_event(|app, e| match e.id.as_ref() { "show" => if let Some(w) = app.get_webview_window("main") { let _ = w.show(); let _ = w.set_focus(); }, "quit" => app.exit(0), _ => {} })
             .on_tray_icon_event(|t, e| if let TrayIconEvent::Click { button: MouseButton::Left, .. } = e { if let Some(w) = t.app_handle().get_webview_window("main") { let _ = w.show(); let _ = w.set_focus(); } })

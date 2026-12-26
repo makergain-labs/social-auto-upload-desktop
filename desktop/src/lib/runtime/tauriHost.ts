@@ -20,6 +20,7 @@ export function createTauriHost(): DesktopHost {
     keychainSet: (account, secret) => call<void>("keychain_set", { account, secret }),
     keychainGet: (account) => call<string>("keychain_get", { account }),
     keychainDelete: (account) => call<void>("keychain_delete", { account }),
+    setBrandMood: (mood) => call<void>("set_brand_mood", { mood }),
     quitApp: () => call<void>("quit_app"),
     openExternalUrl: async (url) => {
       await call<void>("open_external_url", { url });
