@@ -26,8 +26,8 @@ import type { BrandLogoMood } from "@/components/BrandLogo";
 import { SettingsView } from "@/components/SettingsView";
 import { DesktopPrompts } from "@/components/DesktopPrompts";
 import { Sidebar, type NavKey } from "@/components/Sidebar";
-import type { UiFontScalePreset } from "@/components/FontScalePopover";
 import { useDaemonSync } from "@/hooks/useDaemonSync";
+import { useAppearance } from "@/lib/appearance";
 import { MOTION_TRANSITIONS } from "@/lib/motion";
 import { hasUnreadHarvest, saveUnreadHarvest, watchHarvestView } from "@/lib/harvestNotice";
 import { getDesktopHost } from "@/lib/runtime";
@@ -39,30 +39,10 @@ import {
   type PublishBatch,
 } from "@/lib/api";
 
-const UI_FONT_SCALE_STORAGE_KEY = "sau.uiFontScale";
-const UI_FONT_SCALE_ORDER: UiFontScalePreset[] = ["auto", "md", "lg", "xl"];
-const UI_FONT_SCALE_VALUES: Record<UiFontScalePreset, number> = {
-  auto: 1,
-  md: 1.08,
-  lg: 1.16,
-  xl: 1.24,
-};
-
-function readInitialFontScale(): UiFontScalePreset {
-  try {
-    const raw = localStorage.getItem(UI_FONT_SCALE_STORAGE_KEY);
-    if (raw === "auto" || raw === "md" || raw === "lg" || raw === "xl") return raw;
-  } catch {
-    // ignore storage errors
-  }
-  return "auto";
-}
-
 export default function App() {
   const [nav, setNav] = useState<NavKey>("dashboard");
-  const [dark, setDark] = useState(false);
+  const appearance = useAppearance();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [fontScalePreset, setFontScalePreset] = useState<UiFontScalePreset>(readInitialFontScale);
   const {
     health,
     browsers,
@@ -132,46 +112,6 @@ export default function App() {
       ? `撒豆自动投稿 · ${versionStage.shortLabel}`
       : "撒豆自动投稿";
   }, [versionStage.shortLabel]);
-
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", dark);
-  }, [dark]);
-
-  useEffect(() => {
-    document.documentElement.style.setProperty(
-      "--ui-font-scale",
-      String(UI_FONT_SCALE_VALUES[fontScalePreset]),
-    );
-    try {
-      localStorage.setItem(UI_FONT_SCALE_STORAGE_KEY, fontScalePreset);
-    } catch {
-      // ignore storage errors
-    }
-  }, [fontScalePreset]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      if (event.key === "=" || event.key === "+") {
-        event.preventDefault();
-        setFontScalePreset((curr) => {
-          const idx = UI_FONT_SCALE_ORDER.indexOf(curr);
-          return UI_FONT_SCALE_ORDER[Math.min(UI_FONT_SCALE_ORDER.length - 1, idx + 1)];
-        });
-      } else if (event.key === "-" || event.key === "_") {
-        event.preventDefault();
-        setFontScalePreset((curr) => {
-          const idx = UI_FONT_SCALE_ORDER.indexOf(curr);
-          return UI_FONT_SCALE_ORDER[Math.max(0, idx - 1)];
-        });
-      } else if (event.key === "0") {
-        event.preventDefault();
-        setFontScalePreset("auto");
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -415,14 +355,7 @@ export default function App() {
         active={nav}
         onSelect={handleSelectNav}
         onOpenAttentionLogs={() => openLogs(undefined, undefined, true, "list")}
-        health={health}
-        sseConnected={sseConnected}
-        dark={dark}
-        onToggleTheme={() => setDark((d) => !d)}
-        onOpenDisclaimer={() => {
-          setDisclaimerRequired(false);
-          setDisclaimerOpen(true);
-        }}
+        connected={sseConnected}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         draftCount={drafts.length}
@@ -433,14 +366,6 @@ export default function App() {
         publishingCount={publishingCount}
         publishBurstKey={publishBurstKey}
         logoMood={logoMood}
-        telemetryState={telemetryState}
-        fontScalePreset={fontScalePreset}
-        onSelectFontScale={setFontScalePreset}
-        appVersion={appVersion}
-        onOpenAbout={() => {
-          setSettingsInitialTab("about");
-          setNav("settings");
-        }}
       />
 
       <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
@@ -621,6 +546,7 @@ export default function App() {
               )}
               {nav === "settings" && (
                 <SettingsView
+                  appearance={appearance}
                   manifest={manifest}
                   policies={policies}
                   accounts={accounts}

@@ -322,9 +322,10 @@ class JobScheduler:
         try:
             self.notifier.notify(
                 "complete",
-                title="撒豆自动投稿 素材已丢失",
+                title="要发的文件找不到了",
                 subtitle=title,
-                message=f"原文件不存在或已被移动：{Path(missing_path).name}，请前往「投稿记录」重新关联后再发布。",
+                message=f"{Path(missing_path).name} 被移动或删除了，请到任务中心重新选择文件。",
+                tag=f"b{str(batch.get('id') or job_id)[-14:]}",
                 extra={"job_id": job_id, "batch_id": batch.get("id"), "missing_path": missing_path},
             )
         except Exception:
@@ -363,7 +364,7 @@ class JobScheduler:
                     continue
                 due_raw = resolve_job_scheduled_at(job_payload, batch.get("scheduled_at"))
                 effective_mode = effective_publish_mode(job_payload, batch.get("scheduled_at"))
-                detail = f"原素材文件已丢失或被移动：{missing[0]}，请前往「投稿记录」重新关联文件后再发布"
+                detail = f"原素材文件已丢失或被移动：{missing[0]}，请到任务中心重新选择文件"
                 self._fail_queued_job(
                     job_id,
                     detail,
@@ -396,11 +397,21 @@ class JobScheduler:
         fail_cnt = statuses.count("failed")
         unk_cnt = statuses.count("unknown")
         title = batch.get("title_hint") or batch_id
+        if not (ok_cnt or fail_cnt or unk_cnt):
+            return  # The user cancelled all of it.
+        parts = [
+            f"{ok_cnt} 个账号发布成功" if ok_cnt else "",
+            f"{fail_cnt} 个没发出去" if fail_cnt else "",
+            f"{unk_cnt} 个要你看一眼发没发成" if unk_cnt else "",
+        ]
+        needs_user = bool(fail_cnt or unk_cnt)
         self.notifier.notify(
             "complete",
-            title="撒豆自动投稿 投稿完成",
+            title="有投稿要你处理" if needs_user else "发布成功",
             subtitle=title,
-            message=f"成功 {ok_cnt} · 失败 {fail_cnt} · 待核对 {unk_cnt}",
+            message="，".join(part for part in parts if part),
+            # Successes replace each other, so a big batch does not fill the screen. Problems stay.
+            tag=f"b{batch_id[-14:]}" if needs_user else "done",
             extra={"batch_id": batch_id, "success": ok_cnt, "failed": fail_cnt, "unknown": unk_cnt},
         )
 
@@ -623,7 +634,7 @@ class JobScheduler:
             if self.check_media_exists and not _is_job_dry_run(job):
                 missing_now = find_missing_batch_media(batch, job_payload)
                 if missing_now:
-                    detail = f"原素材文件已丢失或被移动：{missing_now[0]}，请前往「投稿记录」重新关联文件后再发布"
+                    detail = f"原素材文件已丢失或被移动：{missing_now[0]}，请到任务中心重新关联文件后再发布"
                     self._fail_queued_job(
                         job_id,
                         detail,
@@ -968,7 +979,7 @@ class JobScheduler:
                     mismatch_msg = f"无法读取原视频文件以核验指纹（{video_file}）：{exc}，请重新关联文件后再发布"
                 else:
                     mismatch_msg = (
-                        f"原视频文件内容已发生变化（指纹不匹配），为避免误发未确认内容已暂停；请前往「投稿记录」重新关联并确认文件后再发布"
+                        f"原视频文件内容已发生变化（指纹不匹配），为避免误发未确认内容已暂停；请到任务中心重新关联并确认文件后再发布"
                         if actual_sha.lower() != expected_sha
                         else ""
                     )
@@ -1082,7 +1093,8 @@ class JobScheduler:
                     if self.notifier is not None:
                         self.notifier.notify(
                             "waiting_human",
-                            title="需要人工接力验证",
+                            title="平台要你验证一下",
+                            tag=f"h{job_id[-14:]}",
                             subtitle=platform,
                             message=event.message or "请在打开的浏览器完成扫码或验证",
                             extra={"job_id": job_id, "platform": platform},

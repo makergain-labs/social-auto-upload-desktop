@@ -84,6 +84,7 @@ Write-Host "==> [4/5] Staging installer payload" -ForegroundColor Cyan
 if (Test-Path $StageDir) { Remove-Item $StageDir -Recurse -Force }
 New-Item -ItemType Directory -Path (Join-Path $StageDir "resources") -Force | Out-Null
 Copy-Item $ExePath (Join-Path $StageDir "sadou.exe") -Force
+Copy-Item (Join-Path $DesktopDir "src-tauri\icons\128x128@2x.png") (Join-Path $StageDir "resources\notice-icon.png") -Force
 Copy-Item $EmbeddedDir (Join-Path $StageDir "resources\embedded-python") -Recurse -Force
 Set-Content -Path (Join-Path $StageDir "VERSION") -Value $CleanVer -Encoding ASCII
 @"

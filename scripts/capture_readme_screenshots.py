@@ -1349,15 +1349,12 @@ def _frame_and_export_webp(
 
 
 def _set_theme(page: Any, theme: str) -> None:
-    want_dark = theme == "dark"
-    is_dark = bool(page.evaluate("() => document.documentElement.classList.contains('dark')"))
-    if is_dark != want_dark:
-        btn_name = "切换深色模式" if want_dark else "切换浅色模式"
-        page.get_by_role("button", name=btn_name).click()
-        page.wait_for_function(
-            f"() => document.documentElement.classList.contains('dark') === {'true' if want_dark else 'false'}",
-            timeout=5000,
-        )
+    # The app follows the system colours until the user picks one in Settings.
+    page.emulate_media(color_scheme="dark" if theme == "dark" else "light")
+    page.wait_for_function(
+        f"() => document.documentElement.classList.contains('dark') === {'true' if theme == 'dark' else 'false'}",
+        timeout=5000,
+    )
     page.wait_for_timeout(450)
 
 
@@ -1383,7 +1380,7 @@ def _assert_no_local_paths(page: Any, view: str) -> None:
 def _navigate_to_view(page: Any, view: str) -> None:
     if view == "hero-dashboard":
         page.get_by_role("button", name="工作台").click()
-        page.get_by_text("本机服务在线").wait_for(state="visible", timeout=10000)
+        page.locator('aside[data-connected="true"]').wait_for(state="visible", timeout=10000)
         page.locator("main svg").first.wait_for(state="visible", timeout=10000)
         page.wait_for_timeout(400)
         # Switch trend chart to 分发数 + 按分组 for richer dual-series curves
@@ -1602,7 +1599,7 @@ def main(argv: list[str] | None = None) -> int:
                     _install_route_mocks(page)
 
                     page.goto(vite_origin, wait_until="domcontentloaded")
-                    page.get_by_text("本机服务在线").wait_for(state="visible", timeout=15000)
+                    page.locator('aside[data-connected="true"]').wait_for(state="visible", timeout=15000)
                     page.wait_for_timeout(800)
 
                     # Dismiss any initial update dialog if somehow shown

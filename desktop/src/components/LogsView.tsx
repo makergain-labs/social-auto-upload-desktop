@@ -1,3 +1,4 @@
+import { MissedPostsBanner } from "@/components/tasks/MissedPostsBanner";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { MOTION_SPRINGS, MOTION_TRANSITIONS } from "@/lib/motion";
@@ -1143,6 +1144,8 @@ export function LogsView({
               )}
             </div>
           </div>
+
+          <MissedPostsBanner batches={batches} onDone={() => onRefresh?.()} />
 
           {/* Multi-Dimensional Filter Toolbar */}
           <div className="flex flex-wrap items-center gap-2">

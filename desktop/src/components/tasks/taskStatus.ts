@@ -512,7 +512,8 @@ export function summarizeBatch(
   let attention = 0;
   let dismissibleAttention = 0;
   let activeJob: PublishJob | null = null;
-  let scheduledPreview: string | null = batch.scheduled_at?.trim() || null;
+  // The earliest time of its posts. A post that was moved carries its own time, the batch keeps the old one.
+  let scheduledPreview: string | null = null;
 
   const modeSet = new Set<"automatic" | "scheduled" | "draft">();
   const platforms: string[] = [];
@@ -534,9 +535,11 @@ export function summarizeBatch(
       modeSet.add("automatic");
     }
 
-    if (!scheduledPreview) {
-      const due = String(job.payload?.scheduled_at ?? "").trim();
-      if (due) scheduledPreview = due;
+    if (mode === "scheduled") {
+      const due = String(job.payload?.scheduled_at ?? batch.scheduled_at ?? "").trim();
+      if (due && (!scheduledPreview || new Date(due).getTime() < new Date(scheduledPreview).getTime())) {
+        scheduledPreview = due;
+      }
     }
 
     if (!platformSeen.has(job.platform)) {
@@ -644,8 +647,7 @@ export function summarizeBatch(
     }
   }
 
-  const hasScheduled =
-    Boolean(batch.scheduled_at?.trim()) || modeSet.has("scheduled");
+  const hasScheduled = modeSet.has("scheduled");
   const publishModeKind: PublishModeKind =
     modeSet.size > 1
       ? "mixed"

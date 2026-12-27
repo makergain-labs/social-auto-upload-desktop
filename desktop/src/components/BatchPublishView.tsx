@@ -87,6 +87,7 @@ import {
   lastPathSegment,
   parseCsvLines,
   pickPrimaryCoverFromMap,
+  rushedAccounts,
   serializeRowsForStorage,
   supportsVideo,
   type BatchRow,
@@ -1646,7 +1647,6 @@ export function BatchPublishView({
 
   // Grouped breakdown for batch final confirmation modal (frozen snapshot!)
   const frozenRows = confirmSnapshotRows ?? [];
-  const frozenTaskCount = frozenRows.reduce((acc, r) => acc + r.accountIds.length, 0);
   const confirmGroups = useMemo(() => {
     return {
       immediate: frozenRows.filter((r) => r.executionMode === "live" && r.timingMode === "immediate"),
@@ -1654,6 +1654,8 @@ export function BatchPublishView({
       dry_run: frozenRows.filter((r) => r.executionMode === "dry_run"),
     };
   }, [frozenRows]);
+
+  const rush = useMemo(() => rushedAccounts(confirmGroups.immediate), [confirmGroups]);
 
   const needsAccountsFirst = noAccountCount > 0 && noAccountCount === selectedRows.length;
 
@@ -3134,11 +3136,11 @@ export function BatchPublishView({
             setConfirmSnapshotRows(null);
           }
         }}
-        title="批量投稿最终确认"
+        title={`发布这 ${frozenRows.length} 条`}
         description={
           confirmGroups.dry_run.length > 0
-            ? "请核对以下即将提交的任务分类、账号数量与排期时间。演练不会真实发布。"
-            : "请核对下面的任务。同一条稿件里，同平台的账号会自动错开约半小时；发完之前请不要关电脑和软件。"
+            ? "演练只走一遍流程，不会真的发出去。"
+            : "同一条稿件里，同平台的账号会自动错开约半小时。发完之前请不要关电脑和软件。"
         }
         maxWidthClass="max-w-2xl"
       >
@@ -3147,6 +3149,24 @@ export function BatchPublishView({
             <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
               这次发 {frozenRows.length} 条，其余{" "}
               {rows.filter((r) => r.selected).length - frozenRows.length} 条留在列表里，改好再发。
+            </div>
+          )}
+          {rush.accounts > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300/70 bg-amber-50/70 px-3 py-2.5 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+              <span>
+                {`有 ${rush.accounts} 个账号会一口气连发 ${rush.most} 条，容易被平台限流。最好隔开几个小时。`}
+              </span>
+              <Button
+                size="sm"
+                disabled={submitting}
+                onClick={() => {
+                  setShowConfirmDialog(false);
+                  setConfirmSnapshotRows(null);
+                  setShowScheduleGen(true);
+                }}
+              >
+                帮我隔开
+              </Button>
             </div>
           )}
           {(
@@ -3162,7 +3182,7 @@ export function BatchPublishView({
                 <div className="flex items-center justify-between">
                   <Badge variant={grp.badge}>{grp.label}</Badge>
                   <span className="text-muted-foreground">
-                    {grp.items.length} 篇 · {grp.items.reduce((s, r) => s + r.accountIds.length, 0)} 个账号任务
+                    {grp.items.length} 条 · {grp.items.reduce((s, r) => s + r.accountIds.length, 0)} 次投稿
                   </span>
                 </div>
                 <div className="divide-y divide-border/60">
@@ -3246,9 +3266,13 @@ export function BatchPublishView({
             >
               返回修改
             </Button>
-            <Button disabled={submitting || frozenRows.length === 0} onClick={() => void handleSubmitReady()}>
+            <Button
+              variant={rush.accounts > 0 ? "outline" : "default"}
+              disabled={submitting || frozenRows.length === 0}
+              onClick={() => void handleSubmitReady()}
+            >
               {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-              确认提交 {frozenRows.length} 篇（{frozenTaskCount} 个任务）
+              {rush.accounts > 0 ? "不隔开，直接发" : `发布 ${frozenRows.length} 条`}
             </Button>
           </div>
         </div>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import os
@@ -59,8 +60,75 @@ def _escape_applescript(text: str) -> str:
     return text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
 
 
-def send_desktop_notification(title: str, message: str, *, subtitle: str = "") -> bool:
-    """Best-effort native desktop notification; never raises."""
+# Written by the installer, together with the "sadou:" link that a click on the notice opens.
+WINDOWS_APP_ID = "com.makergain.sadou"
+
+# The texts arrive as environment variables, so they are never parsed as PowerShell.
+_WINDOWS_TOAST_SCRIPT = """
+$ErrorActionPreference = 'Stop'
+[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+[void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$xml.LoadXml($env:SADOU_TOAST_XML)
+$toast = New-Object Windows.UI.Notifications.ToastNotification $xml
+$toast.Tag = $env:SADOU_TOAST_TAG
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:SADOU_TOAST_APP).Show($toast)
+"""
+
+
+def _windows_app_registered() -> bool:
+    """Windows silently drops notices from an app it does not know."""
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"AppUserModelId\{WINDOWS_APP_ID}"):
+            return True
+    except (ImportError, OSError):
+        return False
+
+
+def build_windows_toast_xml(title: str, message: str, *, subtitle: str = "") -> str:
+    # Control characters are not allowed in XML, not even escaped.
+    lines = ["".join(c for c in text if c.isprintable()).strip() for text in (title, subtitle, message)]
+    texts = "".join(f"<text>{html.escape(line)}</text>" for line in lines if line)
+    return (
+        '<toast activationType="protocol" launch="sadou:open">'
+        f'<visual><binding template="ToastGeneric">{texts}</binding></visual></toast>'
+    )
+
+
+def _send_windows_toast(title: str, message: str, *, subtitle: str, tag: str) -> bool:
+    if not _windows_app_registered():
+        return False
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    env = {
+        **os.environ,
+        "SADOU_TOAST_XML": build_windows_toast_xml(title, message, subtitle=subtitle),
+        "SADOU_TOAST_TAG": tag[:16],
+        "SADOU_TOAST_APP": WINDOWS_APP_ID,
+    }
+    try:
+        subprocess.Popen(
+            [
+                os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                _WINDOWS_TOAST_SCRIPT,
+            ],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return True
+    except OSError:
+        return False
+
+
+def send_desktop_notification(title: str, message: str, *, subtitle: str = "", tag: str = "sadou") -> bool:
+    """Best-effort native desktop notification; never raises. On Windows a new notice replaces one with the same tag."""
     if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("SAU_DISABLE_NOTIFICATIONS") == "1":
         return False
     if platform.system() == "Darwin":
@@ -78,6 +146,8 @@ def send_desktop_notification(title: str, message: str, *, subtitle: str = "") -
             return True
         except OSError:
             return False
+    if platform.system() == "Windows":
+        return _send_windows_toast(title, message, subtitle=subtitle, tag=tag)
     return False
 
 
@@ -175,12 +245,13 @@ class Notifier:
         subtitle: str = "",
         extra: dict[str, Any] | None = None,
         target_webhook_id: str | None = None,
+        tag: str = "sadou",
     ) -> dict[str, Any]:
         settings = self.service.get_notification_settings()
 
         desktop_sent = False
         if settings.get("desktop_enabled") and not target_webhook_id:
-            desktop_sent = send_desktop_notification(title, message, subtitle=subtitle)
+            desktop_sent = send_desktop_notification(title, message, subtitle=subtitle, tag=tag)
 
         webhooks: list[dict[str, Any]] = list(settings.get("webhooks") or [])
         if not webhooks and settings.get("webhook_url"):

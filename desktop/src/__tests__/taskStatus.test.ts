@@ -6,8 +6,9 @@ import {
   formatBeijingTime,
   formatBeijingTimestamp,
   humanStatusBadge,
+  summarizeBatch,
 } from "@/components/tasks/taskStatus";
-import type { PublishJob } from "@/lib/api";
+import type { PublishBatch, PublishJob } from "@/lib/api";
 
 function makeJob(overrides: Partial<PublishJob> = {}): PublishJob {
   return {
@@ -142,4 +143,20 @@ test("describeAttention names the platform and what it needs", () => {
   assert.equal(describeAttention({ jobs: [failed, done] }), "抖音没发成功");
   assert.equal(describeAttention({ jobs: [unknown] }), "B 站不确定发没发");
   assert.equal(describeAttention({ jobs: [failed, unknown] }), "2 个账号要处理");
+});
+
+test("a batch shows the time its posts were moved to, not the original one", () => {
+  const summary = (payload: Record<string, unknown>) =>
+    summarizeBatch({
+      id: "b",
+      content_type: "video",
+      scheduled_at: "2026-12-29T11:30:00Z",
+      jobs: [makeJob({ payload })],
+    } as unknown as PublishBatch);
+  const moved = summary({ publish_mode: "scheduled", schedule_strategy: "local", scheduled_at: "2026-12-30T11:30:00Z" });
+  assert.equal(moved.scheduledPreview, "2026-12-30T11:30:00Z");
+  assert.equal(summary({ publish_mode: "scheduled" }).scheduledPreview, "2026-12-29T11:30:00Z");
+  const sentNow = summary({ publish_mode: "automatic", scheduled_at: null });
+  assert.equal(sentNow.scheduledPreview, null);
+  assert.equal(sentNow.publishModeKind, "automatic");
 });

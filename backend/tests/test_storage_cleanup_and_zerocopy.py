@@ -31,7 +31,7 @@ class _RecordingNotifier:
     def __init__(self) -> None:
         self.events: list[dict[str, Any]] = []
 
-    def notify(self, kind: str, *, title: str, subtitle: str, message: str, extra: dict[str, Any] | None = None) -> None:
+    def notify(self, kind: str, *, title: str, subtitle: str, message: str, extra: dict[str, Any] | None = None, tag: str = "") -> None:
         self.events.append({"kind": kind, "title": title, "subtitle": subtitle, "message": message, "extra": extra or {}})
 
 
@@ -223,7 +223,7 @@ def test_scheduler_detects_missing_queued_media_early(tmp_path: Path) -> None:
     updated = svc.get_job(job_id)
     assert updated["status"] == "failed"
     assert "原素材文件已丢失或被移动" in (updated["error_detail"] or "")
-    assert any("素材已丢失" in e["title"] for e in notifier.events)
+    assert any("找不到" in e["title"] for e in notifier.events)
 
 
 def test_expand_media_paths_expands_folder_and_skips_hidden(tmp_path: Path) -> None:
@@ -315,3 +315,23 @@ def test_open_external_url_endpoint(tmp_path: Path, monkeypatch: Any) -> None:
             assert bad.status_code == 400
 
     assert launched == [["open", valid_url]]
+
+
+def test_batch_notice_says_what_happened_in_words(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    def notice(*statuses: str) -> list[dict[str, Any]]:
+        jobs = [{"status": s, "payload": {}, "work_id": None, "work_url": None} for s in statuses]
+        notifier = _RecordingNotifier()
+        fake = SimpleNamespace(
+            notifier=notifier, service=SimpleNamespace(get_batch=lambda _id: {"title_hint": "第3集", "jobs": jobs})
+        )
+        JobScheduler._maybe_notify_batch_complete(fake, "batch_1")  # type: ignore[arg-type]
+        return notifier.events
+
+    assert [(e["title"], e["message"]) for e in notice("success", "success")] == [("发布成功", "2 个账号发布成功")]
+    assert [(e["title"], e["message"]) for e in notice("success", "failed")] == [
+        ("有投稿要你处理", "1 个账号发布成功，1 个没发出去")
+    ]
+    assert notice("cancelled") == []
+    assert notice("success", "queued") == []

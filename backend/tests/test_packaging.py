@@ -6,6 +6,7 @@ import plistlib
 import struct
 import zlib
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 
@@ -251,6 +252,21 @@ def test_uninstaller_removes_the_autostart_entry() -> None:
     for key in (r"CurrentVersion\Run", r"StartupApproved\Run"):
         line = next(line for line in iss.splitlines() if key in line)
         assert 'ValueName: "Sadou"' in line and "uninsdeletevalue" in line
+
+
+def test_installer_registers_what_windows_notices_need() -> None:
+    from sadou.notifier import WINDOWS_APP_ID, build_windows_toast_xml
+
+    iss = (REPO_ROOT / "packaging" / "windows" / "installer.iss").read_text(encoding="utf-8-sig")
+    assert rf"AppUserModelId\{WINDOWS_APP_ID}" in iss
+    assert r'"Software\Classes\sadou\shell\open\command"' in iss
+    build = (REPO_ROOT / "packaging" / "windows" / "build.ps1").read_text(encoding="utf-8")
+    assert "notice-icon.png" in iss and "notice-icon.png" in build
+    # Whatever is in a title, it stays text.
+    xml = build_windows_toast_xml('A & B <c> "d"', "第一行\n\x00第二行", subtitle="")
+    root = ElementTree.fromstring(xml)
+    assert root.get("launch") == "sadou:open"
+    assert [t.text for t in root.iter("text")] == ['A & B <c> "d"', "第一行第二行"]
 
 
 def _decode_png_rgba(path: Path) -> tuple[int, int, list[tuple[int, int, int, int]]]:

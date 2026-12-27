@@ -1282,7 +1282,7 @@ def run_ui_simulation(
                         accept_btn = dlg.locator("button").last
                     accept_btn.click()
                     dlg.wait_for(state="hidden", timeout=5000)
-                    page.get_by_text("本机服务在线").wait_for(state="visible", timeout=10000)
+                    page.locator('aside[data-connected="true"]').wait_for(state="visible", timeout=10000)
                     assert page.get_by_text("连接本机服务失败").count() == 0
                     return "Disclaimer accepted, dashboard rendered, SSE online"
 
@@ -1548,11 +1548,13 @@ def run_ui_simulation(
                         t_btn.first.click()
                         page.wait_for_timeout(150)
 
-                    # Toggle dark mode and back
-                    page.get_by_role("button", name="切换深色模式").click()
-                    page.wait_for_timeout(150)
-                    page.get_by_role("button", name="切换浅色模式").click()
-                    page.wait_for_timeout(150)
+                    # Switch to dark and back
+                    main_area.get_by_role("button", name="常规").first.click()
+                    is_dark = "() => document.documentElement.classList.contains('dark')"
+                    main_area.get_by_role("button", name="深色", exact=True).click()
+                    page.wait_for_function(is_dark, timeout=3000)
+                    main_area.get_by_role("button", name="浅色", exact=True).click()
+                    page.wait_for_function(f"() => !({is_dark})()", timeout=3000)
 
                     # Collapse and expand sidebar
                     page.get_by_role("button", name="收起侧边栏").click()

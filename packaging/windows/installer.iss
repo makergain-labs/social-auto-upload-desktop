@@ -72,6 +72,12 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
+; Lets Windows show the app's notices. A click on one opens "sadou:", which shows the running window.
+Root: HKA; Subkey: "Software\Classes\AppUserModelId\com.makergain.sadou"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\AppUserModelId\com.makergain.sadou"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\resources\notice-icon.png"
+Root: HKA; Subkey: "Software\Classes\sadou"; ValueType: string; ValueName: ""; ValueData: "URL:Sadou"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\sadou"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\sadou\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"""
 ; Written by the app when the user turns on "开机时自动打开". Only removed here.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Sadou"; Flags: uninsdeletevalue dontcreatekey
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: none; ValueName: "Sadou"; Flags: uninsdeletevalue dontcreatekey

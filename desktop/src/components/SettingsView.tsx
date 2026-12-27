@@ -1,3 +1,5 @@
+import { cn } from "@/lib/utils";
+import { TEXT_SIZES, THEME_CHOICES, type Appearance } from "@/lib/appearance";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -133,6 +135,42 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function Choice<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: Array<{ value: T; label: string }>;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+      <span className="text-sm font-medium">{label}</span>
+      <div role="group" aria-label={label} className="flex rounded-lg border border-border bg-muted/40 p-0.5">
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={option.value === value}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              "rounded-md px-3 py-1.5 text-xs transition-colors",
+              option.value === value
+                ? "bg-card font-medium text-foreground shadow-2xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function AutostartCard() {
   const [host] = useState(getDesktopHost);
   const [enabled, setEnabled] = useState<boolean | null>(null);
@@ -165,6 +203,7 @@ function AutostartCard() {
 }
 
 export function SettingsView({
+  appearance,
   manifest,
   policies,
   accounts = [],
@@ -184,6 +223,7 @@ export function SettingsView({
   initialLogAccountId,
   onClearInitialLogAccount,
 }: {
+  appearance: Appearance;
   manifest: EngineManifest | null;
   policies?: Record<string, PlatformPolicyItem>;
   accounts?: Account[];
@@ -637,6 +677,18 @@ export function SettingsView({
       {tab === "general" && (
         <div className="space-y-4">
           <AutostartCard />
+          <Card>
+            <CardContent className="divide-y divide-border p-0">
+              <Choice label="颜色" value={appearance.theme} options={THEME_CHOICES} onChange={appearance.setTheme} />
+              <Choice
+                label="文字大小"
+                value={appearance.textSize}
+                options={TEXT_SIZES}
+                onChange={appearance.setTextSize}
+              />
+            </CardContent>
+          </Card>
+
           {/* Card 0: Browser Environment */}
           <Card className="overflow-hidden">
             <CardHeader className="flex-row items-center justify-between gap-3 space-y-0 border-b border-border/70 px-5 py-3.5">
@@ -805,7 +857,11 @@ export function SettingsView({
                   showNotice(
                     total > 0
                       ? `测试已发送，机器人成功 ${okCount}/${total}`
-                      : "已发送桌面测试提醒",
+                      : res.desktop_sent
+                        ? "已发送，看看屏幕角落"
+                        : notif?.desktop_enabled
+                          ? "没有发出去，请重新安装软件后再试"
+                          : "桌面弹窗提醒没有打开",
                   );
                 }}
               >
@@ -820,7 +876,7 @@ export function SettingsView({
                     <div>
                       <div className="text-sm font-medium">桌面弹窗提醒</div>
                       <div className="mt-0.5 text-xs text-muted-foreground">
-                        发布完成、需扫码或待确认时弹窗提醒
+                        发布成功、发布失败、平台要你验证时提醒你
                       </div>
                     </div>
                     <Switch

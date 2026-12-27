@@ -298,3 +298,11 @@ export function serializeRowsForStorage(rows: BatchRow[]) {
     fileMissing: r.fileMissing,
   }));
 }
+
+/** Accounts that would get several of these posts one right after the other. */
+export function rushedAccounts(rows: Array<Pick<BatchRow, "accountIds">>): { accounts: number; most: number } {
+  const counts = new Map<string, number>();
+  for (const id of rows.flatMap((r) => r.accountIds)) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const rushed = [...counts.values()].filter((n) => n > 1);
+  return { accounts: rushed.length, most: Math.max(0, ...rushed) };
+}
