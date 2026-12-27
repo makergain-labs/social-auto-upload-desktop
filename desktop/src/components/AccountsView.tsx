@@ -80,6 +80,11 @@ import {
   YouTubeCredentialsDialog,
 } from "@/components/accounts/OAuthCredentialsDialogs";
 
+const YOUTUBE_REAUTH_REASON = "授权失效了。常见原因：Google 后台还停在“测试”状态。";
+
+const usesYouTubeApi = (acc: Account) =>
+  acc.platform === "youtube" && (acc.auth_mode === "api" || acc.auth_mode === "both");
+
 export function AccountsView({
   groups,
   accounts,
@@ -1675,6 +1680,19 @@ export function AccountsView({
                       </div>
                     );
                   }
+                  if (usesYouTubeApi(acc)) {
+                    return (
+                      <Button
+                        size="sm"
+                        className="h-7 gap-1 px-2 text-[11px]"
+                        title={YOUTUBE_REAUTH_REASON}
+                        onClick={() => void openYouTubeCredModal(acc)}
+                      >
+                        <KeyRound className="h-3 w-3" />
+                        重新授权
+                      </Button>
+                    );
+                  }
                   const isBusy = busyAccountId === acc.id;
                   return (
                     <Button
@@ -1818,14 +1836,7 @@ export function AccountsView({
                         className="shrink-0 px-1.5 py-0 text-[10px]"
                         title={getPlatformDisabledReason(platform, policies)}
                       >
-                        高风控 · 不可选
-                      </Badge>
-                    );
-                  }
-                  if (platform === "xiaohongshu") {
-                    return (
-                      <Badge variant="warning" className="shrink-0 px-1.5 py-0 text-[10px]">
-                        高风控
+                        暂不支持投稿
                       </Badge>
                     );
                   }
@@ -2028,6 +2039,12 @@ export function AccountsView({
                               </div>
 
                               {isLoggingIn && activeSess ? renderActiveLoginBanner(activeSess, true) : null}
+
+                              {acc.health_status !== "ok" && !isLoggingIn && usesYouTubeApi(acc) && (
+                                <p className="text-[11px] text-muted-foreground">
+                                  {YOUTUBE_REAUTH_REASON}
+                                </p>
+                              )}
 
                               <div className="flex items-center justify-between gap-1.5 border-t border-border/50 pt-2">
                                 <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">

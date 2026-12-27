@@ -4,62 +4,17 @@ import { DateTimePicker } from "@/components/ui/date-time-picker";
 import { Switch } from "@/components/ui/switch";
 import { TabsBar } from "@/components/ui/tabs";
 import type { PlatformPolicyItem } from "@/lib/api";
+import {
+  beijingDate,
+  formatBeijingDisplay,
+  fromBeijingParts,
+  toBeijingParts,
+} from "@/lib/beijingTime";
 
 export type PublishMode = "automatic" | "scheduled" | "manual";
 
 const SCHEDULE_MEMORY_KEY = "sadou_last_schedule_v1";
 const LEGACY_SCHEDULE_MEMORY_KEY = "sau_desktop_last_schedule_v1";
-
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-export function toLocalParts(iso: string | null): { date: string; hour: string; minute: string } {
-  const target = iso ? new Date(iso) : new Date(Date.now() + 2 * 3600_000 + 5 * 60_000);
-  const safe = Number.isNaN(target.getTime()) ? new Date(Date.now() + 2 * 3600_000) : target;
-  return {
-    date: `${safe.getFullYear()}-${pad2(safe.getMonth() + 1)}-${pad2(safe.getDate())}`,
-    hour: pad2(safe.getHours()),
-    minute: pad2(safe.getMinutes()),
-  };
-}
-
-export function fromLocalParts(date: string, hour: string, minute: string): string | null {
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-  const [year, month, day] = date.split("-").map(Number);
-  const hh = Number.parseInt(hour, 10);
-  const mm = Number.parseInt(minute, 10);
-  if (
-    Number.isNaN(hh) ||
-    Number.isNaN(mm) ||
-    hh < 0 ||
-    hh > 23 ||
-    mm < 0 ||
-    mm > 59
-  ) {
-    return null;
-  }
-  const d = new Date(year, month - 1, day, hh, mm, 0, 0);
-  if (
-    Number.isNaN(d.getTime()) ||
-    d.getFullYear() !== year ||
-    d.getMonth() !== month - 1 ||
-    d.getDate() !== day
-  ) {
-    return null;
-  }
-  return d.toISOString();
-}
-
-export function formatLocalDisplay(iso: string | null): string {
-  if (!iso) return "未设置时间";
-  const { date, hour, minute } = toLocalParts(iso);
-  return `${date} ${hour}:${minute}`;
-}
-
-export const toBeijingParts = toLocalParts;
-export const fromBeijingParts = fromLocalParts;
-export const formatBeijingDisplay = formatLocalDisplay;
 
 export function saveLastScheduleTime(iso: string): void {
   try {
@@ -77,9 +32,9 @@ export function readDefaultScheduleIso(minLeadSeconds = 7200): string {
       localStorage.getItem(SCHEDULE_MEMORY_KEY) ??
       localStorage.getItem(LEGACY_SCHEDULE_MEMORY_KEY);
     if (saved) {
-      const { hour, minute } = toLocalParts(saved);
-      const today = toLocalParts(new Date(nowMs).toISOString()).date;
-      const candidate = fromLocalParts(today, hour, minute);
+      const { hour, minute } = toBeijingParts(saved);
+      const today = beijingDate(0, nowMs);
+      const candidate = fromBeijingParts(today, hour, minute);
       if (candidate && new Date(candidate).getTime() >= minMs) {
         return candidate;
       }
@@ -97,20 +52,18 @@ interface QuickPreset {
 }
 
 function buildQuickPresets(): QuickPreset[] {
-  const now = new Date();
-  const nowMs = now.getTime();
-  const today = toLocalParts(now.toISOString()).date;
-  const tomorrowDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  const tomorrow = `${tomorrowDate.getFullYear()}-${pad2(tomorrowDate.getMonth() + 1)}-${pad2(tomorrowDate.getDate())}`;
+  const nowMs = Date.now();
+  const today = beijingDate(0, nowMs);
+  const tomorrow = beijingDate(1, nowMs);
   const inTwoHours = new Date(Math.ceil((nowMs + 2 * 3600_000 + 60_000) / (5 * 60_000)) * (5 * 60_000));
 
   const candidates: Array<{ label: string; iso: string | null }> = [
     { label: "2 小时后", iso: inTwoHours.toISOString() },
-    { label: "今天 18:00", iso: fromLocalParts(today, "18", "00") },
-    { label: "今天 20:00", iso: fromLocalParts(today, "20", "00") },
-    { label: "明天 08:00", iso: fromLocalParts(tomorrow, "08", "00") },
-    { label: "明天 12:00", iso: fromLocalParts(tomorrow, "12", "00") },
-    { label: "明天 18:00", iso: fromLocalParts(tomorrow, "18", "00") },
+    { label: "今天 18:00", iso: fromBeijingParts(today, "18", "00") },
+    { label: "今天 20:00", iso: fromBeijingParts(today, "20", "00") },
+    { label: "明天 08:00", iso: fromBeijingParts(tomorrow, "08", "00") },
+    { label: "明天 12:00", iso: fromBeijingParts(tomorrow, "12", "00") },
+    { label: "明天 18:00", iso: fromBeijingParts(tomorrow, "18", "00") },
   ];
 
   return candidates.filter(
@@ -128,7 +81,7 @@ function checkScheduleIssues(
   const deltaSec = (targetMs - Date.now()) / 1000;
   if (deltaSec <= 0) return ["发布时间必须晚于当前时间"];
   const issues: string[] = [];
-  const { minute } = toLocalParts(iso);
+  const { minute } = toBeijingParts(iso);
   const minuteNum = Number(minute);
   for (const plat of selectedPlatforms) {
     const p = policies[plat];
@@ -161,7 +114,7 @@ function DateTimeRow({
   step5: boolean;
   size?: "sm" | "md";
 }) {
-  const parts = toLocalParts(value);
+  const parts = toBeijingParts(value);
   const snappedMinute =
     step5 && Number(parts.minute) % 5 !== 0
       ? String(Math.floor(Number(parts.minute) / 5) * 5).padStart(2, "0")
@@ -174,7 +127,7 @@ function DateTimeRow({
       minute={snappedMinute}
       step5={step5}
       size={size}
-      onChange={({ date, hour, minute }) => onChange(fromLocalParts(date, hour, minute))}
+      onChange={({ date, hour, minute }) => onChange(fromBeijingParts(date, hour, minute))}
     />
   );
 }
@@ -254,7 +207,10 @@ export function SchedulePicker({
 
       {mode === "scheduled" && (
         <div className="space-y-3 pt-1">
-          <DateTimeRow value={scheduledAt} onChange={handlePickTime} step5={needStep5} />
+          <div className="flex flex-wrap items-center gap-2">
+            <DateTimeRow value={scheduledAt} onChange={handlePickTime} step5={needStep5} />
+            <span className="text-xs text-muted-foreground">北京时间</span>
+          </div>
 
           {/* Smart quick presets */}
           <div className="flex flex-wrap items-center gap-1.5">
@@ -325,7 +281,7 @@ export function AccountScheduleOverride({
     <div className="mt-2 space-y-2 border-t border-border/60 pt-2">
       <div className="flex items-center justify-between text-[11px]">
         <span className="text-muted-foreground">
-          {isCustom ? "单独时间" : `跟随统一：${common ? formatLocalDisplay(common) : "未设置"}`}
+          {isCustom ? "单独时间" : `跟随统一：${common ? formatBeijingDisplay(common) : "未设置"}`}
         </span>
         <div className="flex items-center gap-1.5">
           <span className="text-[10px] text-muted-foreground">单独设</span>

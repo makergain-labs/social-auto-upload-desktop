@@ -27,7 +27,6 @@ import {
   Save,
   Search,
   Send,
-  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   UploadCloud,
@@ -35,7 +34,7 @@ import {
 } from "lucide-react";
 import { AddAccountDialog } from "@/components/AddAccountDialog";
 import { getDesktopHost } from "@/lib/desktopBridge";
-import { AccountAvatar, PlatformIcon, getGroupColor } from "@/components/PlatformIcon";
+import { AccountAvatar, AccountIdentity, PlatformIcon, getGroupColor } from "@/components/PlatformIcon";
 import { PlatformStatusBadge } from "@/components/PlatformStatusBadge";
 import { AccountConfigPanel } from "@/components/composer/AccountConfigPanel";
 import { AccountPickerDialog } from "@/components/composer/AccountPickerDialog";
@@ -59,8 +58,10 @@ import {
   loadLastPublishSettings,
   normalizeDeliveryMode,
   parseTagsInput,
+  readComposerMoreOpen,
   readTagOverflowPolicy,
   saveAutosaveDraft,
+  saveComposerMoreOpen,
   saveLastPublishSettings,
   saveTagOverflowPolicy,
   type AccountOverride,
@@ -78,6 +79,7 @@ import {
   writeAutoSmartFillSetting,
 } from "@/lib/mediaSmartFill";
 import { evaluateComposerValidation } from "@/lib/publishValidation";
+import { planStaggeredTimes } from "@/lib/stagger";
 import {
   ARTICLE_THEMES,
   MarkdownPreview,
@@ -90,7 +92,7 @@ import {
 } from "@/components/SchedulePicker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -130,6 +132,15 @@ import {
 } from "@/components/composer/composerTypes";
 export type { ComposerLaunch };
 
+function StepTitle({ n, children }: { n: number; children: React.ReactNode }) {
+  return (
+    <h2 className="flex items-center gap-2 text-sm font-semibold leading-none">
+      <span className="tabular-nums text-muted-foreground">{n}</span>
+      {children}
+    </h2>
+  );
+}
+
 export function PublishComposer({
   groups,
   accounts,
@@ -139,8 +150,6 @@ export function PublishComposer({
   onRefreshProviders,
   platformStatus,
   telemetryState,
-  onTelemetryStateChange,
-  devDryRunEnabled = false,
   launch,
   onSubmitted,
   onRefreshAccounts,
@@ -157,8 +166,6 @@ export function PublishComposer({
   onRefreshProviders?: () => void;
   platformStatus?: PlatformLiveStatusResponse | null;
   telemetryState?: TelemetryStateResponse | null;
-  onTelemetryStateChange?: (next: TelemetryStateResponse) => void;
-  devDryRunEnabled?: boolean;
   launch?: ComposerLaunch | null;
   onSubmitted: (batch: PublishBatch) => void;
   onRefreshAccounts: () => void;
@@ -191,8 +198,6 @@ export function PublishComposer({
   // Article mode state
   const [articleBody, setArticleBody] = useState("");
   const [articleTheme, setArticleTheme] = useState<ArticleTheme>("modern");
-  const [pendingUnlockTheme, setPendingUnlockTheme] = useState<ArticleTheme | null>(null);
-  const [unlockingTheme, setUnlockingTheme] = useState(false);
   const [articleView, setArticleView] = useState<"split" | "edit" | "preview">("split");
   const [articleFileName, setArticleFileName] = useState<string | null>(null);
   const [articleAssets, setArticleAssets] = useState<Array<{ path: string; name: string }>>([]);
@@ -227,11 +232,6 @@ export function PublishComposer({
   );
   const [executionMode, setExecutionMode] = useState<ExecutionMode>("live");
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>("immediate");
-  useEffect(() => {
-    if (!devDryRunEnabled && executionMode === "dry_run") {
-      setExecutionMode("live");
-    }
-  }, [devDryRunEnabled, executionMode]);
   const publishAction: UnifiedPublishAction = deriveUnifiedAction(executionMode, deliveryMode);
   const setPublishAction = (next: UnifiedPublishAction) => {
     const { executionMode: em, deliveryMode: dm } = deriveOrthogonalModes(next);
@@ -289,6 +289,15 @@ export function PublishComposer({
   const [ingesting, setIngesting] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [showManualPaths, setShowManualPaths] = useState(false);
+  const [showCovers, setShowCovers] = useState(false);
+  const [showMore, setShowMore] = useState<boolean>(() => readComposerMoreOpen());
+  const moreRef = useRef<HTMLElement | null>(null);
+  const toggleMore = useCallback((open: boolean) => {
+    setShowMore(open);
+    saveComposerMoreOpen(open);
+  }, []);
+  // Same-platform accounts are spread out unless the user opts out for this post.
+  const [autoStagger, setAutoStagger] = useState(true);
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [showCoverTools, setShowCoverTools] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
@@ -322,6 +331,7 @@ export function PublishComposer({
     effectiveScheduleMode: PublishMode;
     effectiveIsDryRun: boolean;
     scheduledAt: string | null;
+    staggeredTimes: Record<string, string>;
     selectedIds: string[];
     selectedGroupIds: string[];
     accountOverrides: Record<string, AccountOverride>;
@@ -559,11 +569,10 @@ export function PublishComposer({
     setPaidPromotion(Boolean(d.paidPromotion));
     setAiDeclaration(Boolean(d.aiDeclaration));
     if (d.executionMode && d.deliveryMode) {
-      setExecutionMode(devDryRunEnabled ? d.executionMode : "live");
+      setExecutionMode(d.executionMode);
       setDeliveryMode(normalizeDeliveryMode(d.deliveryMode));
     } else {
-      const nextAction = d.publishAction ?? "immediate";
-      setPublishAction(!devDryRunEnabled && nextAction === "dry_run" ? "immediate" : nextAction);
+      setPublishAction(d.publishAction ?? "immediate");
     }
     if (d.scheduledAt) {
       const dt = new Date(d.scheduledAt).getTime();
@@ -600,7 +609,7 @@ export function PublishComposer({
       }
     });
     setPreflight(null);
-  }, [devDryRunEnabled]);
+  }, []);
 
   // Explicit launch-intent router (P0-1: strictly isolates new_blank, quick_files, open_draft, reuse_dry_run, resume_autosave)
   useEffect(() => {
@@ -1492,14 +1501,6 @@ export function PublishComposer({
     [accounts, selectedIds],
   );
 
-  const selectedPlatformCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const acc of selectedAccounts) {
-      counts[acc.platform] = (counts[acc.platform] || 0) + 1;
-    }
-    return counts;
-  }, [selectedAccounts]);
-
   const activeAiProvider = useMemo(
     () => providers.find((p) => p.enabled && p.has_api_key) ?? null,
     [providers],
@@ -1876,7 +1877,7 @@ export function PublishComposer({
     } else {
       setError(null);
       setNotice(
-        `已应用发布模板「${tpl.name}」${targetDelta}${executionMode === "dry_run" ? " · 已保持模拟演练模式" : ""}`,
+        `已应用发布模板「${tpl.name}」${targetDelta}${executionMode === "dry_run" ? " · 已保持先演练模式" : ""}`,
       );
     }
   };
@@ -2117,7 +2118,11 @@ export function PublishComposer({
 
   const effectiveIsDryRun = executionMode === "dry_run";
   const effectiveScheduleMode: PublishMode =
-    deliveryMode === "scheduled" ? "scheduled" : "automatic";
+    effectiveIsDryRun || deliveryMode === "immediate"
+      ? "automatic"
+      : deliveryMode === "manual"
+        ? "manual"
+        : "scheduled";
 
   const parsedCommonTags = useMemo(() => parseTagsInput(tags), [tags]);
   const hasSharedCover = useMemo(
@@ -2165,10 +2170,19 @@ export function PublishComposer({
     ],
   );
 
-  const runPreflight = async (targetAccountIds = selectedIds): Promise<PreflightResult | null> => {
+  const coverCount = Object.values(covers).filter((c) => Boolean(c?.path)).length;
+  const coversOpen = showCovers || liveValidation.coverErrors.length > 0;
+  const noDraftPlatforms = selectedPlatforms.filter(
+    (p) => !(policies[p]?.draft_content_types ?? []).includes(contentType),
+  );
+
+  const runPreflight = async (
+    targetAccountIds = selectedIds,
+    stagger = autoStagger,
+  ): Promise<PreflightResult | null> => {
     setError(null);
     if (targetAccountIds.length === 0) {
-      setError("请先在右侧选择至少一个目标账号");
+      setError("请先在第 2 步选择至少一个账号");
       return null;
     }
     const missingNow = await verifySelectedMediaExists();
@@ -2204,7 +2218,29 @@ export function PublishComposer({
     const snapScheduledAt = scheduledAt;
 
     const tagList = parseTagsInput(snapDraftData.tags);
-    const platformScheduledAt: Record<string, string> = {};
+    const staggeredTimes =
+      stagger && !snapIsDryRun && snapScheduleMode !== "manual"
+        ? planStaggeredTimes({
+            accounts: targetAccountIds.flatMap((id) => {
+              const acc = accounts.find((a) => a.id === id);
+              if (!acc) return [];
+              const ownTime =
+                snapScheduleMode === "scheduled"
+                  ? snapDraftData.accountOverrides[id]?.scheduledAt
+                  : undefined;
+              return [{ id, platform: acc.platform, ownTime }];
+            }),
+            baseMs:
+              snapScheduleMode === "scheduled" && snapScheduledAt
+                ? new Date(snapScheduledAt).getTime()
+                : Math.ceil(Date.now() / 60_000) * 60_000,
+            minuteStep: Object.fromEntries(
+              Object.entries(policies).map(([k, p]) => [k, p.schedule_minute_step]),
+            ),
+          })
+        : {};
+    const platformScheduledAt: Record<string, string> =
+      snapScheduleMode === "scheduled" ? { ...staggeredTimes } : {};
     const perAccountOverridesPayload: Record<string, Record<string, unknown>> = {};
     for (const id of targetAccountIds) {
       const ov = snapDraftData.accountOverrides[id];
@@ -2243,7 +2279,7 @@ export function PublishComposer({
         tag_overflow_policy: snapDraftData.tagOverflowPolicy ?? tagOverflowPolicy,
         cover_map: snapCoverMap,
         publish_mode: snapScheduleMode,
-        save_draft: false,
+        save_draft: snapScheduleMode === "manual",
         ai_declaration: snapDraftData.aiDeclaration,
         channel_name: snapDraftData.channelName.trim() || null,
         paid_promotion: snapDraftData.paidPromotion,
@@ -2251,7 +2287,6 @@ export function PublishComposer({
         platform_scheduled_at: platformScheduledAt,
         per_account_overrides: perAccountOverridesPayload,
         dry_run: snapIsDryRun,
-        allow_high_risk_auto_publish: false,
         account_ids: targetAccountIds,
       });
       // Drop stale response if user edited form while validateBatch was in flight.
@@ -2266,6 +2301,7 @@ export function PublishComposer({
         effectiveScheduleMode: snapScheduleMode,
         effectiveIsDryRun: snapIsDryRun,
         scheduledAt: snapScheduledAt,
+        staggeredTimes,
         selectedIds: [...targetAccountIds],
         selectedGroupIds: [...selectedGroupIds],
         accountOverrides: snapDraftData.accountOverrides,
@@ -2303,10 +2339,11 @@ export function PublishComposer({
     if (selectedIds.length === 0) {
       return setError("请至少选择一个支持当前形态的目标账号");
     }
-    if (deliveryMode === "scheduled" && !scheduledAt) {
+    if (effectiveScheduleMode === "scheduled" && !scheduledAt) {
       return setError("请选择定时发布时间，或切换到「立即发布」");
     }
-    const res = await runPreflight(selectedIds);
+    setAutoStagger(true);
+    const res = await runPreflight(selectedIds, true);
     if (res) {
       setShowConfirmDialog(true);
     }
@@ -2364,7 +2401,6 @@ export function PublishComposer({
       scheduled_at: sMode === "scheduled" ? sScheduledAt : null,
       ai_declaration: d.aiDeclaration,
       dry_run: sIsDry,
-      allow_high_risk_auto_publish: false,
       tag_overflow_policy: d.tagOverflowPolicy ?? tagOverflowPolicy,
       group_ids: sGroupIds,
       composer_snapshot: composerSnapshot,
@@ -2384,10 +2420,17 @@ export function PublishComposer({
           (ov.coverSlot && ov.coverSlot !== "auto" && ov.coverSlot !== "custom"
             ? sCoverMap[ov.coverSlot] || null
             : null);
+        const staggeredAt = snap?.staggeredTimes[account_id];
+        // Spreading out an immediate post means this PC publishes the later ones when due.
+        const accMode = sMode === "automatic" && staggeredAt ? "scheduled" : sMode;
         const accSchedule =
-          sMode === "scheduled" ? (ov.scheduledAt ?? sScheduledAt) : null;
+          sMode === "scheduled"
+            ? (ov.scheduledAt ?? staggeredAt ?? sScheduledAt)
+            : (staggeredAt ?? null);
         const accStrategy =
-          sMode === "scheduled" && acc
+          accMode !== sMode
+            ? "local"
+            : sMode === "scheduled" && acc
             ? policies[acc.platform]?.supports_platform_schedule
               ? "platform"
               : "local"
@@ -2409,11 +2452,11 @@ export function PublishComposer({
             creation_statement: accStatement,
             channel_name: accChannel,
             paid_promotion: d.paidPromotion,
-            save_draft: false,
+            save_draft: accMode === "manual",
             tags: accTags,
             ai_declaration: d.aiDeclaration,
             dry_run: sIsDry,
-            publish_mode: sMode,
+            publish_mode: accMode,
             schedule_strategy: accStrategy,
             content_type: d.contentType,
             scheduled_at: accSchedule,
@@ -2570,13 +2613,12 @@ export function PublishComposer({
   };
 
   const primaryButtonText = useMemo(() => {
-    const n = selectedIds.length;
     if (submitting) return "正在提交...";
     if (checking) return "正在检查...";
-    if (executionMode === "dry_run") return n > 0 ? `模拟检查 ${n} 个账号` : "开始模拟投稿";
-    if (deliveryMode === "scheduled") return n > 0 ? `确认定时排期（${n} 个账号）` : "确认定时排期";
-    return n > 0 ? `确认发布到 ${n} 个账号` : "立即发布";
-  }, [checking, deliveryMode, executionMode, selectedIds.length, submitting]);
+    if (executionMode === "dry_run") return "开始演练";
+    if (deliveryMode === "manual") return "检查并填写";
+    return "检查并发布";
+  }, [checking, deliveryMode, executionMode, submitting]);
 
   // Keyboard ArrowUp/ArrowDown switcher across common draft + selected accounts
   const filteredRailAccounts = useMemo(() => {
@@ -2609,6 +2651,8 @@ export function PublishComposer({
     const curIdx = issueAccounts.findIndex((a) => a.id === activeTarget);
     const next = issueAccounts[(curIdx + 1) % issueAccounts.length];
     setActiveTarget(next.id);
+    setShowMore(true);
+    window.setTimeout(() => moreRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
   }, [activeTarget, liveValidation.perAccount, selectedAccounts]);
 
   useEffect(() => {
@@ -2619,7 +2663,7 @@ export function PublishComposer({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (showAccountPicker || showAiConfigDialog || showConfirmDialog || showAddAccount || articleFocusMode) return;
+      if (!showMore || showAccountPicker || showAiConfigDialog || showConfirmDialog || showAddAccount || articleFocusMode) return;
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") return;
       if (e.key === "ArrowDown") {
@@ -2632,7 +2676,7 @@ export function PublishComposer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [articleFocusMode, showAccountPicker, showAddAccount, showAiConfigDialog, showConfirmDialog, stepActiveAccount]);
+  }, [articleFocusMode, showAccountPicker, showAddAccount, showAiConfigDialog, showConfirmDialog, showMore, stepActiveAccount]);
 
   const initialCoverImageForTool =
     covers["16:9"]?.previewUrl ?? covers["4:3"]?.previewUrl ?? covers["3:4"]?.previewUrl ?? null;
@@ -2643,9 +2687,6 @@ export function PublishComposer({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">新建投稿</h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            顶部广角选号 · 左侧切换账号（支持 ↑ ↓）· 中间逐号精修与一键优化 · 右侧实时拟真预览。
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {autosaveStatus && (
@@ -2694,165 +2735,6 @@ export function PublishComposer({
             ]}
           />
         </div>
-      </div>
-
-      {/* Template & reuse bar */}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-xs">
-        <span className="inline-flex items-center gap-1 font-medium text-muted-foreground">
-          <Sparkles className="h-3.5 w-3.5" />
-          快捷配置
-        </span>
-        <Button type="button" variant="secondary" size="sm" onClick={applyLastSettings}>
-          <History className="h-3.5 w-3.5" />
-          沿用上次设置
-        </Button>
-        {templates.map((tpl) => (
-          <button
-            key={tpl.id}
-            type="button"
-            onClick={() => applyTemplate(tpl)}
-            className="rounded-md border border-border bg-surface-subtle px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-foreground/30"
-          >
-            {tpl.name}
-          </button>
-        ))}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={optimizing}
-            onClick={() => void handleOptimizePublish()}
-            title={
-              activeAiProvider
-                ? `使用 ${activeAiProvider.name}（${activeAiProvider.model}）智能优化通用与各平台文案`
-                : "未配置 AI Key，将使用本地规则引擎智能精简合规；点右侧齿轮可配置 DeepSeek"
-            }
-          >
-            {optimizing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5 text-[var(--brand)]" />
-            )}
-            一键智能优化
-          </Button>
-          <button
-            type="button"
-            onClick={() => setShowAiConfigDialog(true)}
-            className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-            title="配置 DeepSeek / OpenAI 兼容模型"
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                activeAiProvider ? "bg-emerald-500" : "bg-zinc-400"
-              }`}
-            />
-            {activeAiProvider ? activeAiProvider.name : "配置 AI"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowTemplateManager(true)}
-            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            管理模板{templates.length > 0 ? ` (${templates.length})` : ""}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowSaveTemplateDialog(true)}
-            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-          >
-            <BookmarkPlus className="h-3.5 w-3.5" />
-            存为模板
-          </button>
-        </div>
-      </div>
-
-      {/* Compact Target Account Matrix Bar (广角选号入口 + 分组快捷开关) */}
-      <div className="rounded-xl border border-border bg-card p-3.5 shadow-2xs">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-foreground">分发目标</span>
-            <Badge variant={selectedIds.length > 0 ? "secondary" : "outline"} className="tabular-nums">
-              已选 {selectedIds.length} / {accounts.length} 个账号
-            </Badge>
-            {Object.entries(selectedPlatformCounts).map(([pk, cnt]) => (
-              <span
-                key={pk}
-                className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle px-1.5 py-0.5 text-[11px] font-medium"
-              >
-                <PlatformIcon platform={pk} size="xs" />
-                <span>{PLATFORM_LABELS[pk] ?? pk}</span>
-                <span className="tabular-nums text-muted-foreground">×{cnt}</span>
-              </span>
-            ))}
-            {liveValidation.affectedAccountCount > 0 && (
-              <button
-                type="button"
-                onClick={jumpToNextIssue}
-                className="inline-flex items-center gap-1 rounded-md border border-rose-300/80 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
-              >
-                <AlertTriangle className="h-3 w-3" />
-                {liveValidation.affectedAccountCount} 个需修复 →
-              </button>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setShowAddAccount(true)}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              添加账号
-            </Button>
-            <Button type="button" size="sm" onClick={() => setShowAccountPicker(true)}>
-              选择 / 管理账号 ({accounts.length})
-            </Button>
-          </div>
-        </div>
-        {groups.length > 0 && (
-          <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto border-t border-border/60 pt-2.5">
-            <span className="shrink-0 text-[11px] text-muted-foreground">分组快捷开关：</span>
-            {groups.map((g) => {
-              const excl = new Set(g.excluded_platforms ?? []);
-              const mIds = new Set(g.account_ids ?? []);
-              const eligible = accounts.filter(
-                (a) =>
-                  mIds.has(a.id) &&
-                  !excl.has(a.platform) &&
-                  isPlatformSelectable(a.platform, policies) &&
-                  supportsContentType(a.platform, contentType),
-              );
-              const selCnt = eligible.filter((a) => selectedIds.includes(a.id)).length;
-              const allIn = eligible.length > 0 && selCnt === eligible.length;
-              return (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => toggleQuickGroup(g)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                    allIn
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : selCnt > 0
-                        ? "border-primary/50 bg-primary/10 text-foreground"
-                        : "border-border bg-surface-subtle text-foreground hover:border-foreground/30"
-                  }`}
-                >
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: allIn ? "#ffffff" : getGroupColor(g.id) }}
-                  />
-                  <span>{g.name}</span>
-                  <span className={`tabular-nums ${allIn ? "opacity-85" : "text-muted-foreground"}`}>
-                    {selCnt}/{eligible.length}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
 
       {notice && (
@@ -2937,176 +2819,21 @@ export function PublishComposer({
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[248px_minmax(0,1fr)_316px] xl:grid-cols-[260px_minmax(0,1fr)_336px]">
-        {/* Left rail: Common draft + Selected accounts switcher */}
-        <aside className="flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xs lg:sticky lg:top-2 lg:max-h-[calc(100vh-148px)] lg:self-start">
-          <div className="shrink-0 space-y-2 border-b border-border p-2.5">
-            <button
-              type="button"
-              onClick={() => setActiveTarget("__common__")}
-              className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                activeTarget === "__common__"
-                  ? "border-primary bg-primary/10 text-foreground"
-                  : "border-border bg-surface-subtle/60 text-foreground hover:border-foreground/25"
-              }`}
-            >
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
-                ✦
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-xs font-semibold">通用底稿内容</div>
-                <div className="truncate text-[10px] text-muted-foreground">
-                  {selectedIds.length} 个已选 · {customizedAccountIds.size} 个已改
-                </div>
-              </div>
-            </button>
-
-            <div className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-surface-subtle/50 p-0.5 text-[11px]">
-              {(
-                [
-                  { key: "all", label: `全部 ${selectedIds.length}` },
-                  { key: "customized", label: `已改 ${customizedAccountIds.size}` },
-                  { key: "issues", label: `需修 ${liveValidation.affectedAccountCount}` },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.key}
-                  type="button"
-                  onClick={() => setRailFilter(f.key)}
-                  className={`rounded-md py-1 font-medium tabular-nums transition-colors ${
-                    railFilter === f.key
-                      ? "bg-card text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={railSearch}
-                onChange={(e) => setRailSearch(e.target.value)}
-                placeholder="筛选已选账号..."
-                className="h-7 pl-7 text-xs"
-              />
-            </div>
-          </div>
-
-          <div className="min-h-0 max-h-[260px] flex-1 space-y-1 overflow-y-auto overscroll-contain p-2 lg:max-h-none">
-            {selectedAccounts.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-[11px] text-muted-foreground">
-                暂未选择账号
-                <button
-                  type="button"
-                  onClick={() => setShowAccountPicker(true)}
-                  className="mt-2 block w-full font-medium text-[var(--brand)] hover:underline"
-                >
-                  打开选号器 →
-                </button>
-              </div>
-            ) : filteredRailAccounts.length === 0 ? (
-              <div className="py-5 text-center text-[11px] text-muted-foreground">无匹配账号</div>
-            ) : (
-              filteredRailAccounts.map((acc) => {
-                const isActive = activeTarget === acc.id;
-                const isCustom = customizedAccountIds.has(acc.id);
-                const errCount = liveValidation.perAccount[acc.id]?.all.length ?? 0;
-                return (
-                  <button
-                    key={acc.id}
-                    type="button"
-                    onClick={() => setActiveTarget(acc.id)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
-                      isActive
-                        ? "border-primary bg-primary/10 text-foreground"
-                        : "border-transparent hover:border-border hover:bg-surface-subtle/60"
-                    }`}
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
-                      <AccountAvatar
-                        account={acc}
-                        size="sm"
-                        showPlatformBadge={false}
-                        showStatusDot
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-medium text-foreground" title={acc.display_name}>
-                          {acc.display_name}
-                        </div>
-                        <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-muted-foreground">
-                          <PlatformIcon platform={acc.platform} size="xs" className="h-3.5 w-3.5 rounded-[3px]" />
-                          <span className="truncate">
-                            {PLATFORM_LABELS[acc.platform] ?? acc.platform}
-                          </span>
-                          {acc.health_status === "auth_required" ? (
-                            <>
-                              <span className="text-border">·</span>
-                              <span className="shrink-0 text-amber-700 dark:text-amber-300">需重登</span>
-                            </>
-                          ) : acc.health_status !== "ok" ? (
-                            <>
-                              <span className="text-border">·</span>
-                              <span className="shrink-0 text-muted-foreground">待登录</span>
-                            </>
-                          ) : null}
-                        </div>
-                      </div>
-                    </div>
-                    {errCount > 0 ? (
-                      <Badge variant="danger" className="shrink-0 px-1.5 py-0 text-[10px]">
-                        {errCount}
-                      </Badge>
-                    ) : isCustom ? (
-                      <Badge variant="info" className="shrink-0 px-1.5 py-0 text-[10px]">
-                        已改
-                      </Badge>
-                    ) : null}
-                  </button>
-                );
-              })
-            )}
-          </div>
-          <div className="hidden shrink-0 items-center justify-between border-t border-border/70 bg-surface-subtle/40 px-2.5 py-1.5 text-[10px] text-muted-foreground lg:flex">
-            <span>快捷键切换</span>
-            <span className="font-mono">↑ / ↓</span>
-          </div>
-        </aside>
-
+      {/* Four steps. Column wrappers dissolve on narrow windows so the order stays 1-2-3-4. */}
+      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:items-start">
+        <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-4">
         {/* Center: Common Content Editor (when __common__ is active) */}
-        <Card className={activeTarget === "__common__" ? "min-w-0" : "hidden"}>
-          <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                {contentType === "video" && <Film className="h-4 w-4" />}
-                {contentType === "image_note" && <Images className="h-4 w-4" />}
-                {contentType === "article" && <FileText className="h-4 w-4" />}
-                {contentType === "audio" && <Headphones className="h-4 w-4" />}
-                <span>{CONTENT_TYPE_LABELS[contentType]}素材与通用文案</span>
-              </CardTitle>
-              <CardDescription className="mt-1">
-                {contentType === "video"
-                  ? "支持拖入视频、多比例封面或整个文件夹；文件名支持「标题 #标签1 #标签2」自动拆分。"
-                  : contentType === "image_note"
-                    ? "支持一次性拖入多张图片并调整顺序，第 1 张默认作为封面。"
-                    : contentType === "audio"
-                      ? "支持拖入 MP3 / M4A / WAV 等播客音频及 1:1 方形封面（小宇宙推荐 1400×1400）。"
-                      : "在线编写 Markdown 或导入 .md / .html 文件，支持一键切换编辑/预览。"}
-              </CardDescription>
-            </div>
-            <label className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface-subtle/60 px-2.5 py-1.5 text-xs">
-              <span className="font-medium text-foreground">自动识别填写</span>
-              <Switch
-                aria-label="自动识别填写"
-                checked={autoSmartFill}
-                onCheckedChange={(checked) => {
-                  setAutoSmartFill(checked);
-                  writeAutoSmartFillSetting(checked);
-                }}
-              />
-            </label>
+        <Card className="order-1 min-w-0 lg:order-none">
+          <CardHeader className="pb-3">
+            <StepTitle n={1}>
+              {contentType === "article"
+                ? "写文章"
+                : contentType === "image_note"
+                  ? "放图片"
+                  : contentType === "audio"
+                    ? "放音频"
+                    : "放视频"}
+            </StepTitle>
           </CardHeader>
 
           <CardContent className="space-y-5">
@@ -3374,11 +3101,30 @@ export function PublishComposer({
                     </div>
                   )}
 
+                  <div className="rounded-lg border border-border">
+                    <button
+                      type="button"
+                      aria-expanded={coversOpen}
+                      onClick={() => setShowCovers((v) => !v)}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs"
+                    >
+                      <span>
+                        <span className="font-medium">封面</span>
+                        <span className="ml-2 text-muted-foreground">
+                          {coverCount > 0 ? `已放 ${coverCount} 张` : "没放，可以不放"}
+                        </span>
+                      </span>
+                      <ChevronDown
+                        className={`h-4 w-4 text-muted-foreground transition-transform ${coversOpen ? "rotate-180" : ""}`}
+                      />
+                    </button>
+                    {coversOpen && (
+                      <div className="space-y-4 border-t border-border p-3">
                   {/* Cover drop slots + Crop/Frame tool */}
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-medium text-muted-foreground">
-                        多比例封面（系统会按图片真实尺寸自动填入对应槽位）
+                        放进来的图片会按尺寸自动归位
                       </span>
                       <Button
                         type="button"
@@ -3565,6 +3311,9 @@ export function PublishComposer({
                         </motion.div>
                       )}
                     </AnimatePresence>
+                  </div>
+                      </div>
+                    )}
                   </div>
                 </motion.div>
               )}
@@ -3948,74 +3697,15 @@ export function PublishComposer({
                     }}
                   />
 
-                  {pendingUnlockTheme && !telemetryState?.settings.share_anonymous_telemetry && (() => {
-                    const targetMeta = ARTICLE_THEMES.find((t) => t.key === pendingUnlockTheme);
-                    if (!targetMeta) return null;
-                    return (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-100">
-                        <div className="flex items-center gap-2">
-                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                          <span>
-                            「<strong>{targetMeta.label}</strong>」为社区共建者专属主题：开启匿名 23 平台健康度共建即可免费解锁全部 3 套专属排版主题（零 Cookie、零稿件内容）。
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={unlockingTheme}
-                            onClick={async () => {
-                              setUnlockingTheme(true);
-                              try {
-                                const next = await sauApi.saveTelemetrySettings({
-                                  share_anonymous_telemetry: true,
-                                });
-                                onTelemetryStateChange?.(next);
-                                setArticleTheme(targetMeta.key);
-                                setPendingUnlockTheme(null);
-                              } finally {
-                                setUnlockingTheme(false);
-                              }
-                            }}
-                          >
-                            {unlockingTheme ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Sparkles className="h-3 w-3" />
-                            )}
-                            立即开启并套用
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setPendingUnlockTheme(null)}
-                          >
-                            暂不
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })()}
-
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-subtle/60 px-3 py-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="whitespace-nowrap text-xs text-muted-foreground">主题</span>
                       {ARTICLE_THEMES.map((t) => {
-                        const isOptedIn = Boolean(telemetryState?.settings.share_anonymous_telemetry);
-                        const locked = Boolean(t.contributorOnly && !isOptedIn);
                         return (
                           <button
                             key={t.key}
                             type="button"
-                            onClick={() => {
-                              if (locked) {
-                                setPendingUnlockTheme(t.key);
-                                return;
-                              }
-                              setPendingUnlockTheme(null);
-                              setArticleTheme(t.key);
-                            }}
+                            onClick={() => setArticleTheme(t.key)}
                             title={t.hint}
                             className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
                               articleTheme === t.key
@@ -4023,17 +3713,6 @@ export function PublishComposer({
                                 : "border-border bg-card text-muted-foreground hover:text-foreground"
                             }`}
                           >
-                            {t.contributorOnly && (
-                              <Sparkles
-                                className={`h-3 w-3 ${
-                                  articleTheme === t.key
-                                    ? "text-emerald-300"
-                                    : isOptedIn
-                                      ? "text-emerald-500"
-                                      : "text-amber-500/80"
-                                }`}
-                              />
-                            )}
                             <span>{t.label}</span>
                           </button>
                         );
@@ -4243,11 +3922,19 @@ export function PublishComposer({
                 </motion.div>
               )}
 
-            {/* Common title / description / tags */}
+          </CardContent>
+        </Card>
+
+        {/* Step 3: title, description and tags shared by every account */}
+        <Card className="order-3 min-w-0 lg:order-none">
+          <CardHeader className="pb-3">
+            <StepTitle n={3}>写文案</StepTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <label htmlFor="composer-title" className="block text-xs font-medium">
-                  通用标题
+                  标题
                 </label>
                 {liveValidation.titleRange && (
                   <span
@@ -4279,7 +3966,7 @@ export function PublishComposer({
                 placeholder={
                   contentType === "article"
                     ? "输入文章标题"
-                    : "拖入素材后自动填入文件名，右侧可为某个平台单独改标题"
+                    : "写标题，放入视频后会自动填好"
                 }
                 className={
                   liveValidation.titleErrors.length > 0
@@ -4306,12 +3993,12 @@ export function PublishComposer({
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <label htmlFor="composer-desc" className="block text-xs font-medium">
                   {contentType === "image_note"
-                    ? "通用图文正文"
+                    ? "正文"
                     : contentType === "article"
                       ? "摘要（可选）"
                       : contentType === "audio"
                         ? "单集简介 / Shownotes"
-                        : "通用简介"}
+                        : "简介"}
                 </label>
                 {liveValidation.descriptionMax != null && description.trim().length > 0 && (
                   <span
@@ -4404,7 +4091,7 @@ export function PublishComposer({
                   className="flex w-full items-center justify-between text-xs font-medium text-foreground"
                 >
                   <span className="inline-flex flex-wrap items-center gap-2">
-                    <span>平台专属参数（按当前所选平台自动匹配，均可选）</span>
+                    <span>各平台单独要填的（可不填）</span>
                     {paramPlatforms.length > 0 && (
                       <span className="inline-flex items-center gap-1">
                         {paramPlatforms.map((p) => (
@@ -4621,184 +4308,196 @@ export function PublishComposer({
           </CardContent>
         </Card>
 
-        {/* Center: Per-account configuration panel (when a specific account is focused) */}
-        {activeTarget !== "__common__" && (() => {
-          const activeAcc = selectedAccounts.find((a) => a.id === activeTarget);
-          if (!activeAcc) return null;
-          const activeGroupSet = new Set(activeAcc.group_ids ?? []);
-          const samePlatformCount = selectedAccounts.filter(
-            (a) => a.id !== activeAcc.id && a.platform === activeAcc.platform,
-          ).length;
-          const sameGroupCount = selectedAccounts.filter(
-            (a) => a.id !== activeAcc.id && (a.group_ids ?? []).some((gid) => activeGroupSet.has(gid)),
-          ).length;
-          return (
-            <Card className="min-w-0 overflow-hidden">
-              <AccountConfigPanel
-                account={activeAcc}
-                policy={policies[activeAcc.platform]}
-                contentType={contentType}
-                override={accountOverrides[activeAcc.id] ?? {}}
-                commonTitle={title}
-                commonShortTitle={shortTitle}
-                commonDescription={description}
-                commonTags={tags}
-                commonCategory={category}
-                commonOriginality={originality}
-                commonStatement={creationStatement}
-                commonChannelName={channelName}
-                commonCovers={covers}
-                deliveryMode={deliveryMode}
-                scheduledAt={scheduledAt}
-                accLive={liveValidation.perAccount[activeAcc.id]}
-                samePlatformCount={samePlatformCount}
-                sameGroupCount={sameGroupCount}
-                categoryOptions={resolvePlatformCategories(activeAcc.platform)}
-                platformStatus={platformStatus}
-                optimizing={optimizing}
-                onUpdate={(patch) => updateAccountOverride(activeAcc.id, patch)}
-                onResetAll={() => resetAccountOverride(activeAcc.id)}
-                onSyncScope={(scope) => handleSyncAccountScope(activeAcc.id, scope)}
-                onOptimizeAccount={() => void handleOptimizePublish(activeAcc.id)}
-                onStep={stepActiveAccount}
-                onPickCover={(fallbackClick) =>
-                  void pickZeroCopyMedia(
-                    {
-                      multiple: false,
-                      title: "选择账号专属封面",
-                      extensions: ["jpg", "jpeg", "png", "webp"],
-                      target: "override_cover",
-                      overrideAccountId: activeAcc.id,
-                    },
-                    fallbackClick,
-                  )
-                }
-                onUploadCoverFile={async (file) => {
-                  try {
-                    const info = await sauApi.intakeMediaFile(file);
-                    const url = URL.createObjectURL(file);
-                    updateAccountOverride(activeAcc.id, {
-                      coverPath: info.path,
-                      coverName: info.filename,
-                      coverPreviewUrl: url,
-                      coverSlot: "custom",
-                    });
-                  } catch (err) {
-                    setError(err instanceof Error ? err.message : String(err));
-                  }
-                }}
-              />
-            </Card>
-          );
-        })()}
+        </div>
 
-        {/* Right sticky column: Live Platform Preview + Diff Radar + Publish Mode */}
-        <div className="space-y-4 lg:sticky lg:top-2 lg:self-start">
-          <Card>
-            <CardContent className="p-3.5">
-              <PlatformPreviewPanel
-                activeTarget={activeTarget}
-                selectedAccounts={selectedAccounts}
-                policies={policies}
-                contentType={contentType}
-                title={title}
-                shortTitle={shortTitle}
-                description={description}
-                tags={tags}
-                tagOverflowPolicy={tagOverflowPolicy}
-                category={category}
-                articleBody={articleBody}
-                articleTheme={articleTheme}
-                noteImages={noteImages}
-                covers={covers}
-                coverPreviewByPath={coverPreviewByPath}
-                accountOverrides={accountOverrides}
-                perAccountValidation={liveValidation.perAccount}
-                executionMode={executionMode}
-                aiDeclaration={aiDeclaration}
-                onSelectAccount={(id) => setActiveTarget(id)}
+        <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-4">
+          {/* Step 2: target accounts */}
+          <Card className="order-2 min-w-0 p-5 lg:order-none">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <StepTitle n={2}>选账号</StepTitle>
+            <Badge variant={selectedIds.length > 0 ? "secondary" : "outline"} className="tabular-nums">
+              已选 {selectedIds.length} / {accounts.length} 个账号
+            </Badge>
+            {liveValidation.affectedAccountCount > 0 && (
+              <button
+                type="button"
+                onClick={jumpToNextIssue}
+                className="inline-flex items-center gap-1 rounded-md border border-rose-300/80 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
+              >
+                <AlertTriangle className="h-3 w-3" />
+                {liveValidation.affectedAccountCount} 个需修复 →
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setShowAddAccount(true)}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              添加账号
+            </Button>
+            <Button type="button" size="sm" onClick={() => setShowAccountPicker(true)}>
+              选择账号
+            </Button>
+          </div>
+        </div>
+        {selectedAccounts.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {selectedAccounts.slice(0, 8).map((acc) => (
+              <AccountIdentity
+                key={acc.id}
+                account={acc}
+                platform={acc.platform}
+                size="sm"
+                showStatusDot
+                className="max-w-[180px] rounded-lg border border-border px-2.5 py-1.5"
               />
-            </CardContent>
+            ))}
+            {selectedAccounts.length > 8 && (
+              <span className="self-center text-xs text-muted-foreground">
+                还有 {selectedAccounts.length - 8} 个
+              </span>
+            )}
+          </div>
+        )}
+        {groups.length > 0 && (
+          <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto border-t border-border/60 pt-2.5">
+            <span className="shrink-0 text-[11px] text-muted-foreground">按分组选：</span>
+            {groups.map((g) => {
+              const excl = new Set(g.excluded_platforms ?? []);
+              const mIds = new Set(g.account_ids ?? []);
+              const eligible = accounts.filter(
+                (a) =>
+                  mIds.has(a.id) &&
+                  !excl.has(a.platform) &&
+                  isPlatformSelectable(a.platform, policies) &&
+                  supportsContentType(a.platform, contentType),
+              );
+              const selCnt = eligible.filter((a) => selectedIds.includes(a.id)).length;
+              const allIn = eligible.length > 0 && selCnt === eligible.length;
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => toggleQuickGroup(g)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                    allIn
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : selCnt > 0
+                        ? "border-primary/50 bg-primary/10 text-foreground"
+                        : "border-border bg-surface-subtle text-foreground hover:border-foreground/30"
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: allIn ? "#ffffff" : getGroupColor(g.id) }}
+                  />
+                  <span>{g.name}</span>
+                  <span className={`tabular-nums ${allIn ? "opacity-85" : "text-muted-foreground"}`}>
+                    {selCnt}/{eligible.length}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
           </Card>
 
-          {/* Compact sticky orthogonal publish mode selector */}
+          <div className="order-4 min-w-0 space-y-4 lg:order-none">
           <Card>
             <CardContent className="space-y-3 pt-4">
-              {devDryRunEnabled && (
-                <div className="space-y-1.5">
-                  <div className="text-xs font-medium">执行模式（调试）</div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setExecutionMode("live");
-                        invalidatePreflight();
-                      }}
-                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                        executionMode === "live"
-                          ? "border-primary bg-primary text-primary-foreground shadow-2xs"
-                          : "border-border bg-card text-foreground hover:border-foreground/30"
-                      }`}
-                    >
-                      <div className="text-xs font-semibold">正式投稿</div>
-                      <div className={`mt-0.5 text-[10px] ${executionMode === "live" ? "opacity-85" : "text-muted-foreground"}`}>
-                        真实提交到平台
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setExecutionMode("dry_run");
-                        invalidatePreflight();
-                      }}
-                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                        executionMode === "dry_run"
-                          ? "border-sky-600 bg-sky-600 text-white shadow-2xs"
-                          : "border-border bg-card text-foreground hover:border-foreground/30"
-                      }`}
-                    >
-                      <div className="text-xs font-semibold">模拟演练</div>
-                      <div className={`mt-0.5 text-[10px] ${executionMode === "dry_run" ? "opacity-90" : "text-muted-foreground"}`}>
-                        不发送到平台
-                      </div>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <div className="text-xs font-medium">发布方式</div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {([
+              <StepTitle n={4}>定时间</StepTitle>
+              <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
+                {(
+                  [
                     { value: "immediate", label: "立即发布" },
                     { value: "scheduled", label: "定时发布" },
-                  ] as Array<{ value: DeliveryMode; label: string }>).map((opt) => {
-                    const active = deliveryMode === opt.value;
-                    return (
+                    { value: "dry_run", label: "先演练" },
+                  ] as const
+                ).map((opt) => {
+                  const active =
+                    opt.value === "dry_run"
+                      ? executionMode === "dry_run"
+                      : executionMode === "live" &&
+                        (deliveryMode === "scheduled") === (opt.value === "scheduled");
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        if (active) return;
+                        setPublishAction(opt.value);
+                        if (opt.value === "scheduled" && !scheduledAt) {
+                          setScheduledAt(readDefaultScheduleIso());
+                        }
+                        invalidatePreflight();
+                      }}
+                      className={`rounded-md px-2 py-2 text-center text-xs transition-colors ${
+                        active
+                          ? "bg-card font-semibold text-foreground shadow-2xs ring-1 ring-border"
+                          : "font-medium text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {executionMode === "dry_run" && (
+                <p className="text-xs text-muted-foreground">
+                  只检查素材和文案，不会发到平台，也不检查登录和上传。
+                </p>
+              )}
+              {executionMode === "live" && deliveryMode !== "scheduled" && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium">最后一步由谁点</div>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+                    {(
+                      [
+                        { value: "immediate", label: "软件自动点" },
+                        { value: "manual", label: "我来点" },
+                      ] as const
+                    ).map((opt) => (
                       <button
                         key={opt.value}
                         type="button"
+                        aria-pressed={deliveryMode === opt.value}
                         onClick={() => {
                           setDeliveryMode(opt.value);
-                          if (opt.value === "scheduled" && !scheduledAt) {
-                            setScheduledAt(readDefaultScheduleIso());
-                          }
                           invalidatePreflight();
                         }}
-                        className={`rounded-lg border px-2 py-2 text-center text-xs font-medium transition-colors ${
-                          active
-                            ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary/30"
-                            : "border-border bg-card text-muted-foreground hover:text-foreground"
+                        className={`rounded-md px-2 py-2 text-center text-xs transition-colors ${
+                          deliveryMode === opt.value
+                            ? "bg-card font-semibold text-foreground shadow-2xs ring-1 ring-border"
+                            : "font-medium text-muted-foreground hover:text-foreground"
                         }`}
                       >
                         {opt.label}
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
+                  {deliveryMode === "manual" && (
+                    <p className="text-xs text-muted-foreground">
+                      软件会填好内容，存到平台的草稿箱。你在任务中心点“去检查并发布”，看过再发。
+                    </p>
+                  )}
+                  {deliveryMode === "manual" && noDraftPlatforms.length > 0 && (
+                    <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-300">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {noDraftPlatforms.map((p) => PLATFORM_LABELS[p] ?? p).join("、")}
+                        还不能存{CONTENT_TYPE_LABELS[contentType]}草稿，这次不会提交。
+                      </span>
+                    </p>
+                  )}
                 </div>
-              </div>
-
-              {deliveryMode === "scheduled" && (
+              )}
+              {executionMode === "live" && deliveryMode === "scheduled" && (
                 <div className="pt-1">
                   <SchedulePicker
                     mode="scheduled"
@@ -4945,8 +4644,358 @@ export function PublishComposer({
               </div>
             );
           })()}
+          </div>
         </div>
       </div>
+
+      <section className="rounded-xl border border-border bg-card" ref={moreRef}>
+        <button
+          type="button"
+          aria-expanded={showMore}
+          onClick={() => toggleMore(!showMore)}
+          className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left"
+        >
+          <span className="text-sm">
+            <span className="font-semibold">更多设置</span>
+            <span className="ml-2 text-xs text-muted-foreground">
+              模板、AI 优化、各平台单独修改、预览
+              {customizedAccountIds.size > 0 ? ` · ${customizedAccountIds.size} 个账号已单独修改` : ""}
+            </span>
+          </span>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${showMore ? "rotate-180" : ""}`}
+          />
+        </button>
+        {showMore && (
+          <div className="space-y-4 border-t border-border p-4">
+      {/* Template & reuse bar */}
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-subtle/40 px-3.5 py-2.5 text-xs">
+        <span className="inline-flex items-center gap-1 font-medium text-muted-foreground">
+          <Sparkles className="h-3.5 w-3.5" />
+          模板和 AI
+        </span>
+        <Button type="button" variant="secondary" size="sm" onClick={applyLastSettings}>
+          <History className="h-3.5 w-3.5" />
+          沿用上次设置
+        </Button>
+        {templates.map((tpl) => (
+          <button
+            key={tpl.id}
+            type="button"
+            onClick={() => applyTemplate(tpl)}
+            className="rounded-md border border-border bg-surface-subtle px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-foreground/30"
+          >
+            {tpl.name}
+          </button>
+        ))}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <label className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface-subtle/60 px-2.5 py-1.5 text-xs">
+            <span className="font-medium text-foreground">放入素材后自动填标题</span>
+            <Switch
+              aria-label="放入素材后自动填标题"
+              checked={autoSmartFill}
+              onCheckedChange={(checked) => {
+                setAutoSmartFill(checked);
+                writeAutoSmartFillSetting(checked);
+              }}
+            />
+          </label>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={optimizing}
+            onClick={() => void handleOptimizePublish()}
+            title={
+              activeAiProvider
+                ? `使用 ${activeAiProvider.name}（${activeAiProvider.model}）智能优化通用与各平台文案`
+                : "未配置 AI Key，将使用本地规则引擎智能精简合规；点右侧齿轮可配置 DeepSeek"
+            }
+          >
+            {optimizing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5 text-[var(--brand)]" />
+            )}
+            一键智能优化
+          </Button>
+          <button
+            type="button"
+            onClick={() => setShowAiConfigDialog(true)}
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+            title="配置 DeepSeek / OpenAI 兼容模型"
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                activeAiProvider ? "bg-emerald-500" : "bg-zinc-400"
+              }`}
+            />
+            {activeAiProvider ? activeAiProvider.name : "配置 AI"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowTemplateManager(true)}
+            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            管理模板{templates.length > 0 ? ` (${templates.length})` : ""}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSaveTemplateDialog(true)}
+            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            <BookmarkPlus className="h-3.5 w-3.5" />
+            存为模板
+          </button>
+        </div>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)_336px]">
+        {/* Left rail: Common draft + Selected accounts switcher */}
+        <aside className="flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xs lg:max-h-[640px] lg:self-start">
+          <div className="shrink-0 space-y-2 border-b border-border p-2.5">
+            <button
+              type="button"
+              onClick={() => setActiveTarget("__common__")}
+              className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                activeTarget === "__common__"
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border bg-surface-subtle/60 text-foreground hover:border-foreground/25"
+              }`}
+            >
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
+                ✦
+              </span>
+              <div className="min-w-0">
+                <div className="truncate text-xs font-semibold">所有账号共用</div>
+                <div className="truncate text-[10px] text-muted-foreground">
+                  {selectedIds.length} 个已选 · {customizedAccountIds.size} 个已改
+                </div>
+              </div>
+            </button>
+
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-surface-subtle/50 p-0.5 text-[11px]">
+              {(
+                [
+                  { key: "all", label: `全部 ${selectedIds.length}` },
+                  { key: "customized", label: `已改 ${customizedAccountIds.size}` },
+                  { key: "issues", label: `需修 ${liveValidation.affectedAccountCount}` },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setRailFilter(f.key)}
+                  className={`rounded-md py-1 font-medium tabular-nums transition-colors ${
+                    railFilter === f.key
+                      ? "bg-card text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={railSearch}
+                onChange={(e) => setRailSearch(e.target.value)}
+                placeholder="筛选已选账号..."
+                className="h-7 pl-7 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="min-h-0 max-h-[260px] flex-1 space-y-1 overflow-y-auto overscroll-contain p-2 lg:max-h-none">
+            {selectedAccounts.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-[11px] text-muted-foreground">
+                暂未选择账号
+                <button
+                  type="button"
+                  onClick={() => setShowAccountPicker(true)}
+                  className="mt-2 block w-full font-medium text-[var(--brand)] hover:underline"
+                >
+                  打开选号器 →
+                </button>
+              </div>
+            ) : filteredRailAccounts.length === 0 ? (
+              <div className="py-5 text-center text-[11px] text-muted-foreground">无匹配账号</div>
+            ) : (
+              filteredRailAccounts.map((acc) => {
+                const isActive = activeTarget === acc.id;
+                const isCustom = customizedAccountIds.has(acc.id);
+                const errCount = liveValidation.perAccount[acc.id]?.all.length ?? 0;
+                return (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    onClick={() => setActiveTarget(acc.id)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                      isActive
+                        ? "border-primary bg-primary/10 text-foreground"
+                        : "border-transparent hover:border-border hover:bg-surface-subtle/60"
+                    }`}
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <AccountAvatar
+                        account={acc}
+                        size="sm"
+                        showPlatformBadge={false}
+                        showStatusDot
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium text-foreground" title={acc.display_name}>
+                          {acc.display_name}
+                        </div>
+                        <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-muted-foreground">
+                          <PlatformIcon platform={acc.platform} size="xs" className="h-3.5 w-3.5 rounded-[3px]" />
+                          <span className="truncate">
+                            {PLATFORM_LABELS[acc.platform] ?? acc.platform}
+                          </span>
+                          {acc.health_status === "auth_required" ? (
+                            <>
+                              <span className="text-border">·</span>
+                              <span className="shrink-0 text-amber-700 dark:text-amber-300">需重登</span>
+                            </>
+                          ) : acc.health_status !== "ok" ? (
+                            <>
+                              <span className="text-border">·</span>
+                              <span className="shrink-0 text-muted-foreground">待登录</span>
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                    {errCount > 0 ? (
+                      <Badge variant="danger" className="shrink-0 px-1.5 py-0 text-[10px]">
+                        {errCount}
+                      </Badge>
+                    ) : isCustom ? (
+                      <Badge variant="info" className="shrink-0 px-1.5 py-0 text-[10px]">
+                        已改
+                      </Badge>
+                    ) : null}
+                  </button>
+                );
+              })
+            )}
+          </div>
+          <div className="hidden shrink-0 items-center justify-between border-t border-border/70 bg-surface-subtle/40 px-2.5 py-1.5 text-[10px] text-muted-foreground lg:flex">
+            <span>快捷键切换</span>
+            <span className="font-mono">↑ / ↓</span>
+          </div>
+        </aside>
+
+        {activeTarget === "__common__" && (
+          <div className="flex min-h-40 items-center justify-center rounded-xl border border-dashed border-border px-6 text-center text-xs text-muted-foreground">
+            在左边点一个账号，就能单独改它的标题、简介、封面和时间。
+          </div>
+        )}
+        {/* Center: Per-account configuration panel (when a specific account is focused) */}
+        {activeTarget !== "__common__" && (() => {
+          const activeAcc = selectedAccounts.find((a) => a.id === activeTarget);
+          if (!activeAcc) return null;
+          const activeGroupSet = new Set(activeAcc.group_ids ?? []);
+          const samePlatformCount = selectedAccounts.filter(
+            (a) => a.id !== activeAcc.id && a.platform === activeAcc.platform,
+          ).length;
+          const sameGroupCount = selectedAccounts.filter(
+            (a) => a.id !== activeAcc.id && (a.group_ids ?? []).some((gid) => activeGroupSet.has(gid)),
+          ).length;
+          return (
+            <Card className="min-w-0 overflow-hidden">
+              <AccountConfigPanel
+                account={activeAcc}
+                policy={policies[activeAcc.platform]}
+                contentType={contentType}
+                override={accountOverrides[activeAcc.id] ?? {}}
+                commonTitle={title}
+                commonShortTitle={shortTitle}
+                commonDescription={description}
+                commonTags={tags}
+                commonCategory={category}
+                commonOriginality={originality}
+                commonStatement={creationStatement}
+                commonChannelName={channelName}
+                commonCovers={covers}
+                deliveryMode={deliveryMode}
+                scheduledAt={scheduledAt}
+                accLive={liveValidation.perAccount[activeAcc.id]}
+                samePlatformCount={samePlatformCount}
+                sameGroupCount={sameGroupCount}
+                categoryOptions={resolvePlatformCategories(activeAcc.platform)}
+                platformStatus={platformStatus}
+                optimizing={optimizing}
+                onUpdate={(patch) => updateAccountOverride(activeAcc.id, patch)}
+                onResetAll={() => resetAccountOverride(activeAcc.id)}
+                onSyncScope={(scope) => handleSyncAccountScope(activeAcc.id, scope)}
+                onOptimizeAccount={() => void handleOptimizePublish(activeAcc.id)}
+                onStep={stepActiveAccount}
+                onPickCover={(fallbackClick) =>
+                  void pickZeroCopyMedia(
+                    {
+                      multiple: false,
+                      title: "选择账号专属封面",
+                      extensions: ["jpg", "jpeg", "png", "webp"],
+                      target: "override_cover",
+                      overrideAccountId: activeAcc.id,
+                    },
+                    fallbackClick,
+                  )
+                }
+                onUploadCoverFile={async (file) => {
+                  try {
+                    const info = await sauApi.intakeMediaFile(file);
+                    const url = URL.createObjectURL(file);
+                    updateAccountOverride(activeAcc.id, {
+                      coverPath: info.path,
+                      coverName: info.filename,
+                      coverPreviewUrl: url,
+                      coverSlot: "custom",
+                    });
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err));
+                  }
+                }}
+              />
+            </Card>
+          );
+        })()}
+
+        <div className="min-w-0 lg:col-span-2 xl:col-span-1">
+          <Card>
+            <CardContent className="p-3.5">
+              <PlatformPreviewPanel
+                activeTarget={activeTarget}
+                selectedAccounts={selectedAccounts}
+                policies={policies}
+                contentType={contentType}
+                title={title}
+                shortTitle={shortTitle}
+                description={description}
+                tags={tags}
+                tagOverflowPolicy={tagOverflowPolicy}
+                category={category}
+                articleBody={articleBody}
+                articleTheme={articleTheme}
+                noteImages={noteImages}
+                covers={covers}
+                coverPreviewByPath={coverPreviewByPath}
+                accountOverrides={accountOverrides}
+                perAccountValidation={liveValidation.perAccount}
+                executionMode={executionMode}
+                aiDeclaration={aiDeclaration}
+                onSelectAccount={(id) => setActiveTarget(id)}
+              />
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+          </div>
+        )}
+      </section>
 
       {/* Sticky bottom action bar (always visible on 960×640 and taller forms) */}
       <div className="sticky bottom-0 z-30 -mx-2 rounded-xl border border-border bg-card/95 px-4 py-3 shadow-lg backdrop-blur-md">
@@ -4958,10 +5007,12 @@ export function PublishComposer({
             <span>·</span>
             <span>
               {executionMode === "dry_run"
-                ? `模拟演练 · ${deliveryMode === "scheduled" ? "定时发布" : "立即发布"}`
+                ? "先演练"
                 : deliveryMode === "scheduled"
                   ? "定时发布"
-                  : "立即发布"}
+                  : deliveryMode === "manual"
+                    ? "填好，我来点发布"
+                    : "立即发布"}
             </span>
             {liveValidation.affectedAccountCount > 0 ? (
               <>
@@ -4991,20 +5042,6 @@ export function PublishComposer({
             )}
           </div>
           <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={checking || submitting || ingesting}
-              onClick={() => void runPreflight(selectedIds)}
-            >
-              {checking ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <ShieldCheck className="h-3.5 w-3.5" />
-              )}
-              发布前检查
-            </Button>
             <Button type="submit" size="sm" disabled={submitting || checking || ingesting}>
               <Send className="h-3.5 w-3.5" />
               {primaryButtonText}
@@ -5091,38 +5128,18 @@ export function PublishComposer({
             <div className="flex flex-wrap items-center gap-2">
               <div className="hidden items-center gap-1 md:flex">
                 {ARTICLE_THEMES.map((t) => {
-                  const isOptedIn = Boolean(telemetryState?.settings.share_anonymous_telemetry);
-                  const locked = Boolean(t.contributorOnly && !isOptedIn);
                   return (
                     <button
                       key={`focus-${t.key}`}
                       type="button"
                       title={t.hint}
-                      onClick={() => {
-                        if (locked) {
-                          setPendingUnlockTheme(t.key);
-                          setArticleFocusMode(false);
-                          return;
-                        }
-                        setArticleTheme(t.key);
-                      }}
+                      onClick={() => setArticleTheme(t.key)}
                       className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs ${
                         articleTheme === t.key
                           ? "border-primary bg-primary text-primary-foreground"
                           : "border-border bg-background text-muted-foreground hover:text-foreground"
                       }`}
                     >
-                      {t.contributorOnly && (
-                        <Sparkles
-                          className={`h-3 w-3 ${
-                            articleTheme === t.key
-                              ? "text-emerald-300"
-                              : isOptedIn
-                                ? "text-emerald-500"
-                                : "text-amber-500/80"
-                          }`}
-                        />
-                      )}
                       <span>{t.label}</span>
                     </button>
                   );
@@ -5305,6 +5322,27 @@ export function PublishComposer({
         accounts={accounts}
         submitting={submitting}
         onConfirmSubmit={(ids) => void handleFinalSubmit(ids)}
+        staggeredTimes={validatedSnapshot?.staggeredTimes}
+        autoStagger={autoStagger}
+        canStagger={
+          !(validatedSnapshot?.effectiveIsDryRun ?? true) &&
+          (validatedSnapshot?.draftData.deliveryMode ?? "manual") !== "manual" &&
+          (!autoStagger || Object.keys(validatedSnapshot?.staggeredTimes ?? {}).length > 0)
+        }
+        onAutoStaggerChange={(next) => {
+          setAutoStagger(next);
+          void runPreflight(validatedSnapshot?.selectedIds ?? selectedIds, next);
+        }}
+        onEditTimes={() => {
+          const first = Object.keys(validatedSnapshot?.staggeredTimes ?? {})[0] ?? selectedIds[0];
+          setShowConfirmDialog(false);
+          if (first) setActiveTarget(first);
+          setShowMore(true);
+          window.setTimeout(
+            () => moreRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+            60,
+          );
+        }}
         onLoginAccount={async (accountId) => {
           const originSession = sessionSeqRef.current;
           const originPreflightSeq = preflightReqSeqRef.current;

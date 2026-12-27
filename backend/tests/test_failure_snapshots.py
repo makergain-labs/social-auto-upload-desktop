@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime, timedelta, timezone
+import sys
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -117,7 +118,11 @@ def test_resolve_screenshot_blocks_traversal_symlink_bad_magic_and_foreign_job(t
     secret = tmp_path / "secret.png"
     secret.write_bytes(_MIN_PNG)
     sym_png = "2026-12-25_020002_douyin_publish_video_job_1_p0.png"
-    (failures_dir / sym_png).symlink_to(secret)
+    try:
+        (failures_dir / sym_png).symlink_to(secret)
+    except OSError:
+        # Windows without Developer Mode cannot create symlinks; the other checks still run.
+        assert sys.platform == "win32"
     _write_snapshot(failures_dir, "2026-12-25_020002_douyin_publish_video_job_1", job_id="job_1", ts="2026-12-25T02:00:02+00:00", png_name=None)
 
     assert resolve_job_failure_screenshot(failures_dir, "job_1", good_png) == (failures_dir / good_png).resolve()

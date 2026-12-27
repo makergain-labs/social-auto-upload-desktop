@@ -270,6 +270,11 @@ def refresh_youtube_oauth2_token(
     )
     parsed = _safe_json(resp)
     if not resp.ok:
+        if str(parsed.get("error") or "") == "invalid_grant":
+            raise RuntimeError(
+                "YouTube 授权已失效，请重新授权。常见原因：Google 后台还停在“测试”状态，"
+                "授权 7 天就会失效，点“发布应用”后再授权就不会了（invalid_grant）"
+            )
         raise RuntimeError(f"YouTube OAuth 2.0 Token 刷新失败：{_extract_google_error(resp, parsed)}")
     new_access = str(parsed.get("access_token") or "").strip()
     if not new_access:

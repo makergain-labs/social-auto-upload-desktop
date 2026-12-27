@@ -9,16 +9,14 @@ import {
   type Account,
   type PreflightResult,
 } from "@/lib/api";
-import { formatLocalDisplay } from "@/components/SchedulePicker";
+import { formatBeijingDisplay } from "@/lib/beijingTime";
 import { normalizeDeliveryMode, type DeliveryMode, type ExecutionMode, type UnifiedPublishAction } from "@/components/composer/draftStorage";
 
-function describeMode(
-  executionMode: ExecutionMode,
-  deliveryMode: DeliveryMode,
-): string {
-  const execText = executionMode === "dry_run" ? "模拟演练（不会向平台发送真实请求）" : "正式投稿";
-  const delivText = deliveryMode === "scheduled" ? "按计划时间定时发布" : "立即发布";
-  return `${execText} · ${delivText}`;
+function describeMode(executionMode: ExecutionMode, deliveryMode: DeliveryMode): string {
+  if (executionMode === "dry_run") return "先演练：不会发到平台";
+  if (deliveryMode === "scheduled") return "定时发布，下面都是北京时间";
+  if (deliveryMode === "manual") return "软件填好并存到平台草稿箱，你检查后自己点发布";
+  return "立即发布";
 }
 
 export function SubmitConfirmDialog({
@@ -35,6 +33,11 @@ export function SubmitConfirmDialog({
   submitting,
   onConfirmSubmit,
   onLoginAccount,
+  staggeredTimes = {},
+  autoStagger,
+  canStagger,
+  onAutoStaggerChange,
+  onEditTimes,
 }: {
   open: boolean;
   onClose: () => void;
@@ -49,6 +52,12 @@ export function SubmitConfirmDialog({
   submitting: boolean;
   onConfirmSubmit: (accountIds: string[]) => void;
   onLoginAccount: (accountId: string) => Promise<void>;
+  /** New times of the accounts that were moved to keep same-platform posts apart. */
+  staggeredTimes?: Record<string, string>;
+  autoStagger: boolean;
+  canStagger: boolean;
+  onAutoStaggerChange: (next: boolean) => void;
+  onEditTimes: () => void;
 }) {
   const accountById = Object.fromEntries((accounts ?? []).map((a) => [a.id, a]));
   const effExec: ExecutionMode = executionMode ?? (publishAction === "dry_run" ? "dry_run" : "live");
@@ -112,8 +121,12 @@ export function SubmitConfirmDialog({
         : effDelivery === "scheduled"
           ? `确认排期（${readyAccounts.length} 个账号）`
           : isPartial
-            ? `仅发布已就绪的 ${readyAccounts.length} 个账号`
-            : `确认发布到 ${readyAccounts.length} 个账号`;
+            ? effDelivery === "manual"
+              ? `只填写能用的 ${readyAccounts.length} 个账号`
+              : `仅发布已就绪的 ${readyAccounts.length} 个账号`
+            : effDelivery === "manual"
+              ? `开始填写（${readyAccounts.length} 个账号）`
+              : `确认发布到 ${readyAccounts.length} 个账号`;
 
   return (
     <Dialog
@@ -129,7 +142,7 @@ export function SubmitConfirmDialog({
       <div className="flex max-h-[min(72vh,calc(90vh-140px))] flex-col gap-3">
         {effExec === "dry_run" && (
           <div className="shrink-0 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] text-sky-900 dark:border-sky-900 dark:bg-sky-950/35 dark:text-sky-200">
-            模拟演练仅验证本地参数、文件路径与提交流程，<strong>未验证</strong>线上登录态、上传速度、平台审核与真实发布结果。
+            演练仅验证本地参数、文件路径与提交流程，<strong>未验证</strong>线上登录态、上传速度、平台审核与真实发布结果。
           </div>
         )}
 
@@ -257,7 +270,7 @@ export function SubmitConfirmDialog({
                       {effDelivery === "scheduled" && item.effective_scheduled_at ? (
                         <div>
                           <div className="font-medium tabular-nums">
-                            {formatLocalDisplay(item.effective_scheduled_at)}
+                            {formatBeijingDisplay(item.effective_scheduled_at)}
                           </div>
                           <div className="mt-0.5 text-muted-foreground">
                             {item.schedule_strategy === "platform" ? "平台提前排期" : "本机到点执行"}
@@ -265,6 +278,15 @@ export function SubmitConfirmDialog({
                         </div>
                       ) : effExec === "dry_run" ? (
                         <span>立即模拟</span>
+                      ) : effDelivery === "manual" ? (
+                        <span>填好，等你点发布</span>
+                      ) : staggeredTimes[item.account_id] ? (
+                        <div>
+                          <div className="font-medium tabular-nums">
+                            {formatBeijingDisplay(staggeredTimes[item.account_id])}
+                          </div>
+                          <div className="mt-0.5 text-muted-foreground">本机到点发布</div>
+                        </div>
                       ) : (
                         <span>立即发布</span>
                       )}
@@ -348,6 +370,33 @@ export function SubmitConfirmDialog({
         )}
 
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border/60 pt-3">
+          {canStagger && (
+            <div className="mr-auto text-xs text-muted-foreground">
+              {autoStagger
+                ? effDelivery === "scheduled"
+                  ? "同平台账号已自动错开时间，降低被限制的风险。"
+                  : "同平台账号已自动错开时间。发完之前请不要关电脑和软件。"
+                : "同平台账号会在同一时间发布，风险更高。"}
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => onAutoStaggerChange(!autoStagger)}
+                className="ml-2 text-foreground underline underline-offset-2"
+              >
+                {autoStagger ? "不错开" : "自动错开"}
+              </button>
+              {effDelivery === "scheduled" && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={onEditTimes}
+                  className="ml-2 text-foreground underline underline-offset-2"
+                >
+                  我要自己定时间
+                </button>
+              )}
+            </div>
+          )}
           <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
             返回修改
           </Button>

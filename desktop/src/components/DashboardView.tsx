@@ -6,7 +6,6 @@ import {
   ArrowRight,
   CalendarDays,
   CheckCircle2,
-  ExternalLink,
   FileEdit,
   FileText,
   Film,
@@ -36,14 +35,10 @@ import {
   type LocalDraft,
   type PublishBatch,
   type PublishJob,
-  type TelemetryStateResponse,
   type TrendRange,
 } from "@/lib/api";
 
-const TELEMETRY_INVITE_DISMISSED_KEY = "sau_telemetry_invite_dismissed_v1";
-const TELEMETRY_MILESTONE_ACK_KEY = "sau_telemetry_milestone_ack_v1";
 const AI_CONNECT_GUIDE_DISMISSED_KEY = "sau_ai_connect_guide_dismissed_v1";
-const CONTRIBUTION_MILESTONES = [100, 50, 10] as const;
 
 function dashboardDraftIcon(ct: ContentType) {
   if (ct === "image_note") return Images;
@@ -107,14 +102,11 @@ export function DashboardView({
   accounts,
   drafts = [],
   progressMap,
-  telemetryState,
-  onTelemetryStateChange,
   onRefresh,
   onOpenLogsCenter,
   onNavigateCalendar,
   onOpenDraft,
   onNavigateDrafts,
-  onOpenSettings,
   onOpenAiSettings,
 }: {
   batches: PublishBatch[];
@@ -122,14 +114,11 @@ export function DashboardView({
   accounts: Account[];
   drafts?: LocalDraft[];
   progressMap: Record<string, { percent: number; phase: string }>;
-  telemetryState?: TelemetryStateResponse | null;
-  onTelemetryStateChange?: (next: TelemetryStateResponse) => void;
   onRefresh: () => void | Promise<void>;
   onOpenLogsCenter: (batchId?: string, jobId?: string, onlyAttention?: boolean) => void;
   onNavigateCalendar: () => void;
   onOpenDraft?: (draft: LocalDraft) => void;
   onNavigateDrafts?: () => void;
-  onOpenSettings?: () => void;
   onOpenAiSettings?: () => void;
 }) {
   const [metricMode, setMetricMode] = useState<MetricMode>("works");
@@ -141,7 +130,6 @@ export function DashboardView({
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [telemetryBusy, setTelemetryBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [refreshFeedback, setRefreshFeedback] = useState<"idle" | "done" | "error">("idle");
@@ -160,13 +148,6 @@ export function DashboardView({
       }
     };
   }, []);
-  const [inviteDismissed, setInviteDismissed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(TELEMETRY_INVITE_DISMISSED_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
   const [aiGuideDismissed, setAiGuideDismissed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(AI_CONNECT_GUIDE_DISMISSED_KEY) === "1";
@@ -174,22 +155,6 @@ export function DashboardView({
       return false;
     }
   });
-  const [milestoneAck, setMilestoneAck] = useState<number>(() => {
-    try {
-      return Number(localStorage.getItem(TELEMETRY_MILESTONE_ACK_KEY) || "0") || 0;
-    } catch {
-      return 0;
-    }
-  });
-
-  const hasRealSuccess = useMemo(
-    () =>
-      batches.some((b) =>
-        b.jobs.some((j) => !isJobDryRun(j) && j.status === "success"),
-      ),
-    [batches],
-  );
-
   const loadAnalytics = useCallback(async (): Promise<boolean> => {
     try {
       const data = await sauApi.getAnalyticsOverview({
@@ -477,115 +442,6 @@ export function DashboardView({
           </Button>
         </div>
       </div>
-
-      {/* Golden Moment 1: First Real Publish Success Invitation */}
-      <AnimatePresence initial={false}>
-        {hasRealSuccess &&
-          telemetryState &&
-          !telemetryState.settings.share_anonymous_telemetry &&
-          !inviteDismissed && (
-            <motion.div
-              key="telemetry-invite"
-              initial={{ opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6, transition: MOTION_TRANSITIONS.exit }}
-              transition={MOTION_TRANSITIONS.disclosure}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-100"
-            >
-              <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <div className="leading-relaxed">
-                  <strong className="font-semibold">恭喜完成正式投稿！</strong>
-                  开启匿名成功率统计，帮助大家及时发现平台异常，同时解锁 3 套专属文章排版主题。
-                </div>
-              </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  disabled={telemetryBusy}
-                  onClick={async () => {
-                    setTelemetryBusy(true);
-                    try {
-                      const next = await sauApi.saveTelemetrySettings({
-                        share_anonymous_telemetry: true,
-                      });
-                      onTelemetryStateChange?.(next);
-                    } finally {
-                      setTelemetryBusy(false);
-                    }
-                  }}
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  立即开启共建
-                </Button>
-                {onOpenSettings && (
-                  <Button variant="outline" size="sm" onClick={onOpenSettings}>
-                    前往设置
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setInviteDismissed(true);
-                    try {
-                      localStorage.setItem(TELEMETRY_INVITE_DISMISSED_KEY, "1");
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                >
-                  暂不提醒
-                </Button>
-              </div>
-            </motion.div>
-          )}
-      </AnimatePresence>
-
-      {/* Milestone Thank-You Strip */}
-      {telemetryState?.settings.share_anonymous_telemetry && (() => {
-        const totalContrib =
-          (telemetryState.settings.sent_publish_count ?? 0) +
-          (telemetryState.settings.sent_crash_count ?? 0);
-        const reached = CONTRIBUTION_MILESTONES.find((m) => totalContrib >= m);
-        if (!reached || reached <= milestoneAck) return null;
-        return (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-4 py-2.5 text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-100">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>
-                感谢你累计匿名守护 23 平台 <strong className="tabular-nums">{totalContrib}</strong> 次！你的信号正在帮助社区第一时间发现平台改版。
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <a
-                href={`https://github.com/${telemetryState.github_repo ?? "makergain-labs/social-auto-upload-desktop"}/discussions`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline"
-              >
-                共建者墙签名
-                <ExternalLink className="h-3 w-3" />
-              </a>
-              <button
-                type="button"
-                aria-label="关闭里程碑感谢"
-                className="rounded p-0.5 text-emerald-800/70 hover:bg-emerald-200/40 dark:text-emerald-200/70"
-                onClick={() => {
-                  setMilestoneAck(reached);
-                  try {
-                    localStorage.setItem(TELEMETRY_MILESTONE_ACK_KEY, String(reached));
-                  } catch {
-                    // ignore
-                  }
-                }}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        );
-      })()}
 
       <div
         className={`space-y-6 transition-opacity duration-200 ${

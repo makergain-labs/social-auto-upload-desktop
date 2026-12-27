@@ -42,7 +42,6 @@ export const publishingApi = {
     platform_scheduled_at?: Record<string, string>;
     per_account_overrides?: Record<string, Record<string, unknown>>;
     dry_run?: boolean;
-    allow_high_risk_auto_publish?: boolean;
     check_file_exists?: boolean;
     account_ids: string[];
   }) =>

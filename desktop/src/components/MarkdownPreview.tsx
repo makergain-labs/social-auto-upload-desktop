@@ -14,15 +14,14 @@ export const ARTICLE_THEMES: Array<{
   key: ArticleTheme;
   label: string;
   hint: string;
-  contributorOnly?: boolean;
 }> = [
   { key: "modern", label: "现代", hint: "醒目标题与色块引用" },
   { key: "grace", label: "优雅", hint: "衬线感阅读排版" },
   { key: "simple", label: "简约", hint: "克制留白与细分割线" },
   { key: "plain", label: "素雅", hint: "接近原生纯文稿" },
-  { key: "editorial", label: "杂志", hint: "共建者专属 · 极简报刊与深红强调", contributorOnly: true },
-  { key: "finance", label: "研报", hint: "共建者专属 · 财经深蓝数据排版", contributorOnly: true },
-  { key: "jade", label: "青豆", hint: "共建者专属 · 翡翠清透科技风", contributorOnly: true },
+  { key: "editorial", label: "杂志", hint: "极简报刊与深红强调" },
+  { key: "finance", label: "研报", hint: "财经深蓝数据排版" },
+  { key: "jade", label: "青豆", hint: "翡翠清透科技风" },
 ];
 
 function renderInline(text: string, keyPrefix: string): ReactNode[] {

@@ -125,7 +125,7 @@ export function buildReuseDraftFromBatch(batch: PublishBatch): {
         accountOverrides: snap.accountOverrides ? { ...snap.accountOverrides } : {},
       },
       notice:
-        "已完整恢复模拟演练的稿件与各账号独立设置（含标题、简介、标签、封面）并切换为正式发布模式，请核验账号登录状态后再确认发布。",
+        "已完整恢复演练的稿件与各账号独立设置（含标题、简介、标签、封面）并切换为正式发布模式，请核验账号登录状态后再确认发布。",
     };
   }
 
@@ -223,6 +223,6 @@ export function buildReuseDraftFromBatch(batch: PublishBatch): {
     },
     notice: hasPerAccountDiff
       ? "旧演练记录无完整快照，已按账号逐条还原独立标题/简介/标签/封面并切换为「立即发布」；请在最终确认前核对每条内容。"
-      : "已沿用模拟演练的稿件内容并切换为「立即发布」，请核验账号登录状态后再确认发布。",
+      : "已沿用演练的稿件内容并切换为「立即发布」，请核验账号登录状态后再确认发布。",
   };
 }

@@ -1,3 +1,4 @@
+import { planStaggeredTimes } from "@/lib/stagger";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -50,7 +51,7 @@ import {
 import { BatchNamingGuide } from "@/components/batch/BatchNamingGuide";
 import { PublishTemplatesDialog } from "@/components/composer/PublishTemplatesDialog";
 import { DatePicker, DateTimePicker, TimePicker } from "@/components/ui/date-time-picker";
-import { fromLocalParts, toLocalParts } from "@/components/SchedulePicker";
+import { beijingDate, fromBeijingParts, toBeijingParts } from "@/lib/beijingTime";
 import {
   DEFAULT_STATUS_PAGE_URL,
   buildStatusPageUrl,
@@ -96,7 +97,6 @@ export function BatchPublishView({
   templates,
   platformStatus,
   telemetryState,
-  devDryRunEnabled = false,
   initialVideos,
   onConsumedInitial,
   onSubmitted,
@@ -109,7 +109,6 @@ export function BatchPublishView({
   templates: PublishTemplate[];
   platformStatus?: PlatformLiveStatusResponse | null;
   telemetryState?: TelemetryStateResponse | null;
-  devDryRunEnabled?: boolean;
   initialVideos?: MediaFileInfo[] | null;
   onConsumedInitial?: () => void;
   onSubmitted: () => void;
@@ -127,16 +126,6 @@ export function BatchPublishView({
 
   // Bulk editing tool state (orthogonal execution vs timing modes)
   const [bulkExecutionMode, setBulkExecutionMode] = useState<"dry_run" | "live">("live");
-  useEffect(() => {
-    if (!devDryRunEnabled) {
-      setBulkExecutionMode((prev) => (prev === "dry_run" ? "live" : prev));
-      setRows((prev) =>
-        prev.some((r) => r.executionMode === "dry_run")
-          ? prev.map((r) => (r.executionMode === "dry_run" ? { ...r, executionMode: "live", preflight: null } : r))
-          : prev,
-      );
-    }
-  }, [devDryRunEnabled]);
   const [bulkTimingMode, setBulkTimingMode] = useState<"immediate" | "scheduled">("immediate");
   const [bulkAiDeclaration, setBulkAiDeclaration] = useState<"keep" | "on" | "off">("keep");
   const [bulkGroupId, setBulkGroupId] = useState("");
@@ -159,10 +148,7 @@ export function BatchPublishView({
 
   // Modals
   const [showScheduleGen, setShowScheduleGen] = useState(false);
-  const [genStartDate, setGenStartDate] = useState(() => {
-    const tomorrow = new Date(Date.now() + 86400_000).toISOString();
-    return toLocalParts(tomorrow).date;
-  });
+  const [genStartDate, setGenStartDate] = useState(() => beijingDate(1));
   const [genStartTime, setGenStartTime] = useState("12:00");
   const [genPerDay, setGenPerDay] = useState(2);
   const [genIntervalHours, setGenIntervalHours] = useState(6);
@@ -296,7 +282,7 @@ export function BatchPublishView({
           const modes = hydrateBatchRowModes(r);
           return {
             ...r,
-            executionMode: devDryRunEnabled ? modes.executionMode : "live",
+            executionMode: modes.executionMode,
             timingMode: modes.timingMode,
             aiDeclaration: Boolean(r.aiDeclaration),
             rowErrors: Array.isArray(r.rowErrors) ? r.rowErrors : [],
@@ -309,9 +295,9 @@ export function BatchPublishView({
         setNotice(`已自动恢复上次未提交的 ${restored.length} 篇批量稿件`);
       }
       if (parsed.bulkExecutionMode) {
-        setBulkExecutionMode(devDryRunEnabled ? parsed.bulkExecutionMode : "live");
+        setBulkExecutionMode(parsed.bulkExecutionMode);
       } else if (parsed.bulkAction) {
-        setBulkExecutionMode(devDryRunEnabled && parsed.bulkAction === "dry_run" ? "dry_run" : "live");
+        setBulkExecutionMode(parsed.bulkAction === "dry_run" ? "dry_run" : "live");
       }
       if (parsed.bulkTimingMode) setBulkTimingMode(parsed.bulkTimingMode);
       else if (parsed.bulkAction === "scheduled") setBulkTimingMode("scheduled");
@@ -320,7 +306,7 @@ export function BatchPublishView({
       if (typeof parsed.bulkTags === "string") setBulkTags(parsed.bulkTags);
       if (typeof parsed.bulkCategory === "string") setBulkCategory(parsed.bulkCategory);
     },
-    [devDryRunEnabled, hydrateThumbForRow],
+    [hydrateThumbForRow],
   );
 
   // Restore batch rows from localStorage immediately, with durable SQLite app_kv fallback/sync.
@@ -1070,7 +1056,7 @@ export function BatchPublishView({
 
   const handleGenerateSchedule = () => {
     const [hh, mm] = genStartTime.split(":");
-    const startIso = fromLocalParts(genStartDate, hh || "12", mm || "00");
+    const startIso = fromBeijingParts(genStartDate, hh || "12", mm || "00");
     if (!startIso) return setError("起始日期或时间格式无效");
     const baseMs = new Date(startIso).getTime();
     const perDay = Math.max(1, genPerDay);
@@ -1110,7 +1096,7 @@ export function BatchPublishView({
     const keptDryCount = selectedToSchedule.filter((r) => r.executionMode === "dry_run").length;
     setNotice(
       `已为 ${selectedToSchedule.length} 篇稿件生成排期时间` +
-        (keptDryCount > 0 ? `（${keptDryCount} 篇已保持「模拟演练」模式未切换为正式发布）` : "") +
+        (keptDryCount > 0 ? `（${keptDryCount} 篇已保持「演练」模式未切换为正式发布）` : "") +
         `，请点击「逐条检查」确认`,
     );
   };
@@ -1205,7 +1191,8 @@ export function BatchPublishView({
                 const pad = (n: number) => String(n).padStart(2, "0");
                 dt = new Date(`${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}:${pad(second)}${tzPart}`);
               } else {
-                dt = new Date(year, month - 1, day, hour, minute, second);
+                // Without an offset the sheet means Beijing time, on any computer.
+                dt = new Date(fromBeijingParts(m[1] + "-" + m[2] + "-" + m[3], m[4], m[5], second) ?? Number.NaN);
               }
               if (Number.isNaN(dt.getTime())) {
                 rowErrors.push(`排期时间格式无效：「${rawSched}」`);
@@ -1766,6 +1753,21 @@ export function BatchPublishView({
             throw new Error("检测到视频文件已修改，请重新检查后再提交");
           }
 
+          const staggered = isDry
+            ? {}
+            : planStaggeredTimes({
+                accounts: r.accountIds.flatMap((id) => {
+                  const acc = accounts.find((a) => a.id === id);
+                  return acc ? [{ id, platform: acc.platform }] : [];
+                }),
+                baseMs:
+                  mode === "scheduled" && r.scheduledAt
+                    ? new Date(r.scheduledAt).getTime()
+                    : Math.ceil(Date.now() / 60_000) * 60_000,
+                minuteStep: Object.fromEntries(
+                  Object.entries(policies).map(([k, p]) => [k, p.schedule_minute_step]),
+                ),
+              });
           await sauApi.createBatch({
             title_hint: r.title.trim(),
             content_type: "video",
@@ -1781,8 +1783,12 @@ export function BatchPublishView({
             group_ids: r.groupIds,
             jobs: r.accountIds.map((aid) => {
               const acc = accounts.find((a) => a.id === aid);
+              const staggeredAt = staggered[aid];
+              const accMode = staggeredAt ? "scheduled" : mode;
               const strat =
-                mode === "scheduled" && acc
+                accMode !== mode
+                  ? "local"
+                  : mode === "scheduled" && acc
                   ? policies[acc.platform]?.supports_platform_schedule
                     ? "platform"
                     : "local"
@@ -1798,10 +1804,10 @@ export function BatchPublishView({
                   creation_statement: r.creationStatement || null,
                   ai_declaration: Boolean(r.aiDeclaration),
                   dry_run: isDry,
-                  publish_mode: mode,
+                  publish_mode: accMode,
                   schedule_strategy: strat,
                   content_type: "video",
-                  scheduled_at: mode === "scheduled" ? r.scheduledAt : null,
+                  scheduled_at: staggeredAt ?? (mode === "scheduled" ? r.scheduledAt : null),
                 },
               };
             }),
@@ -1898,7 +1904,7 @@ export function BatchPublishView({
     [activeRowId, rows],
   );
 
-  const activeSchedParts = activeRow?.scheduledAt ? toLocalParts(activeRow.scheduledAt) : null;
+  const activeSchedParts = activeRow?.scheduledAt ? toBeijingParts(activeRow.scheduledAt) : null;
 
   return (
     <div className="space-y-4 pb-20">
@@ -2083,8 +2089,7 @@ export function BatchPublishView({
                   ...groups.map((g) => ({ value: g.id, label: `账号组：${g.name}` })),
                 ]}
               />
-              {devDryRunEnabled && (
-                <Select
+              <Select
                   size="sm"
                   value={bulkExecutionMode}
                   onChange={(v) => setBulkExecutionMode(v as "dry_run" | "live")}
@@ -2092,10 +2097,9 @@ export function BatchPublishView({
                   className="min-w-[144px]"
                   options={[
                     { value: "live", label: "正式投稿" },
-                    { value: "dry_run", label: "模拟演练（不发布）" },
+                    { value: "dry_run", label: "先演练（不发布）" },
                   ]}
                 />
-              )}
               <Select
                 size="sm"
                 value={bulkTimingMode}
@@ -2325,7 +2329,7 @@ export function BatchPublishView({
                 <tbody className="divide-y divide-border/70">
                   {rows.map((row) => {
                     const isActive = activeRow?.rowId === row.rowId;
-                    const schedParts = row.scheduledAt ? toLocalParts(row.scheduledAt) : null;
+                    const schedParts = row.scheduledAt ? toBeijingParts(row.scheduledAt) : null;
                     const schedError = getRowScheduleError(row);
                     const hasRowIssue =
                       row.rowErrors.length > 0 ||
@@ -2442,7 +2446,7 @@ export function BatchPublishView({
                             )
                           ) : row.executionMode === "dry_run" ? (
                             <Badge variant="secondary" className="text-[10px]">
-                              模拟演练
+                              演练
                             </Badge>
                           ) : (
                             <span className="font-medium text-foreground">立即发布</span>
@@ -2892,14 +2896,13 @@ export function BatchPublishView({
                 {/* Independent per-row execution & timing mode editor */}
                 <div className="space-y-2 rounded-lg border border-border bg-surface-subtle/50 p-2.5">
                   <div className="text-[11px] font-medium">
-                    {devDryRunEnabled ? "执行模式与时间（单条独立）" : "发布时间（单条独立）"}
+                    发布方式和时间（只改这一条）
                   </div>
-                  {devDryRunEnabled && (
-                    <div className="grid grid-cols-2 gap-1">
+                  <div className="grid grid-cols-2 gap-1">
                       {(
                         [
                           { value: "live", label: "正式投稿" },
-                          { value: "dry_run", label: "模拟演练" },
+                          { value: "dry_run", label: "先演练" },
                         ] as const
                       ).map((opt) => (
                         <button
@@ -2922,7 +2925,6 @@ export function BatchPublishView({
                         </button>
                       ))}
                     </div>
-                  )}
                   <div className="grid grid-cols-2 gap-1">
                     {(
                       [
@@ -2971,11 +2973,11 @@ export function BatchPublishView({
                         size="sm"
                         step5
                         aria-label="单条定时发布时间"
-                        date={activeSchedParts?.date ?? toLocalParts(new Date(Date.now() + 86400_000).toISOString()).date}
+                        date={activeSchedParts?.date ?? beijingDate(1)}
                         hour={activeSchedParts?.hour ?? "18"}
                         minute={activeSchedParts?.minute ?? "00"}
                         onChange={({ date, hour, minute }) => {
-                          const iso = fromLocalParts(date, hour, minute);
+                          const iso = fromBeijingParts(date, hour, minute);
                           updateRow(activeRow.rowId, (r) => ({
                             ...r,
                             scheduledAt: iso,
@@ -3259,8 +3261,8 @@ export function BatchPublishView({
         title="批量投稿最终确认"
         description={
           confirmGroups.dry_run.length > 0
-            ? "请核对以下即将提交的任务分类、账号数量与排期时间。模拟演练不会真实发布。"
-            : "请核对以下即将提交的任务分类、账号数量与排期时间。"
+            ? "请核对以下即将提交的任务分类、账号数量与排期时间。演练不会真实发布。"
+            : "请核对下面的任务。同一条稿件里，同平台的账号会自动错开约半小时；发完之前请不要关电脑和软件。"
         }
         maxWidthClass="max-w-2xl"
       >
@@ -3275,7 +3277,7 @@ export function BatchPublishView({
             [
               { key: "immediate", label: "立即发布", items: confirmGroups.immediate, badge: "danger" as const },
               { key: "scheduled", label: "定时排期", items: confirmGroups.scheduled, badge: "info" as const },
-              { key: "dry_run", label: "模拟演练（不会发布）", items: confirmGroups.dry_run, badge: "secondary" as const },
+              { key: "dry_run", label: "演练（不会发布）", items: confirmGroups.dry_run, badge: "secondary" as const },
             ] as const
           )
             .filter((g) => g.items.length > 0)
@@ -3289,7 +3291,7 @@ export function BatchPublishView({
                 </div>
                 <div className="divide-y divide-border/60">
                   {grp.items.map((r) => {
-                    const sp = r.scheduledAt ? toLocalParts(r.scheduledAt) : null;
+                    const sp = r.scheduledAt ? toBeijingParts(r.scheduledAt) : null;
                     const isExp = expandedConfirmIds.includes(r.rowId);
                     return (
                       <div key={r.rowId} className="py-1.5">

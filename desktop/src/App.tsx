@@ -9,10 +9,9 @@ import { OpenBrowsersBar } from "@/components/OpenBrowsersBar";
 import { DISCLAIMER_STORAGE_KEY, DisclaimerDialog, LEGACY_DISCLAIMER_STORAGE_KEY } from "@/components/DisclaimerDialog";
 import { DraftsView } from "@/components/DraftsView";
 import { LogsView } from "@/components/LogsView";
-import { isJobAttention, isJobDryRun } from "@/components/tasks/taskStatus";
+import { isJobAttention, isJobDraftSaved, isJobDryRun } from "@/components/tasks/taskStatus";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
 import { PublishComposer, type ComposerLaunch } from "@/components/PublishComposer";
-import { readDevDryRunEnabled } from "@/components/composer/draftStorage";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 
@@ -113,7 +112,6 @@ export default function App() {
   );
   const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined);
   const [settingsInitialLogAccountId, setSettingsInitialLogAccountId] = useState<string | null>(null);
-  const devDryRunEnabled = useMemo(() => readDevDryRunEnabled(), []);
   const [updatePromptBusy, setUpdatePromptBusy] = useState(false);
   const promptedUpdateVersionRef = useRef<string | null>(null);
 
@@ -327,6 +325,8 @@ export default function App() {
     for (const b of batches) {
       for (const j of b.jobs) {
         if (j.status === "success" && !isJobDryRun(j) && !seen.has(j.id)) {
+          // Saved to the platform's drafts: the user still has to publish it.
+          if (isJobDraftSaved(j)) continue;
           seen.add(j.id);
           newSuccess = true;
         }
@@ -483,8 +483,6 @@ export default function App() {
                   accounts={accounts}
                   drafts={drafts}
                   progressMap={progressMap}
-                  telemetryState={telemetryState}
-                  onTelemetryStateChange={setTelemetryState}
                   onRefresh={refreshAll}
                   onOpenLogsCenter={(batchId, jobId, onlyAttention) =>
                     openLogs(batchId, jobId, onlyAttention, "list")
@@ -495,7 +493,6 @@ export default function App() {
                     void refreshDrafts();
                     setNav("drafts");
                   }}
-                  onOpenSettings={() => setNav("settings")}
                   onOpenAiSettings={() => {
                     setSettingsInitialTab("advanced");
                     setNav("settings");
@@ -512,8 +509,6 @@ export default function App() {
                   onRefreshProviders={() => void refreshAll()}
                   platformStatus={platformStatus}
                   telemetryState={telemetryState}
-                  onTelemetryStateChange={setTelemetryState}
-                  devDryRunEnabled={devDryRunEnabled}
                   launch={composerLaunch}
                   onConsumedInit={() => setComposerLaunch(null)}
                   onSubmitted={(created) => {
@@ -538,7 +533,6 @@ export default function App() {
                   templates={templates}
                   platformStatus={platformStatus}
                   telemetryState={telemetryState}
-                  devDryRunEnabled={devDryRunEnabled}
                   initialVideos={pendingBatchVideos}
                   onConsumedInitial={() => setPendingBatchVideos(null)}
                   onSubmitted={() => {
@@ -588,7 +582,6 @@ export default function App() {
                   manifest={manifest}
                   telemetryState={telemetryState}
                   onTelemetryStateChange={setTelemetryState}
-                  devDryRunEnabled={devDryRunEnabled}
                   initialBatchId={focusedLogBatchId}
                   initialJobId={focusedLogJobId}
                   initialOnlyAttention={focusedLogOnlyAttention}

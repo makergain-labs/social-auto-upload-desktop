@@ -50,6 +50,7 @@ from sadou.logging_store import (
     strip_ansi,
 )
 from sadou.policies import (
+    auto_publish_closed_message,
     BEIJING,
     CONTENT_TYPE_LABELS,
     get_platform_policy,
@@ -342,7 +343,6 @@ class PublishingServiceMixin:
         cover_map: dict[str, str] | None = None,
         scheduled_at: str | None = None,
         ai_declaration: bool = False,
-        allow_high_risk_auto_publish: bool = False,
         tag_overflow_policy: str = "strict",
         composer_snapshot: dict[str, Any] | None = None,
         allow_past_schedule: bool = False,
@@ -539,7 +539,7 @@ class PublishingServiceMixin:
                 if wants_draft and not is_dry_run and not policy.supports_draft_for(clean_ct):
                     ct_label = CONTENT_TYPE_LABELS[clean_ct]
                     raise ValueError(
-                        f"{policy.label} 暂不支持将「{ct_label}」保存至平台草稿箱，已阻止入队以防误公开发布"
+                        f"本软件还没接入 {policy.label} 的「{ct_label}」草稿功能，没有提交，也没有公开发布"
                     )
                 if not is_dry_run:
                     if initial_status is not JobStatus.DRAFT:
@@ -563,12 +563,10 @@ class PublishingServiceMixin:
                         raise ValueError(
                             f"{policy.label} 暂不支持自动传递「AI 生成内容声明」，为避免漏标已阻止提交；请取消该项或在平台后台手动声明"
                         )
-                is_unlocked = bool(allow_high_risk_auto_publish or payload.get("allow_high_risk_auto_publish", False))
-                if not policy.auto_publish_enabled and not is_dry_run and not is_unlocked:
-                    raise ValueError(
-                        f"{policy.label}默认禁止自动发布以保护主号防风控；"
-                        "请使用 dry_run 演练模式或显式设置 allow_high_risk_auto_publish=true"
-                    )
+                # Left over from versions that let callers unlock a closed platform.
+                payload.pop("allow_high_risk_auto_publish", None)
+                if not policy.auto_publish_enabled and not is_dry_run:
+                    raise ValueError(auto_publish_closed_message(policy))
 
                 canonical_payload = _canonical_idempotency_payload(
                     payload,
@@ -1932,7 +1930,6 @@ class PublishingServiceMixin:
         platform_scheduled_at: dict[str, str] | None = None,
         per_account_overrides: dict[str, dict[str, Any]] | None = None,
         dry_run: bool = False,
-        allow_high_risk: bool = False,
         check_file_exists: bool = True,
         account_ids: list[str],
     ) -> dict[str, Any]:
@@ -2036,7 +2033,6 @@ class PublishingServiceMixin:
                 schedule_strategy=eff_strategy,
                 cover_map=cover_map,
                 explicit_cover_path=explicit_cover,
-                allow_high_risk=allow_high_risk,
                 dry_run=dry_run,
                 check_file_exists=check_file_exists,
                 now=now,

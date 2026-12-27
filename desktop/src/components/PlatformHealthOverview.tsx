@@ -238,9 +238,6 @@ export function PlatformHealthOverview({
                 纯本地比对：用你近 30 天的正式任务记录对照社区 24h 状态，一眼区分「账号/网络问题」与「平台改版」。
               </CardDescription>
             </div>
-            <Badge variant="success" className="text-[10px]">
-              共建者专享
-            </Badge>
           </CardHeader>
           <CardContent className="grid gap-2 sm:grid-cols-2">
             {localComparisonRows.map((row) => {

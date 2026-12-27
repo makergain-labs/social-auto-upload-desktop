@@ -92,7 +92,7 @@ def test_retry_failed_in_batch_only_retries_failed_and_skips_success_unknown(
     try:
         acc_dy = svc.create_account("douyin", "DY", account_id="acc_dy")
         acc_bili = svc.create_account("bilibili", "Bili", account_id="acc_bili")
-        acc_xhs = svc.create_account("xiaohongshu", "XHS", account_id="acc_xhs")
+        acc_ks = svc.create_account("kuaishou", "KS", account_id="acc_ks")
 
         batch = svc.create_batch_with_jobs(
             title_hint="Multi Platform",
@@ -101,9 +101,8 @@ def test_retry_failed_in_batch_only_retries_failed_and_skips_success_unknown(
             jobs_spec=[
                 {"account_id": acc_dy["id"], "platform": "douyin", "payload": {"title": "T"}},
                 {"account_id": acc_bili["id"], "platform": "bilibili", "payload": {"title": "T"}},
-                {"account_id": acc_xhs["id"], "platform": "xiaohongshu", "payload": {"title": "T"}},
+                {"account_id": acc_ks["id"], "platform": "kuaishou", "payload": {"title": "T"}},
             ],
-            allow_high_risk_auto_publish=True,
             initial_status=JobStatus.QUEUED,
         )
         by_plat = {j["platform"]: j["id"] for j in batch["jobs"]}
@@ -115,19 +114,19 @@ def test_retry_failed_in_batch_only_retries_failed_and_skips_success_unknown(
         svc.transition_job(by_plat["bilibili"], JobStatus.RUNNING)
         svc.mark_commit_point(by_plat["bilibili"])
         svc.transition_job(by_plat["bilibili"], JobStatus.UNKNOWN, error_detail="disconnect")
-        # xiaohongshu -> failed
-        svc.transition_job(by_plat["xiaohongshu"], JobStatus.RUNNING)
-        svc.transition_job(by_plat["xiaohongshu"], JobStatus.FAILED, error_code=ErrorCode.NETWORK)
+        # kuaishou -> failed
+        svc.transition_job(by_plat["kuaishou"], JobStatus.RUNNING)
+        svc.transition_job(by_plat["kuaishou"], JobStatus.FAILED, error_code=ErrorCode.NETWORK)
 
         res = svc.retry_failed_in_batch(batch["id"])
-        assert res["retried_job_ids"] == [by_plat["xiaohongshu"]]
+        assert res["retried_job_ids"] == [by_plat["kuaishou"]]
         skipped_by_id = {s["job_id"]: s["status"] for s in res["skipped"]}
         assert skipped_by_id == {
             by_plat["douyin"]: "success",
             by_plat["bilibili"]: "unknown",
         }
 
-        assert svc.get_job(by_plat["xiaohongshu"])["status"] == "queued"
+        assert svc.get_job(by_plat["kuaishou"])["status"] == "queued"
         assert svc.get_job(by_plat["douyin"])["status"] == "success"
         assert svc.get_job(by_plat["bilibili"])["status"] == "unknown"
 

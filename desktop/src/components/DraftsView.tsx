@@ -542,7 +542,7 @@ export function DraftsView({
                               }
                             }}
                           >
-                            前往平台后台发布
+                            去检查并发布
                             {openingBrowserJobId === job.id ? (
                               <Loader2 className="h-3 w-3 animate-spin" />
                             ) : (
@@ -557,7 +557,7 @@ export function DraftsView({
                               rel="noreferrer"
                               className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted"
                             >
-                              前往平台后台发布
+                              去检查并发布
                               <ExternalLink className="h-3 w-3" />
                             </a>
                           )
@@ -571,7 +571,7 @@ export function DraftsView({
                             setMarkDraftTarget(job);
                           }}
                         >
-                          标记已手动发布
+                          我已发布
                         </Button>
                       </>
                     )}

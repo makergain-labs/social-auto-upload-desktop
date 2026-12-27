@@ -185,6 +185,45 @@ def test_same_platform_jobs_are_serialized(tmp_path: Path) -> None:
     asyncio.run(_run())
 
 
+def test_queued_job_of_closed_platform_is_refused_without_running(tmp_path: Path) -> None:
+    """A Xiaohongshu job left in the queue by an older version must never reach the engine."""
+
+    async def _run() -> None:
+        db = Database(tmp_path / "state.db")
+        db.init_schema()
+        svc = ControlPlaneService(db, tmp_path / "profiles")
+        acc = svc.create_account("douyin", "DY", account_id="acc_1")
+        batch = svc.create_batch_with_jobs(
+            title_hint="Old job",
+            video_path="/tmp/v.mp4",
+            video_sha256="sha_closed",
+            jobs_spec=[{"account_id": acc["id"], "payload": {"title": "Old"}}],
+        )
+        job_id = batch["jobs"][0]["id"]
+        with db.transaction() as conn:
+            conn.execute("UPDATE accounts SET platform = 'xiaohongshu' WHERE id = ?", (acc["id"],))
+            conn.execute("UPDATE publish_jobs SET platform = 'xiaohongshu' WHERE id = ?", (job_id,))
+        adapter = _TimingAdapter()
+        scheduler = JobScheduler(
+            service=svc, adapter=adapter, event_bus=EventBus(), max_concurrency=1, poll_interval=0.03
+        )
+        scheduler.start()
+        try:
+            for _ in range(80):
+                if svc.get_job(job_id)["status"] == "failed":
+                    break
+                await asyncio.sleep(0.03)
+            job = svc.get_job(job_id)
+            assert job["status"] == "failed"
+            assert "暂不支持自动投稿" in job["error_detail"]
+            assert adapter.events == []
+        finally:
+            await scheduler.stop()
+            db.close()
+
+    asyncio.run(_run())
+
+
 def test_check_account_and_diagnostic_bundle_redaction(tmp_path: Path) -> None:
     settings = Settings(home_dir=tmp_path / "sau", port=17865)
     token = generate_token()

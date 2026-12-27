@@ -69,6 +69,7 @@ export function OfficialApiGuideBody({ platform }: { platform: "youtube" | "thre
       {isYouTube ? (
         <ol className="list-decimal space-y-0.5 pl-4">
           <li>Google Cloud 启用 <strong>YouTube Data API v3</strong>，并在 OAuth 同意屏幕添加你的邮箱为测试用户。</li>
+          <li>在 Google 后台点<strong>“发布应用”</strong>。不点的话，授权 7 天后就会失效。</li>
           <li>创建 <strong>OAuth 客户端 ID</strong>（推荐 Desktop app；Web 应用填 <code>http://127.0.0.1:8788/callback</code>）。</li>
           <li>下载 JSON 直接粘贴到 Client ID 输入框即可自动填充，再点「一键授权」。</li>
         </ol>

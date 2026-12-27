@@ -305,7 +305,7 @@ export function humanStatusBadge(
     return { label: "投稿成功", variant: "success" };
   }
   if (isJobDraftSaved(job)) {
-    return { label: "草稿已保存", variant: "secondary" };
+    return { label: "等你确认", variant: "warning" };
   }
   if (job.status === "queued" && job.paused) {
     return { label: "已暂停", variant: "warning" };
@@ -418,7 +418,7 @@ export function describeJobDetailText(
     return "仅模拟流程，未联网发布";
   }
   if (isJobDraftSaved(job)) {
-    return job.updated_at ? `保存于 ${formatBeijingTime(job.updated_at)}` : "已存为草稿";
+    return "内容已填好，等你确认。";
   }
   if (
     job.status === "success" &&

@@ -111,7 +111,6 @@ TOOLS: list[dict[str, Any]] = [
                 "save_draft": {"type": "boolean"},
                 "scheduled_at": {"type": "string"},
                 "dry_run": {"type": "boolean"},
-                "allow_high_risk_auto_publish": {"type": "boolean"},
             },
             "required": ["video_path"],
         },
@@ -144,7 +143,6 @@ TOOLS: list[dict[str, Any]] = [
                 "save_draft": {"type": "boolean"},
                 "scheduled_at": {"type": "string"},
                 "dry_run": {"type": "boolean"},
-                "allow_high_risk_auto_publish": {"type": "boolean"},
             },
             "required": ["video_path"],
         },
@@ -275,7 +273,6 @@ def _dispatch_tool(client: DaemonClient, name: str, args: dict[str, Any]) -> Any
                 "ai_declaration": bool(args.get("ai_declaration", False)),
                 "scheduled_at": args.get("scheduled_at"),
                 "dry_run": bool(args.get("dry_run", False)),
-                "allow_high_risk_auto_publish": bool(args.get("allow_high_risk_auto_publish", False)),
                 "check_file_exists": True,
                 "account_ids": target_account_ids,
             }
@@ -323,7 +320,6 @@ def _dispatch_tool(client: DaemonClient, name: str, args: dict[str, Any]) -> Any
                 "scheduled_at": args.get("scheduled_at"),
                 "ai_declaration": ai_decl,
                 "dry_run": dry_run,
-                "allow_high_risk_auto_publish": bool(args.get("allow_high_risk_auto_publish", False)),
                 "jobs": jobs,
             }
         )

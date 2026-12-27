@@ -92,8 +92,8 @@ export function Sidebar({
     logoMood === "publishing"
       ? `正在撒豆投稿（${publishingCount} 个任务进行中）`
       : logoMood === "harvest"
-        ? "投稿完成，收获金豆！"
-        : "点击预览撒豆变金豆动效";
+        ? "有投稿已完成"
+        : "撒豆自动投稿";
   const brandTooltip = versionStage.isPrerelease
     ? `${baseBrandTooltip}（${versionStage.fullLabel}）`
     : baseBrandTooltip;
@@ -248,7 +248,6 @@ export function Sidebar({
               animated
               mood={logoMood}
               burstKey={publishBurstKey}
-              interactivePreview
             />
             <div className="min-w-0 overflow-clip leading-tight">
               <div className="flex min-w-0 items-center gap-1.5">
@@ -277,7 +276,7 @@ export function Sidebar({
                 {logoMood === "publishing"
                   ? `投稿中 · ${publishingCount}`
                   : logoMood === "harvest"
-                    ? "投稿完成 · 收获金豆"
+                    ? "投稿完成"
                     : "本地多端发片台"}
               </div>
             </div>
@@ -300,7 +299,6 @@ export function Sidebar({
               animated
               mood={logoMood}
               burstKey={publishBurstKey}
-              interactivePreview
             />
           </div>
           <button

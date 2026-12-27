@@ -423,7 +423,7 @@ export function BatchDetailDrawer({
                     {/* Decoupled Status Pills */}
                     <div className="flex flex-wrap items-center gap-1.5">
                       {summary.isDry && (
-                        <Badge variant="secondary">模拟演练（未发送到平台）</Badge>
+                        <Badge variant="secondary">演练（未发送到平台）</Badge>
                       )}
                       {summary.ok > 0 && (
                         <Badge variant="success" className="tabular-nums">
@@ -432,7 +432,7 @@ export function BatchDetailDrawer({
                       )}
                       {summary.draftSaved > 0 && (
                         <Badge variant="secondary" className="tabular-nums">
-                          草稿已保存 {summary.draftSaved}
+                          等你确认 {summary.draftSaved}
                         </Badge>
                       )}
                       {summary.running > 0 && (
@@ -849,7 +849,7 @@ export function BatchDetailDrawer({
                                               title="以当前账号登录态打开平台创作后台发布草稿"
                                               onClick={() => onOpenAccountBackend(job)}
                                             >
-                                              前往后台发布
+                                              去检查并发布
                                               {openingBrowserJobId === job.id ? (
                                                 <Loader2 className="h-3 w-3 animate-spin" />
                                               ) : (
@@ -864,7 +864,7 @@ export function BatchDetailDrawer({
                                                 rel="noreferrer"
                                                 className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-card px-2 text-[11px] font-medium hover:bg-muted"
                                               >
-                                                前往后台发布
+                                                去检查并发布
                                                 <ExternalLink className="h-3 w-3" />
                                               </a>
                                             )
@@ -876,7 +876,7 @@ export function BatchDetailDrawer({
                                             disabled={actionBusy}
                                             onClick={() => onOpenMarkDraft(job)}
                                           >
-                                            标记已发布
+                                            我已发布
                                           </Button>
                                         </>
                                       )}

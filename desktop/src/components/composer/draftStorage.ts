@@ -3,12 +3,13 @@ import type { ArticleTheme } from "@/components/MarkdownPreview";
 
 export type CoverRatioKey = "16:9" | "4:3" | "3:4" | "1:1";
 export type ExecutionMode = "dry_run" | "live";
-export type DeliveryMode = "immediate" | "scheduled";
-export type UnifiedPublishAction = "dry_run" | "immediate" | "scheduled";
+/** "manual": fill everything in, save it to the platform's drafts, the user clicks publish. */
+export type DeliveryMode = "immediate" | "scheduled" | "manual";
+export type UnifiedPublishAction = "dry_run" | DeliveryMode;
 export type TagOverflowPolicy = "strict" | "auto_fit";
 
 export function normalizeDeliveryMode(mode?: string): DeliveryMode {
-  return mode === "scheduled" ? "scheduled" : "immediate";
+  return mode === "scheduled" || mode === "manual" ? mode : "immediate";
 }
 
 export function deriveOrthogonalModes(action?: UnifiedPublishAction | string): {
@@ -16,8 +17,7 @@ export function deriveOrthogonalModes(action?: UnifiedPublishAction | string): {
   deliveryMode: DeliveryMode;
 } {
   if (action === "dry_run") return { executionMode: "dry_run", deliveryMode: "immediate" };
-  if (action === "scheduled") return { executionMode: "live", deliveryMode: "scheduled" };
-  return { executionMode: "live", deliveryMode: "immediate" };
+  return { executionMode: "live", deliveryMode: normalizeDeliveryMode(action) };
 }
 
 export function deriveUnifiedAction(
@@ -98,8 +98,6 @@ export const AUTOSAVE_STORAGE_KEY = "sadou_composer_autosave_v2";
 const LEGACY_AUTOSAVE_STORAGE_KEY = "sau_desktop_composer_autosave_v2";
 export const LAST_SETTINGS_STORAGE_KEY = "sadou_last_publish_settings_v1";
 const LEGACY_LAST_SETTINGS_STORAGE_KEY = "sau_desktop_last_publish_settings_v1";
-export const DEV_DRY_RUN_STORAGE_KEY = "sadou_dev_dry_run_enabled_v1";
-const LEGACY_DEV_DRY_RUN_STORAGE_KEY = "sau_desktop_dev_dry_run_enabled_v1";
 export const TAG_OVERFLOW_POLICY_STORAGE_KEY = "sadou_tag_overflow_policy_v1";
 
 export function readTagOverflowPolicy(): TagOverflowPolicy {
@@ -120,25 +118,19 @@ export function saveTagOverflowPolicy(policy: TagOverflowPolicy): void {
   }
 }
 
-export function readDevDryRunEnabled(): boolean {
+const COMPOSER_MORE_STORAGE_KEY = "sadou_composer_more_open_v1";
+
+export function readComposerMoreOpen(): boolean {
   try {
-    const raw =
-      localStorage.getItem(DEV_DRY_RUN_STORAGE_KEY) ??
-      localStorage.getItem(LEGACY_DEV_DRY_RUN_STORAGE_KEY);
-    return raw === "1";
+    return localStorage.getItem(COMPOSER_MORE_STORAGE_KEY) === "1";
   } catch {
     return false;
   }
 }
 
-export function saveDevDryRunEnabled(enabled: boolean): void {
+export function saveComposerMoreOpen(open: boolean): void {
   try {
-    if (enabled) {
-      localStorage.setItem(DEV_DRY_RUN_STORAGE_KEY, "1");
-    } else {
-      localStorage.removeItem(DEV_DRY_RUN_STORAGE_KEY);
-      localStorage.removeItem(LEGACY_DEV_DRY_RUN_STORAGE_KEY);
-    }
+    localStorage.setItem(COMPOSER_MORE_STORAGE_KEY, open ? "1" : "0");
   } catch {
     // ignore
   }

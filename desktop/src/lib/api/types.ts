@@ -1133,7 +1133,7 @@ export const PLATFORM_CATALOG: PlatformCatalogEntry[] = [
     region: "domestic",
     supportedContentTypes: ["video", "image_note"],
     selectable: false,
-    disabledReason: "上游社区多起反馈小红书自动化风控极严，为保护账号安全，当前仅作展示、暂不可选",
+    disabledReason: "小红书对自动化工具限制很严，容易影响账号，所以暂不支持投稿",
     highRisk: true,
   },
   { key: "youtube", label: "YouTube", region: "overseas", supportedContentTypes: ["video"] },

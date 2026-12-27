@@ -197,11 +197,11 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         schedule_max_lead_seconds=14 * 86400,
         auto_publish_enabled=False,
         selectable=False,
-        disabled_reason="上游社区反馈小红书对自动化工具风控极严（易触发验证码死循环、疑似 AI/自动化拦截或限流），当前仅展示、暂不开放选择与自动发布。",
+        disabled_reason="小红书对自动化工具限制很严，容易影响账号，所以本软件暂不支持用它投稿。",
         risk_level="high",
         min_interval_seconds=3 * 3600,
         max_per_24h=2,
-        notes="上游社区反馈小红书对自动化工具风控极严（易触发验证码死循环、疑似 AI/自动化拦截或限流），当前仅展示、暂不开放选择与自动发布。",
+        notes="小红书对自动化工具限制很严，容易影响账号，所以本软件暂不支持用它投稿。",
     ),
     "kuaishou": PlatformPolicy(
         key="kuaishou",
@@ -572,6 +572,11 @@ def plan_covers_for_platform(platform: str, cover_map: dict[str, str] | None) ->
     }
 
 
+def auto_publish_closed_message(policy: PlatformPolicy) -> str:
+    """Shown everywhere a closed platform is refused: app, CLI, MCP and queued jobs."""
+    return f"{policy.label}暂不支持自动投稿，没有发布"
+
+
 def resolve_schedule_strategy(
     platform: str,
     requested: str | None = None,
@@ -889,7 +894,6 @@ def validate_publish_payload(
     schedule_strategy: str | None = None,
     cover_map: dict[str, str] | None = None,
     explicit_cover_path: str | None = None,
-    allow_high_risk: bool = False,
     dry_run: bool = False,
     check_file_exists: bool = False,
     now: datetime | None = None,
@@ -910,7 +914,7 @@ def validate_publish_payload(
     wants_draft = bool(save_draft or str(publish_mode or "").strip().lower() == "manual")
     if wants_draft and not policy.supports_draft_for(ct):
         errors.append(
-            f"{policy.label} 暂不支持将「{ct_label}」保存至平台草稿箱（已阻止以防误公开发布）；请改用本地草稿或移除该账号"
+            f"本软件还没接入 {policy.label} 的「{ct_label}」草稿功能，这次不会提交这个账号"
         )
 
     if ai_declaration and not policy.supports_ai_declaration_for(ct):
@@ -944,10 +948,8 @@ def validate_publish_payload(
                 f"{policy.label} 暂不支持自动开启「付费推广声明」，正式发布时将被拦截"
             )
 
-    if not policy.auto_publish_enabled and not dry_run and not allow_high_risk:
-        errors.append(
-            f"{policy.label}默认禁止自动发布以保护主号防风控；请改用模拟投稿或显式解锁后再提交"
-        )
+    if not policy.auto_publish_enabled and not dry_run:
+        errors.append(auto_publish_closed_message(policy))
 
     clean_title = normalize_platform_title(policy.key, title if isinstance(title, str) else "")
     clean_desc = str(description or "").strip() if isinstance(description, str) or description is None else str(description).strip()

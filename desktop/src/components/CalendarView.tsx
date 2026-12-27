@@ -22,7 +22,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog } from "@/components/ui/dialog";
 import { DateTimePicker } from "@/components/ui/date-time-picker";
 import { TabsBar } from "@/components/ui/tabs";
-import { fromLocalParts, toLocalParts } from "@/components/SchedulePicker";
+import { fromBeijingParts, toBeijingParts } from "@/lib/beijingTime";
 import {
   CONTENT_TYPE_LABELS,
   PLATFORM_LABELS,
@@ -59,9 +59,9 @@ function calendarJobBadge(j: AnalyticsCalendarItemJob): {
   label: string;
   variant: "success" | "info" | "warning" | "danger" | "secondary" | "outline";
 } {
-  if (j.is_dry_run) return { label: "模拟演练", variant: "secondary" };
+  if (j.is_dry_run) return { label: "演练", variant: "secondary" };
   if (j.draft_published) return { label: "已发布（原草稿）", variant: "success" };
-  if (j.save_draft && j.status === "success") return { label: "草稿已保存", variant: "secondary" };
+  if (j.save_draft && j.status === "success") return { label: "等你确认", variant: "warning" };
   if (j.status === "queued" && j.paused) return { label: "已暂停", variant: "warning" };
   if (
     j.status === "success" &&
@@ -93,17 +93,10 @@ function calendarJobBadge(j: AnalyticsCalendarItemJob): {
   return { label: "排队中", variant: "outline" };
 }
 
-function formatLocalHm(iso: string | null | undefined): string {
+function formatHm(iso: string | null | undefined): string {
   if (!iso) return "";
-  try {
-    return new Date(iso).toLocaleTimeString("zh-CN", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
-  } catch {
-    return "";
-  }
+  const { hour, minute } = toBeijingParts(iso);
+  return `${hour}:${minute}`;
 }
 
 export function CalendarView({
@@ -181,7 +174,7 @@ export function CalendarView({
   );
 
   const openReschedule = (j: AnalyticsCalendarItemJob, titleHint?: string) => {
-    const parts = toLocalParts(j.scheduled_at ?? null);
+    const parts = toBeijingParts(j.scheduled_at ?? null);
     setRsDate(parts.date);
     setRsHour(parts.hour);
     const snapped = String(Math.floor(Number(parts.minute) / 5) * 5).padStart(2, "0");
@@ -191,7 +184,7 @@ export function CalendarView({
 
   const handleConfirmReschedule = async () => {
     if (!rescheduleTarget) return;
-    const iso = fromLocalParts(rsDate, rsHour, rsMinute);
+    const iso = fromBeijingParts(rsDate, rsHour, rsMinute);
     if (!iso) return;
     setBusy(true);
     try {
@@ -386,7 +379,7 @@ export function CalendarView({
                               <div className="mt-1 flex flex-wrap gap-1.5">
                                 {item.jobs.map((j) => {
                                   const meta = calendarJobBadge(j);
-                                  const hm = formatLocalHm(j.scheduled_at);
+                                  const hm = formatHm(j.scheduled_at);
                                   return (
                                     <span key={j.id} className="inline-flex items-center gap-1 rounded border border-border bg-surface-subtle/60 px-2 py-0.5 text-[11px]">
                                       <PlatformIcon platform={j.platform} size="xs" />
@@ -526,7 +519,7 @@ export function CalendarView({
                       <div className="mt-2.5 flex flex-wrap gap-2">
                         {item.jobs.map((j) => {
                           const meta = calendarJobBadge(j);
-                          const hm = formatLocalHm(j.scheduled_at);
+                          const hm = formatHm(j.scheduled_at);
                           const schedTitle =
                             j.publish_mode === "scheduled"
                               ? j.schedule_strategy === "platform"
@@ -695,8 +688,8 @@ export function CalendarView({
                 />
                 {rescheduleTarget.scheduled_at && (
                   <span className="tabular-nums text-[11px] text-muted-foreground">
-                    原时间：{toLocalParts(rescheduleTarget.scheduled_at).date}{" "}
-                    {formatLocalHm(rescheduleTarget.scheduled_at)}
+                    原时间：{toBeijingParts(rescheduleTarget.scheduled_at).date}{" "}
+                    {formatHm(rescheduleTarget.scheduled_at)}
                   </span>
                 )}
               </div>

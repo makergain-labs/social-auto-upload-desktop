@@ -109,12 +109,6 @@ def _build_parser() -> argparse.ArgumentParser:
     plan_p.add_argument("--save-draft", action="store_true", dest="save_draft", help="Plan as platform draft (only supported platforms)")
     plan_p.add_argument("--scheduled-at", default=None, help="ISO-8601 UTC scheduled publish time")
     plan_p.add_argument("--dry-run", action="store_true")
-    plan_p.add_argument(
-        "--allow-high-risk",
-        action="store_true",
-        dest="allow_high_risk",
-        help="Explicitly unlock auto-publish for high-risk platforms (e.g. xiaohongshu)",
-    )
 
     pub_p = sub.add_parser("publish", help="Submit a publish batch")
     pub_p.add_argument("--video", required=True, help="Path to video file")
@@ -141,12 +135,6 @@ def _build_parser() -> argparse.ArgumentParser:
     pub_p.add_argument("--save-draft", action="store_true", dest="save_draft", help="Save to platform draft box (only supported platforms)")
     pub_p.add_argument("--scheduled-at", default=None, help="ISO-8601 UTC scheduled publish time")
     pub_p.add_argument("--dry-run", action="store_true")
-    pub_p.add_argument(
-        "--allow-high-risk",
-        action="store_true",
-        dest="allow_high_risk",
-        help="Explicitly unlock auto-publish for high-risk platforms (e.g. xiaohongshu)",
-    )
 
     pf_p = sub.add_parser(
         "preflight-page",
@@ -548,7 +536,6 @@ def main(argv: list[str] | None = None) -> None:
                     "ai_declaration": bool(args.ai_declaration),
                     "scheduled_at": args.scheduled_at,
                     "dry_run": bool(args.dry_run),
-                    "allow_high_risk_auto_publish": bool(args.allow_high_risk),
                     "check_file_exists": True,
                     "account_ids": target_account_ids,
                 }
@@ -592,7 +579,6 @@ def main(argv: list[str] | None = None) -> None:
                     "scheduled_at": args.scheduled_at,
                     "ai_declaration": bool(args.ai_declaration),
                     "dry_run": bool(args.dry_run),
-                    "allow_high_risk_auto_publish": bool(args.allow_high_risk),
                     "jobs": jobs,
                 }
             )

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
@@ -32,6 +32,8 @@ import { PlatformHealthOverview } from "@/components/PlatformHealthOverview";
 import { PlatformIcon } from "@/components/PlatformIcon";
 import { PlatformStatusBadge } from "@/components/PlatformStatusBadge";
 import { SystemLogsSection } from "@/components/SystemLogsSection";
+import { isJobDraftSaved, isJobDryRun } from "@/components/tasks/taskStatus";
+import { UNTESTED_PLATFORM, summarizePlatformResults } from "@/lib/platformResults";
 import { getVersionStage } from "@/lib/version";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -397,6 +399,7 @@ export function SettingsView({
     const dt = new Date(raw);
     if (Number.isNaN(dt.getTime())) return raw;
     return dt.toLocaleString("zh-CN", {
+      timeZone: "Asia/Shanghai",
       year: "numeric",
       month: "numeric",
       day: "numeric",
@@ -535,6 +538,7 @@ export function SettingsView({
     showNotice(`已恢复通知「${restore.name || WEBHOOK_KIND_META[restore.kind]?.label || "群机器人"}」`);
   };
 
+  const platformResults = useMemo(() => summarizePlatformResults(batches, (j) => isJobDryRun(j) || isJobDraftSaved(j)), [batches]);
   const filteredCompatPlatforms = PLATFORM_CATALOG.filter((entry) => {
     if (compatRegion !== "all" && entry.region !== compatRegion) return false;
     const pol = policies?.[entry.key];
@@ -1117,14 +1121,9 @@ export function SettingsView({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-medium">匿名共享发布成功率</span>
-                    {telemetryState?.settings.share_anonymous_telemetry && (
-                      <Badge variant="success" className="px-1.5 py-0 text-[10px]">
-                        已解锁专属主题
-                      </Badge>
-                    )}
                   </div>
                   <div className="mt-0.5 text-xs text-muted-foreground">
-                    默认关闭，仅统计各平台成功率，开启后解锁 3 套文章主题
+                    默认关闭。只统计各平台发布成功或失败，不含账号和稿件内容
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
@@ -1163,16 +1162,16 @@ export function SettingsView({
             <CardHeader className="flex-row flex-wrap items-end justify-between gap-3 space-y-0 px-5 py-4">
               <div>
                 <CardTitle>支持平台（{PLATFORM_CATALOG.length} 个）</CardTitle>
-                <CardDescription>查看各平台实时健康状态与本软件已接入的发布能力。</CardDescription>
+                <CardDescription>状态来自真实发布结果，演练不算。</CardDescription>
               </div>
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                  支持
+                  已接入
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-muted-foreground/35" />
-                  不支持
+                  还没接入
                 </span>
               </div>
             </CardHeader>
@@ -1208,7 +1207,7 @@ export function SettingsView({
                 options={[
                   { value: "all", label: "全部状态" },
                   { value: "live", label: "可发布" },
-                  { value: "protected", label: "高风控保护" },
+                  { value: "protected", label: "暂不支持投稿" },
                 ]}
               />
             </div>
@@ -1217,8 +1216,8 @@ export function SettingsView({
                 <thead className="bg-surface-subtle/70 text-[11px] text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2 font-medium">平台</th>
-                    <th className="px-3 py-2 font-medium">状态</th>
-                    <th className="px-3 py-2 font-medium">当前健康</th>
+                    <th className="px-3 py-2 font-medium">在这台电脑上</th>
+                    <th className="px-3 py-2 font-medium">大家的情况</th>
                     <th className="px-2.5 py-2 text-center font-medium">视频</th>
                     <th className="px-2.5 py-2 text-center font-medium">图文</th>
                     <th className="px-2.5 py-2 text-center font-medium">文章</th>
@@ -1238,6 +1237,7 @@ export function SettingsView({
                   ) : (
                     filteredCompatPlatforms.map((entry) => {
                       const pol = policies?.[entry.key];
+                      const result = platformResults[entry.key] ?? UNTESTED_PLATFORM;
                       const selectable = isPlatformSelectable(entry.key, policies);
                       const engineOk = pol?.engine_supported ?? entry.engineSupported ?? true;
                       const types = pol?.supported_content_types ?? entry.supportedContentTypes;
@@ -1250,11 +1250,6 @@ export function SettingsView({
                             <div className="flex items-center gap-2">
                               <PlatformIcon platform={entry.key} size="sm" />
                               <span>{entry.label}</span>
-                              {entry.highRisk && (
-                                <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
-                                  高风控
-                                </Badge>
-                              )}
                             </div>
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap">
@@ -1263,12 +1258,27 @@ export function SettingsView({
                                 variant="warning"
                                 title={getPlatformDisabledReason(entry.key, policies)}
                               >
-                                暂不可用
+                                暂不支持投稿
                               </Badge>
                             ) : (
-                              <Badge variant={engineOk ? "success" : "secondary"}>
-                                {engineOk ? "可发布" : "暂未开放"}
-                              </Badge>
+                              <div className="flex items-center gap-2">
+                                <Badge
+                                  variant={
+                                    !engineOk
+                                      ? "secondary"
+                                      : result.state === "stable"
+                                        ? "success"
+                                        : result.state === "failing"
+                                          ? "warning"
+                                          : "outline"
+                                  }
+                                >
+                                  {engineOk ? result.label : "暂未开放"}
+                                </Badge>
+                                {engineOk && (
+                                  <span className="text-muted-foreground">{result.detail}</span>
+                                )}
+                              </div>
                             )}
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap">
@@ -1291,7 +1301,7 @@ export function SettingsView({
                                   className="inline-flex items-center justify-center"
                                   title={
                                     !selectable
-                                      ? "平台暂不可用"
+                                      ? "暂不支持投稿"
                                       : `暂未接入${CONTENT_TYPE_LABELS[ct]}发布`
                                   }
                                   aria-label="不支持"
@@ -1327,7 +1337,7 @@ export function SettingsView({
                             ) : (
                               <span
                                 className="inline-flex items-center justify-center"
-                                title={!selectable ? "平台暂不可用" : "暂不支持保存至平台草稿箱"}
+                                title={!selectable ? "暂不支持投稿" : "本软件还没接入平台草稿"}
                                 aria-label="不支持"
                               >
                                 <span className="h-2 w-2 shrink-0 rounded-full bg-muted-foreground/35" />
@@ -1360,7 +1370,7 @@ export function SettingsView({
                             ) : (
                               <span
                                 className="inline-flex items-center"
-                                title={!selectable ? "平台暂不可用" : "暂不支持自动勾选 AI 声明"}
+                                title={!selectable ? "暂不支持投稿" : "暂不支持自动勾选 AI 声明"}
                                 aria-label="不支持"
                               >
                                 <span className="h-2 w-2 shrink-0 rounded-full bg-muted-foreground/35" />
@@ -1401,7 +1411,7 @@ export function SettingsView({
           {/* Compact horizontal brand card */}
           <Card>
             <CardContent className="flex flex-wrap items-center gap-4 px-5 py-4">
-              <BrandLogo size={48} animated interactivePreview />
+              <BrandLogo size={48} />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-lg font-semibold tracking-tight">撒豆自动投稿</h2>

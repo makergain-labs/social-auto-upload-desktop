@@ -416,7 +416,7 @@ export function PlatformPreviewPanel({
             {executionMode === "dry_run" && (
               <div className="pt-1">
                 <Badge variant="secondary" className="text-[10px]">
-                  模拟演练模式
+                  演练模式
                 </Badge>
               </div>
             )}
@@ -450,7 +450,7 @@ export function PlatformPreviewPanel({
             commonTab === "radar" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground"
           }`}
         >
-          配置差异雷达
+          各平台差别
         </button>
       </div>
 
@@ -489,7 +489,7 @@ export function PlatformPreviewPanel({
                 onClick={() => onSelectAccount(sampleAcc.id)}
                 className="font-medium text-[var(--brand)] hover:underline"
               >
-                单独精修
+                单独修改
               </button>
             </div>
           )}

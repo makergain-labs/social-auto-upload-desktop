@@ -15,45 +15,24 @@ const marks = {
     "L434 776 Q400 806 366 775 Z",
 };
 
-type PreviewStage = "toss" | "gold" | null;
-
 export function BrandLogo({
   size = 32,
   animated = false,
   mood = "idle",
   burstKey = 0,
-  interactivePreview = false,
   className = "",
 }: {
   size?: number;
   animated?: boolean;
   mood?: BrandLogoMood;
   burstKey?: number;
-  interactivePreview?: boolean;
   className?: string;
 }) {
   const shouldReduceMotion = useReducedMotion();
 
-  const [previewStage, setPreviewStage] = useState<PreviewStage>(null);
   const [bursting, setBursting] = useState(false);
-  const previewTimersRef = useRef<number[]>([]);
   const burstTimerRef = useRef<number | null>(null);
   const lastBurstKeyRef = useRef(burstKey);
-
-  const clearPreviewTimers = () => {
-    for (const id of previewTimersRef.current) {
-      window.clearTimeout(id);
-    }
-    previewTimersRef.current = [];
-  };
-
-  // Cancel local preview whenever a real app mood takes over
-  useEffect(() => {
-    if (mood !== "idle") {
-      clearPreviewTimers();
-      setPreviewStage(null);
-    }
-  }, [mood]);
 
   // One-shot toss burst when submit fires
   useEffect(() => {
@@ -76,7 +55,6 @@ export function BrandLogo({
 
   useEffect(() => {
     return () => {
-      clearPreviewTimers();
       if (burstTimerRef.current !== null) {
         window.clearTimeout(burstTimerRef.current);
         burstTimerRef.current = null;
@@ -84,42 +62,9 @@ export function BrandLogo({
     };
   }, []);
 
-  const effectiveMood: BrandLogoMood =
-    mood !== "idle"
-      ? mood
-      : previewStage === "toss"
-        ? "publishing"
-        : previewStage === "gold"
-          ? "harvest"
-          : "idle";
-
-  const isGold = effectiveMood === "harvest";
-  const isPublishing = effectiveMood === "publishing";
-  const toss = !shouldReduceMotion && (isPublishing || bursting || isGold);
-
-  const handlePreviewClick = () => {
-    if (!interactivePreview || mood !== "idle") return;
-    clearPreviewTimers();
-    if (shouldReduceMotion) {
-      setPreviewStage("gold");
-      previewTimersRef.current.push(
-        window.setTimeout(() => {
-          setPreviewStage(null);
-        }, 1800),
-      );
-      return;
-    }
-    setPreviewStage("toss");
-    previewTimersRef.current.push(
-      window.setTimeout(() => {
-        setPreviewStage("gold");
-      }, 850),
-      window.setTimeout(() => {
-        setPreviewStage(null);
-        previewTimersRef.current = [];
-      }, 2800),
-    );
-  };
+  const isGold = mood === "harvest";
+  const isPublishing = mood === "publishing";
+  const toss = !shouldReduceMotion && (isPublishing || (bursting && !isGold));
 
   return (
     <motion.svg
@@ -133,22 +78,20 @@ export function BrandLogo({
         isPublishing
           ? "撒豆自动投稿（正在撒豆投稿）"
           : isGold
-            ? "撒豆自动投稿（投稿完成收获金豆）"
+            ? "撒豆自动投稿（投稿完成）"
             : "撒豆自动投稿 Logo"
       }
-      onClick={interactivePreview ? handlePreviewClick : undefined}
       whileHover={animated && !shouldReduceMotion && !isPublishing ? { scale: 1.07, rotate: -2 } : undefined}
-      whileTap={interactivePreview && !shouldReduceMotion ? { scale: 0.96 } : undefined}
       transition={{ type: "spring", stiffness: 420, damping: 24 }}
-      className={`shrink-0 select-none overflow-visible ${interactivePreview && mood === "idle" ? "cursor-pointer" : ""} ${className}`.trim()}
+      className={`shrink-0 select-none overflow-visible ${className}`.trim()}
     >
       <motion.path
-        d={marks[effectiveMood]}
+        d={marks[mood]}
         fillRule="evenodd"
         className={isGold ? "fill-amber-500 dark:fill-amber-300"
           : isPublishing ? "fill-sky-600 dark:fill-cyan-300" : "fill-[#008B57] dark:fill-[#67F89B]"}
         initial={{ y: 0 }}
-        animate={{ y: toss ? (isGold ? [0, -70, 12, 0] : [0, 44, -28, 0]) : 0 }}
+        animate={{ y: toss ? [0, 44, -28, 0] : 0 }}
         transition={{
           duration: isPublishing ? 1.25 : 0.6,
           repeat: isPublishing && toss ? Infinity : 0,

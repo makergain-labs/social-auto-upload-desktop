@@ -28,7 +28,7 @@ const STATUS_STYLE: Record<
     pill: "border-rose-200 bg-rose-50/80 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300",
   },
   high_risk: {
-    label: "高风控",
+    label: "暂不支持投稿",
     dot: "bg-amber-500",
     pill: "border-amber-200 bg-amber-50/80 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300",
   },

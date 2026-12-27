@@ -51,7 +51,7 @@ export function DisclaimerDialog({
               {appVersion ? `（v${appVersion}）` : ""}
             </div>
             <p className="mt-1 text-amber-800/90 dark:text-amber-300/90">
-              软件目前处于早期预览与快速迭代阶段，首次使用建议先通过 Dry-Run 演练熟悉流程，欢迎随时向我们反馈体验与建议。
+              软件目前处于早期预览与快速迭代阶段，首次使用建议先用“先演练”熟悉流程，欢迎随时向我们反馈体验与建议。
             </p>
           </div>
         )}

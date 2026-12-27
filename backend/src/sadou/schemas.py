@@ -155,7 +155,6 @@ class BatchCreateRequest(BaseModel):
     scheduled_at: str | None = None
     ai_declaration: bool = False
     dry_run: bool = False
-    allow_high_risk_auto_publish: bool = False
     tag_overflow_policy: Literal["strict", "auto_fit"] = "strict"
     composer_snapshot: dict[str, Any] = Field(default_factory=dict)
     initial_status: Literal["draft", "validating", "queued"] = "queued"
@@ -451,7 +450,6 @@ class BatchValidateRequest(BaseModel):
     platform_scheduled_at: dict[str, str] = Field(default_factory=dict)
     per_account_overrides: dict[str, dict[str, Any]] = Field(default_factory=dict)
     dry_run: bool = False
-    allow_high_risk_auto_publish: bool = False
     check_file_exists: bool = True
     account_ids: list[str] = Field(min_length=1)
 

@@ -77,7 +77,7 @@ export function TagQuickFillInput({
     <div>
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
         <label htmlFor={id} className="block text-xs font-medium">
-          通用标签（支持中英文逗号、顿号、分号或换行粘贴）
+          标签（用逗号隔开）
         </label>
         <div className="flex flex-wrap items-center gap-2.5">
           {tagMaxCount != null && parsedTags.length > 0 && (
@@ -105,7 +105,7 @@ export function TagQuickFillInput({
               }
               className="h-3.5 w-3.5 rounded border-border accent-foreground"
             />
-            <span>超上限自动取前 N 个</span>
+            <span>太多时自动只留前几个</span>
           </label>
         </div>
       </div>

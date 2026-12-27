@@ -192,7 +192,6 @@ export interface OpenApiBatchCleanupRequest {
 
 export interface OpenApiBatchCreateRequest {
   ai_declaration?: boolean;
-  allow_high_risk_auto_publish?: boolean;
   article_theme?: string;
   composer_snapshot?: Record<string, unknown>;
   content_body?: string;
@@ -231,7 +230,6 @@ export interface OpenApiBatchResponse {
 export interface OpenApiBatchValidateRequest {
   account_ids: Array<string>;
   ai_declaration?: boolean;
-  allow_high_risk_auto_publish?: boolean;
   category?: string | null;
   channel_name?: string | null;
   check_file_exists?: boolean;

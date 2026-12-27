@@ -45,7 +45,7 @@ function statusStateLabel(state?: PlatformAggregateState): string {
     case "queued":
       return "未开始";
     case "draft":
-      return "草稿已保存";
+      return "等你确认";
     case "success":
       return "已成功";
     case "dismissed":

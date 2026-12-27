@@ -20,6 +20,7 @@ from sadou.config import ensure_secure_dir
 from sadou.events import EventBus
 from sadou.platforms import unsafe_timeout_api_platforms
 from sadou.policies import (
+    auto_publish_closed_message,
     get_platform_policy,
     resolve_cover_bundle_for_platform,
     resolve_schedule_strategy,
@@ -822,6 +823,29 @@ class JobScheduler:
                 level="error",
                 category="publish",
                 action="unsupported_draft",
+                platform=platform,
+                account_id=account_id,
+                job_id=job_id,
+                error_code=ErrorCode.USER_INPUT.value,
+                message=detail_msg,
+            )
+            self.event_bus.publish("job_updated", failed)
+            return
+        policy = get_platform_policy(platform)
+        if not policy.auto_publish_enabled and not is_dry_run:
+            # Covers jobs queued by an older version that could still unlock the platform.
+            detail_msg = auto_publish_closed_message(policy)
+            failed = self.service.transition_job(
+                job_id,
+                JobStatus.FAILED,
+                error_code=ErrorCode.USER_INPUT,
+                error_detail=detail_msg,
+                log_level="error",
+            )
+            self._log_system_event(
+                level="error",
+                category="publish",
+                action="platform_closed",
                 platform=platform,
                 account_id=account_id,
                 job_id=job_id,

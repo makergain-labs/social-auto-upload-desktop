@@ -210,7 +210,6 @@ def validate_batch(request: Request, body: BatchValidateRequest) -> dict[str, An
         platform_scheduled_at=body.platform_scheduled_at,
         per_account_overrides=body.per_account_overrides,
         dry_run=body.dry_run,
-        allow_high_risk=body.allow_high_risk_auto_publish,
         check_file_exists=body.check_file_exists,
         account_ids=body.account_ids,
     )
@@ -237,7 +236,6 @@ def create_batch(request: Request, body: BatchCreateRequest) -> BatchResponse:
         cover_map=body.cover_map,
         scheduled_at=body.scheduled_at,
         ai_declaration=body.ai_declaration,
-        allow_high_risk_auto_publish=body.allow_high_risk_auto_publish,
         tag_overflow_policy=body.tag_overflow_policy,
         composer_snapshot=body.composer_snapshot,
         initial_status=JobStatus(body.initial_status),

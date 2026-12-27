@@ -2,6 +2,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { Calendar, ChevronDown, ChevronLeft, ChevronRight, Clock } from "lucide-react";
+import { beijingDate } from "@/lib/beijingTime";
 import { popoverMotionProps } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
@@ -18,11 +19,6 @@ const TRIGGER_SIZE_CLASSES: Record<"sm" | "md", string> = {
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
-}
-
-function getTodayStr(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
 }
 
 function parseDateStr(dateStr: string): { year: number; month: number; day: number } | null {
@@ -180,7 +176,7 @@ function CalendarPanel({
   minDate?: string;
   className?: string;
 }) {
-  const todayStr = React.useMemo(() => getTodayStr(), []);
+  const todayStr = React.useMemo(() => beijingDate(), []);
   const cells = React.useMemo(() => {
     const first = new Date(viewYear, viewMonth, 1);
     const firstDow = (first.getDay() + 6) % 7; // Monday = 0
@@ -430,14 +426,14 @@ export function DateTimePicker({
   }, [date, open]);
 
   const handleSelectToday = () => {
-    const now = new Date();
-    const todayStr = formatDateObj(now);
-    setViewYear(now.getFullYear());
-    setViewMonth(now.getMonth());
+    const todayStr = beijingDate();
+    const today = parseDateStr(todayStr)!;
+    setViewYear(today.year);
+    setViewMonth(today.month);
     onChange({ date: todayStr, hour: safeHour, minute: snappedMin });
   };
 
-  const todayDisabled = Boolean(minDate && getTodayStr() < minDate);
+  const todayDisabled = Boolean(minDate && beijingDate() < minDate);
 
   return (
     <>
@@ -520,14 +516,14 @@ export function DateTimePicker({
                     open={open}
                     onSelectHour={(nextHour) =>
                       onChange({
-                        date: date || getTodayStr(),
+                        date: date || beijingDate(),
                         hour: nextHour,
                         minute: snappedMin,
                       })
                     }
                     onSelectMinute={(nextMinute) =>
                       onChange({
-                        date: date || getTodayStr(),
+                        date: date || beijingDate(),
                         hour: safeHour,
                         minute: nextMinute,
                       })
@@ -614,7 +610,7 @@ export function DatePicker({
     setViewMonth(base.month);
   }, [open, value]);
 
-  const todayDisabled = Boolean(minDate && getTodayStr() < minDate);
+  const todayDisabled = Boolean(minDate && beijingDate() < minDate);
 
   return (
     <>
@@ -694,7 +690,7 @@ export function DatePicker({
                     type="button"
                     disabled={todayDisabled}
                     onClick={() => {
-                      const todayStr = getTodayStr();
+                      const todayStr = beijingDate();
                       onChange(todayStr);
                       setOpen(false);
                       triggerRef.current?.focus();

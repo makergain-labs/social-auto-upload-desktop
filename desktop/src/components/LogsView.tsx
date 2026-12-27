@@ -167,7 +167,6 @@ export function LogsView({
   manifest,
   telemetryState,
   onTelemetryStateChange,
-  devDryRunEnabled = false,
   initialBatchId,
   initialJobId,
   initialOnlyAttention = false,
@@ -186,7 +185,6 @@ export function LogsView({
   manifest: EngineManifest | null;
   telemetryState?: TelemetryStateResponse | null;
   onTelemetryStateChange?: (next: TelemetryStateResponse) => void;
-  devDryRunEnabled?: boolean;
   initialBatchId: string | null;
   initialJobId: string | null;
   initialOnlyAttention?: boolean;
@@ -1031,7 +1029,7 @@ export function LogsView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {viewMode === "list" && (devDryRunEnabled || dryCount > 0) && (
+          {viewMode === "list" && dryCount > 0 && (
             <TabsBar
               layoutId="logs-scope-tab"
               value={recordScope}
@@ -1039,7 +1037,7 @@ export function LogsView({
               options={[
                 { value: "all", label: "全部", count: batches.length },
                 { value: "real", label: "正式投稿", count: realCount },
-                { value: "dry_run", label: "模拟演练", count: dryCount },
+                { value: "dry_run", label: "演练", count: dryCount },
               ]}
             />
           )}
@@ -1580,7 +1578,7 @@ export function LogsView({
                                       {s.isDry && (
                                         <>
                                           <span>·</span>
-                                          <span className="text-foreground/70">模拟演练</span>
+                                          <span className="text-foreground/70">演练</span>
                                         </>
                                       )}
                                       {groupSubtitle && (
@@ -1723,7 +1721,7 @@ export function LogsView({
                                   </div>
                                 ) : s.draftSaved > 0 && s.draftSaved === s.total ? (
                                   <Badge variant="secondary" className="tabular-nums">
-                                    草稿已保存 {s.total}/{s.total}
+                                    等你确认 {s.total}/{s.total}
                                   </Badge>
                                 ) : s.queued > 0 ? (
                                   <div className="space-y-0.5">
@@ -2383,7 +2381,7 @@ export function LogsView({
       >
         <div className="space-y-3 text-xs">
           <div className="space-y-2">
-            {(devDryRunEnabled || cleanupStats.dryCount > 0) && (
+            {cleanupStats.dryCount > 0 && (
               <button
                 type="button"
                 disabled={cleanupBusy || cleanupStats.dryCount === 0}
@@ -2391,7 +2389,7 @@ export function LogsView({
                 className="flex w-full items-center justify-between rounded-lg border border-border px-3.5 py-2.5 text-left transition-colors hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <div>
-                  <div className="font-medium text-foreground">仅清理模拟演练记录</div>
+                  <div className="font-medium text-foreground">仅清理演练记录</div>
                   <div className="text-[11px] text-muted-foreground">不影响任何正式投稿历史</div>
                 </div>
                 <Badge variant="secondary">{cleanupStats.dryCount} 条</Badge>

@@ -37,15 +37,12 @@ def _load_packaging_mod():
 def test_xiaohongshu_default_auto_publish_protection_and_group_default(tmp_path: Path) -> None:
     assert PLATFORM_POLICIES["xiaohongshu"].selectable is False
     assert PLATFORM_POLICIES["xiaohongshu"].disabled_reason
-    # Default policy blocks non-dry-run live publish unless allow_high_risk=True
+    # Live publishing is closed for every caller; only a rehearsal is possible
     blocked = validate_publish_payload("xiaohongshu", title="标题")
-    assert any("默认禁止自动发布" in e for e in blocked["errors"])
+    assert any("暂不支持自动投稿" in e for e in blocked["errors"])
 
     dry = validate_publish_payload("xiaohongshu", title="标题", dry_run=True)
-    assert not any("默认禁止自动发布" in e for e in dry["errors"])
-
-    unlocked = validate_publish_payload("xiaohongshu", title="标题", allow_high_risk=True)
-    assert not any("默认禁止自动发布" in e for e in unlocked["errors"])
+    assert not any("暂不支持自动投稿" in e for e in dry["errors"])
 
     settings = Settings(home_dir=tmp_path / "sau", port=17865)
     token = generate_token()
@@ -100,7 +97,7 @@ def test_xiaohongshu_default_auto_publish_protection_and_group_default(tmp_path:
         )
         assert r_dry.status_code == 201
 
-        # Explicit high-risk unlock allowed
+        # The old unlock flag no longer opens the platform, on the batch or on the job
         r_unlock = client.post(
             "/api/v1/batches",
             headers=headers,
@@ -109,10 +106,16 @@ def test_xiaohongshu_default_auto_publish_protection_and_group_default(tmp_path:
                 "video_path": "/tmp/v.mp4",
                 "video_sha256": "sha_xhs_unlock",
                 "allow_high_risk_auto_publish": True,
-                "jobs": [{"account_id": acc["id"], "payload": {"title": "Hi"}}],
+                "jobs": [
+                    {
+                        "account_id": acc["id"],
+                        "payload": {"title": "Hi", "allow_high_risk_auto_publish": True},
+                    }
+                ],
             },
         )
-        assert r_unlock.status_code == 201
+        assert r_unlock.status_code == 400
+        assert "暂不支持自动投稿" in r_unlock.text
 
 
 def test_profile_lock_prevents_concurrent_access(tmp_path: Path) -> None:
