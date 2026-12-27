@@ -9,7 +9,7 @@ import { OpenBrowsersBar } from "@/components/OpenBrowsersBar";
 import { DISCLAIMER_STORAGE_KEY, DisclaimerDialog, LEGACY_DISCLAIMER_STORAGE_KEY } from "@/components/DisclaimerDialog";
 import { DraftsView } from "@/components/DraftsView";
 import { LogsView } from "@/components/LogsView";
-import { isJobAttention } from "@/components/tasks/taskStatus";
+import { isJobAttention, isJobDryRun } from "@/components/tasks/taskStatus";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
 import { PublishComposer, type ComposerLaunch } from "@/components/PublishComposer";
 import { readDevDryRunEnabled } from "@/components/composer/draftStorage";
@@ -29,6 +29,7 @@ import { Sidebar, type NavKey } from "@/components/Sidebar";
 import type { UiFontScalePreset } from "@/components/FontScalePopover";
 import { useDaemonSync } from "@/hooks/useDaemonSync";
 import { MOTION_TRANSITIONS } from "@/lib/motion";
+import { hasUnreadHarvest, saveUnreadHarvest, watchHarvestView } from "@/lib/harvestNotice";
 import { getDesktopHost } from "@/lib/runtime";
 import { getVersionStage } from "@/lib/version";
 import {
@@ -106,9 +107,10 @@ export default function App() {
   const [composerLaunch, setComposerLaunch] = useState<ComposerLaunch | null>(null);
   const [pendingBatchVideos, setPendingBatchVideos] = useState<MediaFileInfo[] | null>(null);
   const launchSeqRef = useRef(0);
-  const harvestTimerRef = useRef<number | null>(null);
   const [publishBurstKey, setPublishBurstKey] = useState(0);
-  const [harvestActive, setHarvestActive] = useState(false);
+  const [unreadHarvest, setUnreadHarvest] = useState<{ restored: boolean } | null>(
+    () => hasUnreadHarvest() ? { restored: true } : null,
+  );
   const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined);
   const [settingsInitialLogAccountId, setSettingsInitialLogAccountId] = useState<string | null>(null);
   const devDryRunEnabled = useMemo(() => readDevDryRunEnabled(), []);
@@ -320,46 +322,32 @@ export default function App() {
 
   useEffect(() => {
     if (!hydratedRef.current) return;
-    let newSuccessCount = 0;
+    let newSuccess = false;
     const seen = seenSuccessIdsRef.current;
     for (const b of batches) {
       for (const j of b.jobs) {
-        const isDry = Boolean(j.payload?.dry_run) || Boolean(j.work_id?.startsWith("dryrun_"));
-        if (!isDry && j.status === "success" && !seen.has(j.id)) {
+        if (j.status === "success" && !isJobDryRun(j) && !seen.has(j.id)) {
           seen.add(j.id);
-          newSuccessCount += 1;
+          newSuccess = true;
         }
       }
     }
-    if (publishingCount > 0) {
-      if (harvestTimerRef.current !== null) {
-        window.clearTimeout(harvestTimerRef.current);
-        harvestTimerRef.current = null;
-      }
-      setHarvestActive(false);
-    } else if (newSuccessCount > 0) {
-      setHarvestActive(true);
-      if (harvestTimerRef.current !== null) {
-        window.clearTimeout(harvestTimerRef.current);
-      }
-      harvestTimerRef.current = window.setTimeout(() => {
-        harvestTimerRef.current = null;
-        setHarvestActive(false);
-      }, 12000);
+    if (newSuccess) {
+      saveUnreadHarvest(true);
+      setUnreadHarvest({ restored: false });
     }
-  }, [batches, publishingCount]);
-
-  useEffect(() => {
-    return () => {
-      if (harvestTimerRef.current !== null) {
-        window.clearTimeout(harvestTimerRef.current);
-        harvestTimerRef.current = null;
-      }
-    };
-  }, []);
+  }, [batches, hydratedRef, seenSuccessIdsRef]);
 
   const logoMood: BrandLogoMood =
-    publishingCount > 0 ? "publishing" : harvestActive ? "harvest" : "idle";
+    publishingCount > 0 ? "publishing" : unreadHarvest ? "harvest" : "idle";
+
+  useEffect(() => {
+    if (!unreadHarvest || logoMood !== "harvest") return;
+    return watchHarvestView(unreadHarvest.restored, () => {
+      saveUnreadHarvest(false);
+      setUnreadHarvest(null);
+    });
+  }, [unreadHarvest, logoMood]);
 
   // Local click previews stay in the sidebar. Only real state changes reach the OS.
   useEffect(() => {

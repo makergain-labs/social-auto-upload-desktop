@@ -110,6 +110,11 @@ export function Sidebar({
     const showAttentionBadge = key === "logs" && attentionCount > 0;
     const showExpiredDot = key === "accounts" && expiredAccountCount > 0;
     const showUpdateDot = key === "settings" && hasUpdateAvailable;
+    let collapsedTitle = label;
+    if (showDraftBadge) collapsedTitle += `（${draftCount} 个草稿）`;
+    if (showAttentionBadge) collapsedTitle += `（${attentionCount} 个待处理）`;
+    if (showExpiredDot) collapsedTitle += `（${expiredAccountCount} 个账号需重登）`;
+    if (showUpdateDot) collapsedTitle += "（发现新版本）";
 
     if (key === "logs" && showAttentionBadge && !collapsed) {
       return (
@@ -169,15 +174,7 @@ export function Sidebar({
         key={key}
         type="button"
         onClick={() => onSelect(key)}
-        title={
-          collapsed
-            ? showAttentionBadge
-              ? `${label}（${attentionCount} 个待处理）`
-              : showExpiredDot
-                ? `${label}（${expiredAccountCount} 个账号需重登）`
-                : label
-            : undefined
-        }
+        title={collapsed ? collapsedTitle : undefined}
         aria-current={isActive ? "page" : undefined}
         className={cn(
           "relative flex w-full items-center rounded-lg py-2 text-sm font-medium transition-colors",
@@ -187,7 +184,7 @@ export function Sidebar({
       >
         {isActive && (
           <motion.span
-            layoutId="sidebar-active-pill"
+            layoutId={collapsed ? "sidebar-active-icon" : "sidebar-active-pill"}
             transition={MOTION_SPRINGS.indicator}
             className="pointer-events-none absolute inset-0 rounded-lg border border-border bg-card shadow-2xs"
           />
@@ -237,7 +234,9 @@ export function Sidebar({
     <aside
       className={cn(
         "sticky top-0 z-30 flex h-screen shrink-0 flex-col border-r border-border bg-surface-subtle/75 py-4 backdrop-blur-sm transition-[width,padding] duration-200 ease-[var(--ease-apple)]",
-        collapsed ? "w-[68px] px-2" : "w-56 px-3",
+        // Cap spacing in short windows without reducing text size or the expanded label area.
+        "[--spacing:clamp(4px,0.7vh,0.25rem)]",
+        collapsed ? "w-17 px-2" : "w-[14rem] px-3",
       )}
     >
       {/* Brand mark + top collapse toggle */}
@@ -251,15 +250,15 @@ export function Sidebar({
               burstKey={publishBurstKey}
               interactivePreview
             />
-            <div className="min-w-0 leading-tight">
-              <div className="flex min-w-0 items-center gap-1">
-                <div className="truncate text-[13px] font-semibold tracking-tight">撒豆自动投稿</div>
+            <div className="min-w-0 overflow-clip leading-tight">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <div className="whitespace-nowrap text-base font-semibold leading-tight">撒豆</div>
                 {versionStage.isPrerelease && (
                   <button
                     type="button"
                     onClick={() => onOpenAbout?.()}
                     title={`${versionStage.fullLabel} · 快速迭代中，点击查看版本与反馈入口`}
-                    className="shrink-0 rounded-md border border-amber-500/30 bg-amber-500/12 px-0.5 py-0.5 text-[10px] font-semibold leading-none text-amber-700 transition-colors hover:bg-amber-500/20 dark:border-amber-400/30 dark:text-amber-300"
+                    className="shrink-0 rounded-md border border-amber-500/30 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-amber-700 transition-colors hover:bg-amber-500/20 dark:border-amber-400/30 dark:text-amber-300"
                   >
                     {versionStage.shortLabel}
                   </button>
@@ -276,7 +275,7 @@ export function Sidebar({
                 )}
               >
                 {logoMood === "publishing"
-                  ? `正在撒豆投稿 · ${publishingCount}`
+                  ? `投稿中 · ${publishingCount}`
                   : logoMood === "harvest"
                     ? "投稿完成 · 收获金豆"
                     : "本地多端发片台"}
@@ -355,7 +354,7 @@ export function Sidebar({
       <div className="my-3 shrink-0 border-t border-border/60" />
 
       {/* Navigation */}
-      <nav className="min-h-0 flex-1 overflow-y-auto" aria-label="主导航">
+      <nav className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto" aria-label="主导航">
         <div className="space-y-1">
           {PRIMARY_NAV_ITEMS.map(renderNavItem)}
         </div>
@@ -402,8 +401,8 @@ export function Sidebar({
             </div>
 
             {/* Status & version */}
-            <div className="flex items-center justify-between gap-1.5 px-2 text-[11px] text-muted-foreground">
-              <div className="flex min-w-0 items-center gap-1.5" title={statusTooltip}>
+            <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5 px-2 text-[11px] text-muted-foreground">
+              <div className="flex shrink-0 items-center gap-1.5" title={statusTooltip}>
                 <span className="relative flex h-2 w-2 shrink-0">
                   {sseConnected && (
                     <span className="pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
@@ -421,7 +420,7 @@ export function Sidebar({
               </div>
               <span
                 title={resolvedVersion ? `v${resolvedVersion}` : undefined}
-                className="max-w-[96px] shrink-0 truncate text-[10px] tabular-nums text-muted-foreground/80"
+                className="ml-auto max-w-full text-[10px] tabular-nums text-muted-foreground/80 [overflow-wrap:anywhere]"
               >
                 {resolvedVersion ? `v${resolvedVersion}` : "..."}
               </span>
