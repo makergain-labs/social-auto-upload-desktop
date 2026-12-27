@@ -203,7 +203,9 @@ def test_build_embedded_python_installs_engine_extra_and_copies_manifest(
         install_backend=True,
         include_engine=True,
     )
-    assert len(calls) == 1
+    # Install, then compile once so the app does not have to on every start.
+    assert len(calls) == 2
+    assert calls[1][0][1:3] == ["-m", "compileall"] and calls[1][0][-1] == str(out_with_engine)
     cmd, env = calls[0]
     assert cmd[1:] == ["-m", "pip", "install", "--no-compile", f"{backend_dir}[engine]"]
     assert env is not None and env["PYTHONNOUSERSITE"] == "1"
@@ -221,7 +223,7 @@ def test_build_embedded_python_installs_engine_extra_and_copies_manifest(
         install_backend=True,
         include_engine=False,
     )
-    assert len(calls) == 1
+    assert len(calls) == 2
     assert calls[0][0][1:] == ["-m", "pip", "install", "--no-compile", str(backend_dir)]
 
 

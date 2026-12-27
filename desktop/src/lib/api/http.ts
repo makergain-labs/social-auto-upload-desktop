@@ -4,14 +4,20 @@ import { getDesktopHost, isDesktopRuntime } from "../desktopBridge";
 import type { DaemonConnection } from "./types";
 
 let cachedConn: DaemonConnection | null = null;
+let pendingConn: Promise<DaemonConnection> | null = null;
 
 export async function getDaemonConnection(): Promise<DaemonConnection> {
   if (cachedConn) return cachedConn;
   const host = getDesktopHost();
   if (host.runtime === "tauri") {
-    const conn = await host.getDaemonConnection();
-    cachedConn = conn;
-    return conn;
+    // The first page load asks many times at once: share one wait.
+    pendingConn ??= host
+      .getDaemonConnection()
+      .then((conn) => (cachedConn = conn))
+      .finally(() => {
+        pendingConn = null;
+      });
+    return pendingConn;
   }
   const url = import.meta.env.VITE_DAEMON_URL as string | undefined;
   const token = import.meta.env.VITE_DAEMON_TOKEN as string | undefined;

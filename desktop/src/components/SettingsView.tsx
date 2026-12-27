@@ -645,11 +645,11 @@ export function SettingsView({
                     <Badge variant="success" className="px-1.5 py-0 text-[10px]">
                       已就绪
                     </Badge>
-                  ) : (
+                  ) : browsers ? (
                     <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
                       未检测到
                     </Badge>
-                  )}
+                  ) : null}
                 </CardTitle>
                 <CardDescription className="mt-1 text-xs">
                   优先复用本机 Chrome / Edge / Brave，也可手动指定自定义安装目录或可执行文件
@@ -685,6 +685,8 @@ export function SettingsView({
                     {browsers.preferred.executable_path}
                   </div>
                 </div>
+              ) : !browsers ? (
+                <p className="text-muted-foreground">正在检测…</p>
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/70 bg-amber-50/70 px-3 py-2.5 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
                   <div className="flex items-start gap-2">

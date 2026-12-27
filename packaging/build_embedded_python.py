@@ -217,6 +217,17 @@ def build_embedded_python(
         shutil.copy2(resolved_manifest, output_dir / "engine-manifest.json")
 
     stats = trim_python_tree(output_dir)
+    if install_backend:
+        # The app never writes bytecode into its own folder, so without this every start
+        # compiles thousands of files again. "unchecked-hash" also skips reading the sources.
+        subprocess.run(
+            [
+                str(_embedded_python_exe(output_dir, target)),
+                *("-m", "compileall", "-q", "-j", "0"),
+                *("--invalidation-mode", "unchecked-hash", str(output_dir)),
+            ],
+            check=False,  # a few vendored templates are not valid Python
+        )
     shutil.rmtree(work_dir, ignore_errors=True)
     mb = stats["remaining_bytes"] / (1024 * 1024)
     print(

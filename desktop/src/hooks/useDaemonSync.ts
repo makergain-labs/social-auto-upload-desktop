@@ -20,6 +20,7 @@ import {
   type TelemetryStateResponse,
   type UpdateStateResponse,
 } from "@/lib/api";
+import { isStillStarting } from "@/lib/startup";
 
 /**
  * Central daemon bootstrap, periodic refresh, and SSE event synchronization hook.
@@ -47,6 +48,11 @@ export function useDaemonSync() {
   >({});
   const [latestJobLogMap, setLatestJobLogMap] = useState<Record<string, string>>({});
   const [bootError, setBootError] = useState<string | null>(null);
+  // True until the first successful load.
+  const [starting, setStarting] = useState(true);
+  const mountedAtRef = useRef(Date.now());
+  const loadedRef = useRef(false);
+  const retryTimerRef = useRef<number | null>(null);
 
   const refreshTimerRef = useRef<number | null>(null);
   const activeEpochRef = useRef<string | null>(null);
@@ -149,6 +155,10 @@ export function useDaemonSync() {
   }, []);
 
   const refreshAll = useCallback(async () => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     const listGen = ++listReqGenRef.current;
     try {
       const [h, b, m, pol, g, a, bat, p, tpls, dfts, upd, tel, lss, obs] = await Promise.all([
@@ -192,10 +202,17 @@ export function useDaemonSync() {
       setDrafts(dfts);
       if (upd) setUpdateState(upd);
       if (tel) setTelemetryState(tel);
+      loadedRef.current = true;
+      setStarting(false);
       setBootError(null);
     } catch (err) {
       if (listGen === listReqGenRef.current) {
-        setBootError(err instanceof Error ? err.message : String(err));
+        const message = err instanceof Error ? err.message : String(err);
+        // A slow first start is normal on Windows, so only report what looks broken.
+        if (!isStillStarting(message, loadedRef.current, Date.now() - mountedAtRef.current)) {
+          setBootError(message);
+        }
+        retryTimerRef.current = window.setTimeout(() => void refreshAllRef.current?.(), 2000);
       }
     }
   }, [upsertLoginSessions]);
@@ -214,7 +231,6 @@ export function useDaemonSync() {
 
   useEffect(() => {
     void refreshAll();
-    void refreshPlatformStatus();
     const controller = new AbortController();
     void subscribeEvents(
       (eventName, data) => {
@@ -296,7 +312,14 @@ export function useDaemonSync() {
         }
         scheduleRefreshAll();
       },
-      setSseConnected,
+      (connected) => {
+        setSseConnected(connected);
+        if (connected) {
+          // Catch up on whatever happened while there was no connection.
+          scheduleRefreshAll();
+          void refreshPlatformStatus();
+        }
+      },
       controller.signal,
     );
     return () => {
@@ -305,6 +328,12 @@ export function useDaemonSync() {
         window.clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = null;
       }
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      // Anything still in flight must not schedule another retry.
+      listReqGenRef.current += 1;
     };
   }, [refreshAll, refreshPlatformStatus, scheduleRefreshAll, upsertLoginSession]);
 
@@ -332,6 +361,7 @@ export function useDaemonSync() {
     progressMap,
     latestJobLogMap,
     bootError,
+    starting,
     hydratedRef,
     seenSuccessIdsRef,
     pendingRetryJobsRef,

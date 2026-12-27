@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertCircle, Download, ShieldCheck } from "lucide-react";
+import { AlertCircle, Download, Loader2, ShieldCheck } from "lucide-react";
 import { AccountsView } from "@/components/AccountsView";
 import { BatchPublishView } from "@/components/BatchPublishView";
 import { BrowserBanner } from "@/components/BrowserBanner";
@@ -86,6 +86,7 @@ export default function App() {
     progressMap,
     latestJobLogMap,
     bootError,
+    starting,
     hydratedRef,
     seenSuccessIdsRef,
     pendingRetryJobsRef,
@@ -451,6 +452,19 @@ export default function App() {
         <main className="bg-studio-canvas relative flex-1 overflow-y-auto px-5 py-5 sm:px-7">
           <div className={nav === "logs" || nav === "accounts" ? "mx-auto max-w-[1440px]" : "mx-auto max-w-6xl"}>
           <AnimatePresence initial={false}>
+            {starting && !bootError && (
+              <motion.div
+                key="starting"
+                role="status"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1, transition: { delay: 1 } }}
+                exit={{ opacity: 0, transition: MOTION_TRANSITIONS.exit }}
+                className="mb-5 flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-3 text-xs text-muted-foreground"
+              >
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                <span>正在启动，第一次打开可能要半分钟，请稍等。</span>
+              </motion.div>
+            )}
             {bootError && (
               <motion.div
                 key="boot-error"
