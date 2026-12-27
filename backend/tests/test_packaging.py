@@ -238,6 +238,12 @@ def test_tauri_shell_resolves_bundled_python_and_waits_for_readiness() -> None:
     assert lib_rs.index("tauri_plugin_single_instance::init") < lib_rs.index("tauri_plugin_autostart::init")
     assert 'icon_templated(tauri::include_image!("./icons/tray-icon-macos.png"))' in lib_rs
     assert (REPO_ROOT / "desktop" / "src-tauri" / "icons" / "tray-icon-macos.png").is_file()
+    assert "TrayIconBuilder" in lib_rs
+    assert '#[cfg(target_os = "macos")]' in lib_rs
+    assert "RunEvent::Reopen" in lib_rs
+    assert "spawn_blocking" in lib_rs
+    assert "try_wait" in lib_rs
+    assert "remove_file(sadou_home().join(\"daemon.json\"))" in lib_rs
 
 
 def test_uninstaller_removes_the_autostart_entry() -> None:
@@ -245,12 +251,6 @@ def test_uninstaller_removes_the_autostart_entry() -> None:
     for key in (r"CurrentVersion\Run", r"StartupApproved\Run"):
         line = next(line for line in iss.splitlines() if key in line)
         assert 'ValueName: "Sadou"' in line and "uninsdeletevalue" in line
-    assert "TrayIconBuilder" in lib_rs
-    assert '#[cfg(target_os = "macos")]' in lib_rs
-    assert "RunEvent::Reopen" in lib_rs
-    assert "spawn_blocking" in lib_rs
-    assert "try_wait" in lib_rs
-    assert "remove_file(sadou_home().join(\"daemon.json\"))" in lib_rs
 
 
 def _decode_png_rgba(path: Path) -> tuple[int, int, list[tuple[int, int, int, int]]]:
