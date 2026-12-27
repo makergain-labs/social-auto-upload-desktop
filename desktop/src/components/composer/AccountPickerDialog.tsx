@@ -179,18 +179,6 @@ export function AccountPickerDialog({
     const canSelect = selectable && supported;
     const checked = canSelect && tempIds.has(acc.id);
     const disabledReason = !selectable ? getPlatformDisabledReason(acc.platform, policies) : undefined;
-    const statusDotClass =
-      acc.health_status === "ok"
-        ? "bg-emerald-500"
-        : acc.health_status === "auth_required"
-          ? "bg-amber-500"
-          : "bg-zinc-400";
-    const statusLabel =
-      acc.health_status === "ok"
-        ? "已登录"
-        : acc.health_status === "auth_required"
-          ? "需重登"
-          : "待登录";
 
     return (
       <button
@@ -199,7 +187,7 @@ export function AccountPickerDialog({
         disabled={!canSelect}
         title={disabledReason || acc.notes || undefined}
         onClick={() => toggleOne(acc)}
-        className={`flex items-start justify-between gap-2.5 rounded-xl border p-2.5 text-left transition-colors ${
+        className={`flex items-center justify-between gap-2.5 rounded-xl border p-2.5 text-left transition-colors ${
           !canSelect
             ? "cursor-not-allowed border-border/60 bg-muted/40 opacity-55"
             : checked
@@ -207,37 +195,47 @@ export function AccountPickerDialog({
               : "border-border bg-card hover:border-foreground/25 hover:bg-surface-subtle/60"
         }`}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <AccountAvatar account={acc} size="md" showPlatformBadge={false} showStatusDot={false} />
-          <div className="min-w-0">
-            <div className="truncate text-xs font-semibold text-foreground">{acc.display_name}</div>
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <AccountAvatar account={acc} size="md" showPlatformBadge={false} showStatusDot />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-xs font-semibold text-foreground" title={acc.display_name}>
+              {acc.display_name}
+            </div>
             <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
               <PlatformIcon platform={acc.platform} size="xs" />
               <span className="truncate">
                 {PLATFORM_LABELS[acc.platform] ?? acc.platform}
                 {acc.notes ? ` · ${acc.notes}` : ""}
               </span>
+              {canSelect && acc.health_status === "auth_required" ? (
+                <>
+                  <span className="text-border">·</span>
+                  <span className="shrink-0 text-amber-700 dark:text-amber-300">需重登</span>
+                </>
+              ) : canSelect && acc.health_status !== "ok" ? (
+                <>
+                  <span className="text-border">·</span>
+                  <span className="shrink-0 text-muted-foreground">待登录</span>
+                </>
+              ) : null}
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              {!selectable ? (
-                <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
-                  风控停用
-                </Badge>
-              ) : !supported ? (
-                <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-                  不支持{CONTENT_TYPE_LABELS[contentType]}
-                </Badge>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
-                  <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
-                  {statusLabel}
-                </span>
-              )}
-            </div>
+            {(!selectable || !supported) && (
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                {!selectable ? (
+                  <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
+                    风控停用
+                  </Badge>
+                ) : (
+                  <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                    不支持{CONTENT_TYPE_LABELS[contentType]}
+                  </Badge>
+                )}
+              </div>
+            )}
           </div>
         </div>
         <span
-          className={`mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded border text-[10px] ${
+          className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded border text-[10px] ${
             checked
               ? "border-primary bg-primary text-primary-foreground"
               : "border-border bg-background text-transparent"

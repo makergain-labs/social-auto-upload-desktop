@@ -396,8 +396,12 @@ export function AccountAvatar({
             aria-label={statusLabel}
             className={cn(
               "absolute rounded-full ring-2 ring-card",
-              showPlatformBadge ? "-left-0.5 -top-0.5" : "-bottom-0.5 -right-0.5",
-              size === "sm" ? "h-2 w-2" : "h-2.5 w-2.5",
+              showPlatformBadge
+                ? "-left-0.5 -top-0.5"
+                : size === "lg"
+                  ? "bottom-0 right-0"
+                  : "-bottom-0.5 -right-0.5",
+              size === "sm" ? "h-2 w-2" : size === "lg" ? "h-3 w-3" : "h-2.5 w-2.5",
               account.health_status === "ok"
                 ? "bg-emerald-500"
                 : account.health_status === "auth_required"
@@ -417,6 +421,7 @@ export function AccountIdentity({
   platform,
   displayName,
   size = "md",
+  showStatusDot = false,
   className,
 }: {
   account?: Pick<Account, "id" | "platform" | "display_name" | "health_status"> & {
@@ -426,6 +431,7 @@ export function AccountIdentity({
   platform: string;
   displayName?: string;
   size?: "sm" | "md";
+  showStatusDot?: boolean;
   className?: string;
 }) {
   const name = displayName?.trim() || account?.display_name || accountId || "未命名账号";
@@ -446,10 +452,11 @@ export function AccountIdentity({
         account={resolvedAccount}
         size={size}
         showPlatformBadge={false}
-        showStatusDot={false}
+        showStatusDot={Boolean(showStatusDot && account)}
       />
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <div
+          title={name}
           className={cn(
             "truncate font-semibold text-foreground",
             size === "md" ? "text-[13px]" : "text-xs",

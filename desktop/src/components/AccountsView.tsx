@@ -1834,11 +1834,10 @@ export function AccountsView({
 
                 const renderAccountTable = (items: Account[]) => (
                   <div className="rounded-xl border border-border bg-card shadow-2xs">
-                    <div className="hidden items-center gap-3 rounded-t-xl border-b border-border/80 bg-muted/35 px-3.5 py-2 text-[11px] font-medium text-muted-foreground md:grid md:grid-cols-[minmax(200px,2.2fr)_116px_minmax(140px,1.3fr)_84px_minmax(196px,auto)]">
+                    <div className="hidden items-center gap-3 rounded-t-xl border-b border-border/80 bg-muted/35 px-3.5 py-2 text-[11px] font-medium text-muted-foreground md:grid md:grid-cols-[minmax(220px,2.4fr)_120px_minmax(150px,1.4fr)_minmax(196px,auto)]">
                       <span>账号</span>
                       <span>平台</span>
                       <span>所属分组</span>
-                      <span>状态</span>
                       <span className="text-right">操作</span>
                     </div>
                     <div className="divide-y divide-border/60">
@@ -1859,13 +1858,13 @@ export function AccountsView({
                               openMenuId === acc.id && "z-30",
                             )}
                           >
-                            <div className="flex flex-wrap items-center justify-between gap-2.5 md:grid md:grid-cols-[minmax(200px,2.2fr)_116px_minmax(140px,1.3fr)_84px_minmax(196px,auto)] md:gap-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2.5 md:grid md:grid-cols-[minmax(220px,2.4fr)_120px_minmax(150px,1.4fr)_minmax(196px,auto)] md:gap-3">
                               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                                 <AccountAvatar
                                   account={acc}
                                   size="sm"
                                   showPlatformBadge={false}
-                                  showStatusDot={false}
+                                  showStatusDot
                                 />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex min-w-0 items-center gap-1.5">
@@ -1943,11 +1942,10 @@ export function AccountsView({
                                 </button>
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-1">
-                                <StatusPill status={acc.health_status} />
-                              </div>
-
-                              <div className="flex shrink-0 items-center justify-end gap-1">
+                              <div className="flex shrink-0 items-center justify-end gap-1.5">
+                                {acc.health_status !== "ok" && (
+                                  <StatusPill status={acc.health_status} />
+                                )}
                                 {!isLoggingIn && renderOpenBrowserButton(acc)}
                                 {renderPrimaryButton(acc)}
                                 {renderActionMenu(acc)}
@@ -1990,7 +1988,7 @@ export function AccountsView({
                                     account={acc}
                                     size="md"
                                     showPlatformBadge={false}
-                                    showStatusDot={false}
+                                    showStatusDot
                                   />
                                   <div className="min-w-0 flex-1">
                                     <div className="flex items-center gap-1">
@@ -2024,7 +2022,9 @@ export function AccountsView({
                                     </div>
                                   </div>
                                 </div>
-                                <StatusPill status={acc.health_status} />
+                                {acc.health_status !== "ok" && (
+                                  <StatusPill status={acc.health_status} />
+                                )}
                               </div>
 
                               {isLoggingIn && activeSess ? renderActiveLoginBanner(activeSess, true) : null}

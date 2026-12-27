@@ -171,6 +171,7 @@ export function SubmitConfirmDialog({
                         platform={item.platform}
                         displayName={item.display_name}
                         size="sm"
+                        showStatusDot
                       />
                     </td>
                     <td className="max-w-[220px] px-3 py-2.5 align-top">

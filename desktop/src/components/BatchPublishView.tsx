@@ -3340,6 +3340,7 @@ export function BatchPublishView({
                                     platform={plat}
                                     displayName={acc?.display_name ?? aid}
                                     size="sm"
+                                    showStatusDot
                                   />
                                   <span className="text-muted-foreground">
                                     {r.executionMode === "dry_run" ? "模拟" : "正式"} · {r.coverPath ? "已配封面" : "无封面"}

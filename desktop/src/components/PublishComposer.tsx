@@ -3025,23 +3025,33 @@ export function PublishComposer({
                         : "border-transparent hover:border-border hover:bg-surface-subtle/60"
                     }`}
                   >
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
                       <AccountAvatar
                         account={acc}
                         size="sm"
                         showPlatformBadge={false}
-                        showStatusDot={false}
+                        showStatusDot
                       />
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-medium text-foreground">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium text-foreground" title={acc.display_name}>
                           {acc.display_name}
                         </div>
                         <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-muted-foreground">
                           <PlatformIcon platform={acc.platform} size="xs" className="h-3.5 w-3.5 rounded-[3px]" />
                           <span className="truncate">
                             {PLATFORM_LABELS[acc.platform] ?? acc.platform}
-                            {acc.health_status !== "ok" ? " · 待登录" : ""}
                           </span>
+                          {acc.health_status === "auth_required" ? (
+                            <>
+                              <span className="text-border">·</span>
+                              <span className="shrink-0 text-amber-700 dark:text-amber-300">需重登</span>
+                            </>
+                          ) : acc.health_status !== "ok" ? (
+                            <>
+                              <span className="text-border">·</span>
+                              <span className="shrink-0 text-muted-foreground">待登录</span>
+                            </>
+                          ) : null}
                         </div>
                       </div>
                     </div>

@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { AccountAvatar, PlatformIcon, getGroupColor } from "@/components/PlatformIcon";
+import { StatusPill } from "@/components/accounts/AccountHelpers";
 import { PlatformStatusBadge } from "@/components/PlatformStatusBadge";
 import { AccountScheduleOverride } from "@/components/SchedulePicker";
 import { CategoryCombobox } from "@/components/composer/CategoryCombobox";
@@ -179,19 +180,6 @@ export function AccountConfigPanel({
             { value: "个人观点，仅供参考", label: "个人观点，仅供参考" },
           ];
 
-  const statusDotClass =
-    account.health_status === "ok"
-      ? "bg-emerald-500"
-      : account.health_status === "auth_required"
-        ? "bg-amber-500"
-        : "bg-zinc-400";
-  const statusLabel =
-    account.health_status === "ok"
-      ? "已登录"
-      : account.health_status === "auth_required"
-        ? "需重登"
-        : "待登录";
-
   const fieldSrcBadge = (isCustom: boolean) => (
     <Badge
       variant={isCustom ? "info" : "secondary"}
@@ -207,14 +195,13 @@ export function AccountConfigPanel({
       <div className="space-y-3 border-b border-border bg-surface-subtle/50 px-5 py-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex min-w-0 items-center gap-3">
-            <AccountAvatar account={account} size="lg" showPlatformBadge={false} showStatusDot={false} />
+            <AccountAvatar account={account} size="lg" showPlatformBadge={false} showStatusDot />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="truncate text-sm font-semibold text-foreground">{account.display_name}</h2>
-                <span className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[10px]">
-                  <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
-                  {statusLabel}
-                </span>
+                {account.health_status !== "ok" && (
+                  <StatusPill status={account.health_status} />
+                )}
                 {platformStatus?.enabled && (
                   <PlatformStatusBadge entry={platformStatus.platforms?.[account.platform]} compact />
                 )}

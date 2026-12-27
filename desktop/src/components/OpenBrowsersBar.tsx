@@ -467,6 +467,7 @@ export function OpenBrowsersBar({
                                   platform={acc.platform}
                                   displayName={displayName}
                                   size="sm"
+                                  showStatusDot
                                   className="min-w-0 flex-1"
                                 />
                                 <div className="flex shrink-0 items-center gap-1.5">
@@ -482,7 +483,7 @@ export function OpenBrowsersBar({
                                     </span>
                                   ) : (
                                     <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                                      待登录
+                                      {acc.health_status === "auth_required" ? "需重登" : "待登录"}
                                     </span>
                                   )}
                                 </div>
