@@ -123,7 +123,7 @@ export default function App() {
   }, []);
 
   const appVersion =
-    updateState?.build.version ?? health?.version ?? manifest?.adapter_version ?? "0.1.0-alpha.4";
+    updateState?.build.version ?? health?.version ?? manifest?.adapter_version ?? "0.1.0-alpha.5";
   const versionStage = getVersionStage(appVersion);
 
   useEffect(() => {
