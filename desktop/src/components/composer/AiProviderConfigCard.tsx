@@ -7,7 +7,6 @@ import {
   Save,
   Sparkles,
   Trash2,
-  Wifi,
   XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -31,15 +30,15 @@ interface ProviderPreset {
 const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     key: "deepseek",
-    label: "DeepSeek（推荐）",
+    label: "DeepSeek",
     name: "DeepSeek",
     baseUrl: "https://api.deepseek.com/v1",
-    model: "deepseek-chat",
+    model: "deepseek-flash",
     hint: "性价比高、中文精简效果好",
   },
   {
     key: "custom",
-    label: "自定义协议",
+    label: "其他 AI 服务",
     name: "自定义 OpenAI 模型",
     baseUrl: "",
     model: "",
@@ -140,24 +139,13 @@ export function AiProviderConfigCard({
     }
   };
 
-  const handleTest = async () => {
-    setError(null);
-    setTestResult(null);
-    if (!baseUrl.trim()) {
-      setError("请先填写 Base URL");
-      return;
-    }
-    if (!model.trim()) {
-      setError("请先填写模型名称（Model）");
-      return;
-    }
+  const runTest = async (id: string) => {
     setTesting(true);
     try {
       const res = await sauApi.testAIProvider({
-        provider_id: providerId,
-        base_url: baseUrl.trim(),
-        model: model.trim(),
-        api_key: apiKey.trim() || undefined,
+        provider_id: id,
+        base_url: baseUrl.trim() || DEEPSEEK_PRESET.baseUrl,
+        model: model.trim() || DEEPSEEK_PRESET.model,
       });
       setTestResult({ ok: res.ok, message: res.message });
     } catch (err) {
@@ -167,15 +155,20 @@ export function AiProviderConfigCard({
     }
   };
 
-  const handleSave = async () => {
+  const handleSave = async (nextEnabled = true) => {
     setError(null);
+    setTestResult(null);
+    if (!apiKey.trim() && !savedTarget?.has_api_key) {
+      setError("请先粘贴密钥");
+      return;
+    }
     if (selectedPreset === "custom") {
       if (!baseUrl.trim()) {
-        setError("请填写自定义协议的 Base URL");
+        setError("请填写服务地址");
         return;
       }
       if (!model.trim()) {
-        setError("请填写自定义协议的模型名称（Model）");
+        setError("请填写模型名称");
         return;
       }
     }
@@ -189,12 +182,14 @@ export function AiProviderConfigCard({
         base_url: baseUrl.trim() || DEEPSEEK_PRESET.baseUrl,
         model: model.trim() || DEEPSEEK_PRESET.model,
         api_key: apiKey.trim() ? apiKey.trim() : undefined,
-        enabled,
+        enabled: nextEnabled,
       });
       setProviderId(saved.id);
+      setEnabled(nextEnabled);
       setApiKey("");
       onSaved();
-      onNotice?.("已保存 AI 模型配置（API Key 仅以 0600 权限加密存储于本机）");
+      onNotice?.(nextEnabled ? "已保存" : "已关闭 AI 写文案");
+      if (nextEnabled) await runTest(saved.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -219,7 +214,7 @@ export function AiProviderConfigCard({
       setApiKey("");
       setTestResult(null);
       onSaved();
-      onNotice?.("已清除已保存的 API Key，智能优化将自动回退到本地规则引擎");
+      onNotice?.("已清除密钥，之后按固定规则整理文案");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -229,83 +224,67 @@ export function AiProviderConfigCard({
 
   const body = (
     <div className="space-y-4">
-      <div className="space-y-1.5">
-        <div className="text-xs font-medium text-muted-foreground">快速预设（OpenAI 兼容协议）</div>
-        <div className="flex flex-wrap gap-1.5">
-          {PROVIDER_PRESETS.map((preset) => {
-            const active = selectedPreset === preset.key;
-            return (
-              <button
-                key={preset.key}
-                type="button"
-                aria-pressed={active}
-                title={preset.hint}
-                onClick={() => applyPreset(preset)}
-                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-                  active
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border bg-card text-foreground hover:border-foreground/30"
-                }`}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
-        </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="font-medium">服务</span>
+        {PROVIDER_PRESETS.map((preset) => {
+          const active = selectedPreset === preset.key;
+          return (
+            <button
+              key={preset.key}
+              type="button"
+              aria-pressed={active}
+              onClick={() => applyPreset(preset)}
+              className={`rounded-lg border px-2.5 py-1 font-medium transition-colors ${
+                active
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-card text-foreground hover:border-foreground/30"
+              }`}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="space-y-1">
-          <label htmlFor="ai-cfg-name" className="text-xs font-medium">
-            配置名称
-          </label>
-          <Input
-            id="ai-cfg-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={selectedPreset === "custom" ? "例如：自定义 OpenAI 模型" : "例如：DeepSeek"}
-            className="h-9 text-xs"
-          />
+      {selectedPreset === "custom" && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor="ai-cfg-baseurl" className="text-xs font-medium">
+              服务地址（Base URL）
+            </label>
+            <Input
+              id="ai-cfg-baseurl"
+              value={baseUrl}
+              onChange={(e) => {
+                setBaseUrl(e.target.value);
+                setTestResult(null);
+                setError(null);
+              }}
+              placeholder="https://your-endpoint.example.com/v1"
+              className="h-9 font-mono text-xs"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="ai-cfg-model" className="text-xs font-medium">
+              模型名称（Model）
+            </label>
+            <Input
+              id="ai-cfg-model"
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              className="h-9 font-mono text-xs"
+            />
+          </div>
+          <p className="text-[11px] text-muted-foreground sm:col-span-2">
+            支持 OpenAI 格式的服务都能用，这两项在服务商的说明里可以找到。
+          </p>
         </div>
-        <div className="space-y-1">
-          <label htmlFor="ai-cfg-model" className="text-xs font-medium">
-            模型名称（Model）
-          </label>
-          <Input
-            id="ai-cfg-model"
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            placeholder={selectedPreset === "custom" ? "输入模型名称（Model）" : "deepseek-chat"}
-            className="h-9 font-mono text-xs"
-          />
-        </div>
-      </div>
-
-      <div className="space-y-1">
-        <label htmlFor="ai-cfg-baseurl" className="text-xs font-medium">
-          Base URL（自动兼容填写域名、`/v1` 或完整 `/chat/completions`）
-        </label>
-        <Input
-          id="ai-cfg-baseurl"
-          value={baseUrl}
-          onChange={(e) => {
-            const next = e.target.value;
-            setBaseUrl(next);
-            setSelectedPreset(inferPresetKey(next));
-            setTestResult(null);
-            setError(null);
-          }}
-          placeholder={
-            selectedPreset === "custom" ? "https://your-endpoint.example.com/v1" : "https://api.deepseek.com/v1"
-          }
-          className="h-9 font-mono text-xs"
-        />
-      </div>
+      )}
 
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label htmlFor="ai-cfg-apikey" className="text-xs font-medium">
-            API Key（仅保存在本机 `ai_secrets.json`，权限 0600）
+            密钥（API Key）
           </label>
           {savedTarget?.has_api_key && (
             <div className="flex items-center gap-1.5">
@@ -335,31 +314,46 @@ export function AiProviderConfigCard({
             }}
             placeholder={
               savedTarget?.has_api_key
-                ? "留空则保留已保存的 API Key，输入新值即可替换"
-                : "sk-..."
+                ? "要换新的密钥，粘贴到这里"
+                : "粘贴到这里"
             }
             className="h-9 pr-9 font-mono text-xs"
           />
           <button
             type="button"
             onClick={() => setShowKey((v) => !v)}
-            aria-label={showKey ? "隐藏 API Key" : "显示 API Key"}
+            aria-label={showKey ? "隐藏密钥" : "显示密钥"}
             className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
           >
             {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
           </button>
         </div>
+        <p className="text-[11px] text-muted-foreground">
+          密钥只存在这台电脑上。
+          {selectedPreset === "deepseek" && (
+            <a
+              href="https://platform.deepseek.com/api_keys"
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              怎么拿到密钥？
+            </a>
+          )}
+        </p>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface-subtle/60 px-3 py-2">
-        <div>
-          <div className="text-xs font-medium">启用 AI 智能优化</div>
-          <div className="text-[11px] text-muted-foreground">
-            未启用或未填 Key 时，点击「一键智能优化」仍可免费使用本地规则引擎自动精简合规
-          </div>
+      {savedTarget?.has_api_key && (
+        <div className="flex items-center justify-between gap-3 text-xs">
+          <span>用 AI 写文案</span>
+          <Switch
+            aria-label="用 AI 写文案"
+            checked={enabled}
+            disabled={saving || testing}
+            onCheckedChange={(checked) => void handleSave(checked)}
+          />
         </div>
-        <Switch aria-label="启用 AI 智能优化" checked={enabled} onCheckedChange={setEnabled} />
-      </div>
+      )}
 
       {testResult && (
         <div
@@ -385,19 +379,9 @@ export function AiProviderConfigCard({
       )}
 
       <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={testing || saving}
-          onClick={() => void handleTest()}
-        >
-          {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wifi className="h-3.5 w-3.5" />}
-          测试连接
-        </Button>
         <Button type="button" size="sm" disabled={saving || testing} onClick={() => void handleSave()}>
-          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-          保存配置
+          {saving || testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+          {testing ? "正在测试" : "保存并测试"}
         </Button>
       </div>
     </div>
@@ -411,14 +395,14 @@ export function AiProviderConfigCard({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-sm">
             <Sparkles className="h-4 w-4 text-[var(--brand)]" />
-            AI 智能精简与文案优化（OpenAI 协议）
+            AI 写文案
           </CardTitle>
           <Badge variant={savedTarget?.has_api_key && savedTarget.enabled ? "success" : "secondary"}>
-            {savedTarget?.has_api_key && savedTarget.enabled ? "已就绪 · AI 双轨" : "未配 Key · 规则模式"}
+            {savedTarget?.has_api_key && savedTarget.enabled ? "已开启" : "没有开启"}
           </Badge>
         </div>
         <CardDescription className="text-xs">
-          默认适配 DeepSeek，也支持任意 OpenAI 兼容的 Base URL 与 API Key，用于新建投稿的一键标题精简、视频号短标题生成与平台文案适配。
+          投稿时帮你按各平台的要求改标题和简介。不开启也能用，会按固定规则整理。
         </CardDescription>
       </CardHeader>
       <CardContent>{body}</CardContent>

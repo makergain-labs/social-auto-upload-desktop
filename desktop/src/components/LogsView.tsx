@@ -6,18 +6,18 @@ import {
   CalendarClock,
   ChevronLeft,
   ChevronRight,
-  Clock,
   FileText,
   Film,
   Headphones,
   Images,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
 import { CalendarView } from "@/components/CalendarView";
-import { AccountIdentity, PlatformIcon } from "@/components/PlatformIcon";
+import { PlatformIcon } from "@/components/PlatformIcon";
 import { AdaptivePlatformStrip } from "@/components/tasks/AdaptivePlatformStrip";
 import {
   BatchDetailDrawer,
@@ -37,6 +37,7 @@ import {
   isJobAttentionDismissed,
   isJobDismissibleAttention,
   isJobDryRun,
+  describeAttention,
   summarizeBatch,
   type BatchSummary,
   type DateBucket,
@@ -68,7 +69,6 @@ import {
 
 const TASKS_VIEW_MODE_STORAGE_KEY = "sau.tasksViewMode";
 
-type LiveFilterKey = "running" | "queued" | "waiting_human" | "unknown" | "failed" | null;
 
 function contentIcon(ct: ContentType) {
   if (ct === "image_note") return Images;
@@ -135,14 +135,14 @@ function describeBatchPublishMode(s: BatchSummary): {
       if (s.scheduleStrategyKind === "platform") {
         return {
           label: "混合 · 平台定时",
-          title: "批次含多种发布方式（定时部分为平台定时）",
+          title: "含多种发布方式（定时部分为平台定时）",
           tone: "platform",
         };
       }
       if (s.scheduleStrategyKind === "local") {
         return {
           label: "混合 · 本机定时",
-          title: "批次含多种发布方式（定时部分为本机定时）",
+          title: "含多种发布方式（定时部分为本机定时）",
           tone: "local",
         };
       }
@@ -203,7 +203,7 @@ export function LogsView({
   const [taskPhase, setTaskPhase] = useState<"all" | "active" | "attention" | "finished">(
     initialOnlyAttention ? "attention" : "all",
   );
-  const [liveFilter, setLiveFilter] = useState<LiveFilterKey>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [platformFilter, setPlatformFilter] = useState<string>("all");
   const [groupFilter, setGroupFilter] = useState<string>("all");
@@ -230,8 +230,6 @@ export function LogsView({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletePermanent, setDeletePermanent] = useState(false);
   const [resolveTarget, setResolveTarget] = useState<PublishJob | null>(null);
-  const [resolveUrl, setResolveUrl] = useState("");
-  const [resolveNote, setResolveNote] = useState("");
   const [markDraftTarget, setMarkDraftTarget] = useState<PublishJob | null>(null);
   const [markDraftUrl, setMarkDraftUrl] = useState("");
 
@@ -243,7 +241,6 @@ export function LogsView({
     title: string;
   } | null>(null);
   const [showCleanupDialog, setShowCleanupDialog] = useState(false);
-  const [showCleanup7DaysConfirm, setShowCleanup7DaysConfirm] = useState(false);
   const [cleanupBusy, setCleanupBusy] = useState(false);
   const [deleteTargetBatch, setDeleteTargetBatch] = useState<PublishBatch | null>(null);
   const [confirmBulkDeleteIds, setConfirmBulkDeleteIds] = useState<string[] | null>(null);
@@ -254,11 +251,6 @@ export function LogsView({
     info: MediaFileInfo;
     title: string;
   } | null>(null);
-
-  const accountById = useMemo(
-    () => Object.fromEntries(accounts.map((a) => [a.id, a])),
-    [accounts],
-  );
 
   const accountNameMap = useMemo(() => {
     const m: Record<string, string> = {};
@@ -286,7 +278,6 @@ export function LogsView({
     return m;
   }, [accounts]);
 
-  const realCount = useMemo(() => batches.filter((b) => !isBatchDryRun(b)).length, [batches]);
   const dryCount = useMemo(() => batches.filter((b) => isBatchDryRun(b)).length, [batches]);
 
   const summaryMap = useMemo(() => {
@@ -365,12 +356,6 @@ export function LogsView({
     return scopedBatches.filter((b) => {
       const s = summaryMap.get(b.id)!;
 
-      if (liveFilter === "running" && s.running === 0) return false;
-      if (liveFilter === "queued" && s.queued === 0) return false;
-      if (liveFilter === "waiting_human" && (s.isDry || s.waitingHuman === 0)) return false;
-      if (liveFilter === "unknown" && (s.isDry || s.unknown === 0)) return false;
-      if (liveFilter === "failed" && (s.isDry || s.failed === 0)) return false;
-
       if (taskPhase === "active" && !s.isActive) return false;
       if (taskPhase === "attention" && !s.isAttention) return false;
       if (taskPhase === "finished" && !s.isFinished) return false;
@@ -416,7 +401,6 @@ export function LogsView({
     accountGroupIdsMap,
     accountNameMap,
     groupFilter,
-    liveFilter,
     modeFilter,
     platformFilter,
     scopedBatches,
@@ -425,11 +409,6 @@ export function LogsView({
     taskPhase,
     typeFilter,
   ]);
-
-  const totalFilteredJobs = useMemo(
-    () => filteredBatches.reduce((sum, b) => sum + b.jobs.length, 0),
-    [filteredBatches],
-  );
 
   const totalPages = Math.max(1, Math.ceil(filteredBatches.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -462,7 +441,10 @@ export function LogsView({
     groupFilter !== "all" ||
     typeFilter !== "all" ||
     modeFilter !== "all" ||
-    liveFilter !== null;
+    recordScope !== "all";
+  const activeFilterCount = [platformFilter, groupFilter, typeFilter, modeFilter, recordScope].filter(
+    (v) => v !== "all",
+  ).length;
 
   const clearAllFilters = () => {
     setSearch("");
@@ -470,14 +452,14 @@ export function LogsView({
     setGroupFilter("all");
     setTypeFilter("all");
     setModeFilter("all");
-    setLiveFilter(null);
+    setRecordScope("all");
     setTaskPhase("all");
     setPage(1);
   };
 
   useEffect(() => {
     setPage(1);
-  }, [recordScope, taskPhase, liveFilter, search, platformFilter, groupFilter, typeFilter, modeFilter, pageSize]);
+  }, [recordScope, taskPhase, search, platformFilter, groupFilter, typeFilter, modeFilter, pageSize]);
 
   useEffect(() => {
     try {
@@ -755,11 +737,10 @@ export function LogsView({
       if (res.skipped_active > 0) extra.push(`保留进行中/定时 ${res.skipped_active} 条`);
       if (res.skipped_unknown > 0) extra.push(`保留待核对 ${res.skipped_unknown} 条`);
       setNotice(
-        `已清理 ${res.deleted_batches} 条历史任务（${res.deleted_jobs} 个子任务）` +
+        `已清理 ${res.deleted_batches} 条历史任务（${res.deleted_jobs} 个账号）` +
           (extra.length > 0 ? `；${extra.join("，")}` : ""),
       );
       setShowCleanupDialog(false);
-      setShowCleanup7DaysConfirm(false);
       onRefresh?.();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err));
@@ -878,7 +859,7 @@ export function LogsView({
         }
       }
       setNotice(
-        `已批量重新入队 ${ok} 个失败子任务` +
+        `已重新发 ${ok} 个失败的账号` +
           (fail > 0 ? `，${fail} 个未能重试` : "") +
           (selectionStats.skippedProtectedJobs > 0
             ? `（已自动跳过 ${selectionStats.skippedProtectedJobs} 个待核对/待验证/运行中任务）`
@@ -912,7 +893,7 @@ export function LogsView({
         `已删除 ${deleted} 条任务记录` +
           (failed > 0 ? `，${failed} 条删除失败` : "") +
           (selectionStats.skippedActiveBatches > 0
-            ? `；自动保留 ${selectionStats.skippedActiveBatches} 条进行中/定时批次`
+            ? `；自动保留 ${selectionStats.skippedActiveBatches} 条进行中/定时任务`
             : ""),
       );
       onRefresh?.();
@@ -988,23 +969,35 @@ export function LogsView({
     }
   };
 
+  const handleConfirmResult = async (job: PublishJob, published: boolean) => {
+    setActionBusy(true);
+    try {
+      if (published) {
+        await sauApi.resolveUnknown(job.id, { resolution: "success", note: "已确认发布成功" });
+        setNotice("记下了，这条已经发出去了");
+      } else {
+        await sauApi.resolveUnknown(job.id, { resolution: "failed", note: "已确认未发布" });
+        await sauApi.retryJob(job.id);
+        setNotice("正在重新发");
+      }
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setResolveTarget(null);
+      setActionBusy(false);
+      onRefresh?.();
+    }
+  };
+
   const anyDialogOpen =
     resolveTarget !== null ||
     markDraftTarget !== null ||
     deleteDialogOpen ||
     showCleanupDialog ||
-    showCleanup7DaysConfirm ||
     deleteTargetBatch !== null ||
     confirmBulkDeleteIds !== null ||
     confirmDismissAllOpen ||
     pendingRelinkConfirm !== null;
-
-  const hasAnyLiveItem =
-    liveCounts.running > 0 ||
-    liveCounts.queued > 0 ||
-    liveCounts.waitingHuman > 0 ||
-    liveCounts.unknown > 0 ||
-    liveCounts.failed > 0;
 
   return (
     <div className="space-y-4">
@@ -1025,33 +1018,10 @@ export function LogsView({
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">任务中心</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            实时查看投稿进度、处理待确认与异常任务，并按日期快速管理历史记录。
+            看每条投稿发到哪一步了，有没有要你处理的。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {viewMode === "list" && dryCount > 0 && (
-            <TabsBar
-              layoutId="logs-scope-tab"
-              value={recordScope}
-              onChange={(v) => setRecordScope(v as "real" | "dry_run" | "all")}
-              options={[
-                { value: "all", label: "全部", count: batches.length },
-                { value: "real", label: "正式投稿", count: realCount },
-                { value: "dry_run", label: "演练", count: dryCount },
-              ]}
-            />
-          )}
-          {viewMode === "list" && cleanupStats.oldFinishedCount > 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="border-amber-300/80 text-amber-800 hover:bg-amber-50 dark:border-amber-800/80 dark:text-amber-300 dark:hover:bg-amber-950/40"
-              onClick={() => setShowCleanup7DaysConfirm(true)}
-            >
-              <Clock className="h-3.5 w-3.5" />
-              清理 7 天前 ({cleanupStats.oldFinishedCount})
-            </Button>
-          )}
           {viewMode === "list" && batches.length > 0 && (
             <Button variant="outline" size="sm" onClick={() => setShowCleanupDialog(true)}>
               <Trash2 className="h-3.5 w-3.5" />
@@ -1113,88 +1083,6 @@ export function LogsView({
             )}
           </AnimatePresence>
 
-          {/* Top Single-Row Live Status Strip */}
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5">
-            <span className="mr-1 text-xs font-medium text-muted-foreground">实时概况</span>
-            {hasAnyLiveItem ? (
-              <>
-                {(
-                  [
-                    {
-                      key: "running" as const,
-                      label: `${liveCounts.running} 执行中`,
-                      count: liveCounts.running,
-                      dot: "bg-sky-500 animate-pulse",
-                      tone: "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/60 dark:text-sky-300",
-                    },
-                    {
-                      key: "queued" as const,
-                      label: `${liveCounts.queued} 待定时/排队`,
-                      count: liveCounts.queued,
-                      dot: "bg-zinc-400",
-                      tone: "border-border bg-surface-subtle text-muted-foreground",
-                    },
-                    {
-                      key: "waiting_human" as const,
-                      label: `${liveCounts.waitingHuman} 待扫码`,
-                      count: liveCounts.waitingHuman,
-                      dot: "bg-amber-500",
-                      tone: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-300",
-                    },
-                    {
-                      key: "unknown" as const,
-                      label: `${liveCounts.unknown} 待核对`,
-                      count: liveCounts.unknown,
-                      dot: "bg-amber-500",
-                      tone: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-300",
-                    },
-                    {
-                      key: "failed" as const,
-                      label: `${liveCounts.failed} 失败`,
-                      count: liveCounts.failed,
-                      dot: "bg-rose-500",
-                      tone: "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-300",
-                    },
-                  ]
-                )
-                  .filter((p) => p.count > 0 || liveFilter === p.key)
-                  .map((pill) => {
-                    const active = liveFilter === pill.key;
-                    return (
-                      <button
-                        key={pill.key}
-                        type="button"
-                        onClick={() => setLiveFilter((curr) => (curr === pill.key ? null : pill.key))}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums transition-[opacity,box-shadow,transform] duration-150 ease-[var(--ease-apple)] active:scale-[0.97] ${pill.tone} ${
-                          active ? "ring-2 ring-ring" : "hover:opacity-90"
-                        }`}
-                      >
-                        <span className={`h-1.5 w-1.5 rounded-full ${pill.dot}`} />
-                        {pill.label}
-                      </button>
-                    );
-                  })}
-              </>
-            ) : (
-              <span className="text-xs text-muted-foreground">当前无进行中或待处理任务</span>
-            )}
-            <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-              {liveFilter ? (
-                <button
-                  type="button"
-                  onClick={() => setLiveFilter(null)}
-                  className="text-xs font-medium text-foreground underline underline-offset-2"
-                >
-                  清除状态筛选
-                </button>
-              ) : (
-                <span className="hidden tabular-nums sm:inline">
-                  共 {scopedBatches.length} 批次 · {scopedBatches.reduce((a, b) => a + b.jobs.length, 0)} 个子任务
-                </span>
-              )}
-            </div>
-          </div>
-
           {/* Phase Tabs */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border">
             <div className="flex items-center gap-1 overflow-x-auto whitespace-nowrap">
@@ -1202,8 +1090,8 @@ export function LogsView({
                 [
                   { value: "all", label: "全部", count: scopedBatches.length },
                   { value: "active", label: "进行中", count: liveCounts.activeBatches },
-                  { value: "attention", label: "待处理", count: liveCounts.attentionJobs },
-                  { value: "finished", label: "已结束", count: liveCounts.finishedBatches },
+                  { value: "attention", label: "等你处理", count: liveCounts.attentionJobs },
+                  { value: "finished", label: "已完成", count: liveCounts.finishedBatches },
                 ] as const
               ).map((phase) => {
                 const active = taskPhase === phase.value;
@@ -1250,12 +1138,9 @@ export function LogsView({
                   className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
                 >
                   <BellOff className="h-3.5 w-3.5" />
-                  忽略全部异常 ({liveCounts.dismissibleAttentionJobs})
+                  全部不再提醒 ({liveCounts.dismissibleAttentionJobs})
                 </Button>
               )}
-              <span className="hidden text-[11px] text-muted-foreground md:inline">
-                同一批次可能同时命中「进行中」与「待处理」；列表按创建时间稳定倒序，不自动跳行
-              </span>
             </div>
           </div>
 
@@ -1266,10 +1151,22 @@ export function LogsView({
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="搜索标题、账号名、平台或批次 ID"
+                placeholder="搜索标题或账号"
                 className="h-8 pl-8 text-xs"
               />
             </div>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen((v) => !v)}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              筛选{activeFilterCount > 0 ? ` ${activeFilterCount}` : ""}
+            </Button>
+          </div>
+          {filtersOpen && (
+            <div className="flex flex-wrap items-center gap-2">
             <Select
               size="sm"
               aria-label="按平台筛选"
@@ -1304,7 +1201,7 @@ export function LogsView({
               onChange={setTypeFilter}
               className="min-w-[104px]"
               options={[
-                { value: "all", label: "全部形态" },
+                { value: "all", label: "全部类型" },
                 { value: "video", label: CONTENT_TYPE_LABELS.video },
                 { value: "image_note", label: CONTENT_TYPE_LABELS.image_note },
                 { value: "article", label: CONTENT_TYPE_LABELS.article },
@@ -1318,7 +1215,7 @@ export function LogsView({
               onChange={setModeFilter}
               className="min-w-[104px]"
               options={[
-                { value: "all", label: "全部方式" },
+                { value: "all", label: "全部发布方式" },
                 { value: "automatic", label: "立即发布" },
                 { value: "scheduled", label: "全部定时" },
                 { value: "scheduled_platform", label: "平台定时" },
@@ -1326,7 +1223,22 @@ export function LogsView({
                 { value: "draft", label: "平台草稿" },
               ]}
             />
-          </div>
+            {dryCount > 0 && (
+              <Select
+                size="sm"
+                aria-label="按正式或演练筛选"
+                value={recordScope}
+                onChange={(v) => setRecordScope(v as "real" | "dry_run" | "all")}
+                className="min-w-[116px]"
+                options={[
+                  { value: "all", label: "正式和演练" },
+                  { value: "real", label: "只看正式投稿" },
+                  { value: "dry_run", label: "只看演练" },
+                ]}
+              />
+            )}
+            </div>
+          )}
 
           {/* Active filter chips */}
           {hasExtraFilters && (
@@ -1358,7 +1270,17 @@ export function LogsView({
                   onClick={() => setTypeFilter("all")}
                   className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-foreground hover:bg-muted"
                 >
-                  <span>形态：{CONTENT_TYPE_LABELS[typeFilter as ContentType] ?? typeFilter}</span>
+                  <span>类型：{CONTENT_TYPE_LABELS[typeFilter as ContentType] ?? typeFilter}</span>
+                  <X className="h-3 w-3 text-muted-foreground" />
+                </button>
+              )}
+              {recordScope !== "all" && (
+                <button
+                  type="button"
+                  onClick={() => setRecordScope("all")}
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-foreground hover:bg-muted"
+                >
+                  <span>{recordScope === "real" ? "只看正式投稿" : "只看演练"}</span>
                   <X className="h-3 w-3 text-muted-foreground" />
                 </button>
               )}
@@ -1398,17 +1320,17 @@ export function LogsView({
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-card px-4 py-2.5 text-xs shadow-2xs">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold text-foreground">
-                  已选 {selectionStats.selectedCount} 个批次
+                  已选 {selectionStats.selectedCount} 条
                   {platformFilter !== "all"
-                    ? `（补投仅限 ${PLATFORM_LABELS[platformFilter] ?? platformFilter}）`
+                    ? `（只重新发 ${PLATFORM_LABELS[platformFilter] ?? platformFilter}）`
                     : ""}
                 </span>
                 <span className="text-muted-foreground tabular-nums">
-                  可删 {selectionStats.deletableBatchIds.length} 批
+                  可删 {selectionStats.deletableBatchIds.length} 条
                   {selectionStats.skippedActiveBatches > 0
                     ? `（跳过 ${selectionStats.skippedActiveBatches} 个进行中）`
                     : ""}
-                  {" · "}可补投失败 {selectionStats.retryableFailedJobs.length} 项
+                  {" · "}可重新发 {selectionStats.retryableFailedJobs.length} 项
                   {selectionStats.skippedProtectedJobs > 0
                     ? `（自动跳过 ${selectionStats.skippedProtectedJobs} 个待核对/待验证/运行中）`
                     : ""}
@@ -1422,7 +1344,7 @@ export function LogsView({
                   onClick={() => void handleBulkRetryFailed()}
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
-                  批量补投失败 ({selectionStats.retryableFailedJobs.length})
+                  失败的都重新发 ({selectionStats.retryableFailedJobs.length})
                 </Button>
                 {selectionStats.dismissibleAttentionJobCount > 0 && (
                   <Button
@@ -1466,7 +1388,7 @@ export function LogsView({
                         type="checkbox"
                         checked={allPagedSelected}
                         onChange={toggleSelectAllPaged}
-                        aria-label="全选当前页批次"
+                        aria-label="全选当前页"
                         className="h-3.5 w-3.5 cursor-pointer rounded border-input accent-primary"
                       />
                     </th>
@@ -1475,11 +1397,11 @@ export function LogsView({
                       className="w-[32%] min-w-[260px] px-3 py-2.5 font-medium"
                       title="绿：成功 · 红：失败 · 橘黄：未知/待确认 · 蓝：执行中 · 灰：未开始 · 紫：草稿"
                     >
-                      分发范围
+                      发到哪里
                     </th>
                     <th className="w-[116px] px-3 py-2.5 font-medium">发布方式</th>
-                    <th className="w-[196px] px-3 py-2.5 font-medium">执行结果</th>
-                    <th className="w-[92px] px-3 py-2.5 font-medium">创建时间</th>
+                    <th className="w-[196px] px-3 py-2.5 font-medium">结果</th>
+                    <th className="w-[92px] whitespace-nowrap px-3 py-2.5 font-medium">创建时间</th>
                     <th className="w-[96px] px-3 py-2.5 text-right font-medium">操作</th>
                   </tr>
                 </thead>
@@ -1498,7 +1420,7 @@ export function LogsView({
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-semibold text-foreground">{label}</span>
                               <span className="text-[11px] tabular-nums text-muted-foreground">
-                                {items.length} 个批次
+                                {items.length} 条
                               </span>
                             </div>
                           </td>
@@ -1651,7 +1573,7 @@ export function LogsView({
                                           : "演练完成"}
                                     </Badge>
                                     <div className="text-[11px] tabular-nums text-muted-foreground">
-                                      {s.ok}/{s.total} 账号检查
+                                      {s.ok}/{s.total} 个账号没问题
                                     </div>
                                   </div>
                                 ) : s.running > 0 ? (
@@ -1668,7 +1590,7 @@ export function LogsView({
                                               : "text-rose-600 dark:text-rose-400"
                                           }`}
                                         >
-                                          · {s.attention} 待处理
+                                          · {describeAttention(batch)}
                                         </span>
                                       ) : (
                                         <span className="text-[11px] tabular-nums text-muted-foreground">
@@ -1704,24 +1626,18 @@ export function LogsView({
                                         }
                                         className="tabular-nums"
                                       >
-                                        {s.attention} 待处理
+                                        {describeAttention(batch)}
                                       </Badge>
                                     </div>
-                                    <div className="text-[11px] tabular-nums text-muted-foreground">
-                                      {[
-                                        s.ok > 0 ? `${s.ok}/${s.total} 成功` : "",
-                                        s.waitingHuman > 0 ? `${s.waitingHuman} 扫码` : "",
-                                        s.unknown > 0 ? `${s.unknown} 核对` : "",
-                                        s.failed > 0 ? `${s.failed} 失败` : "",
-                                        s.unconfirmed > 0 ? `${s.unconfirmed} 待确认` : "",
-                                      ]
-                                        .filter(Boolean)
-                                        .join(" · ")}
-                                    </div>
+                                    {s.ok > 0 && (
+                                      <div className="text-[11px] tabular-nums text-muted-foreground">
+                                        其他 {s.ok} 个已发好
+                                      </div>
+                                    )}
                                   </div>
                                 ) : s.draftSaved > 0 && s.draftSaved === s.total ? (
                                   <Badge variant="secondary" className="tabular-nums">
-                                    等你确认 {s.total}/{s.total}
+                                    {s.total === 1 ? "等你发布" : `${s.total} 个等你发布`}
                                   </Badge>
                                 ) : s.queued > 0 ? (
                                   <div className="space-y-0.5">
@@ -1729,12 +1645,12 @@ export function LogsView({
                                       {s.paused === s.queued
                                         ? "已暂停"
                                         : s.scheduledQueued > 0
-                                          ? "待定时执行"
+                                          ? "等时间到"
                                           : "排队中"}
                                     </Badge>
                                     <div className="text-[11px] tabular-nums text-muted-foreground">
-                                      {s.ok > 0 ? `${s.ok}/${s.total} 完成 · ` : ""}
-                                      {s.queued} 待执行
+                                      {s.ok > 0 ? `已发好 ${s.ok} 个，` : ""}
+                                      还有 {s.queued} 个没发
                                     </div>
                                   </div>
                                 ) : s.cancelled === s.total && s.total > 0 ? (
@@ -1746,10 +1662,18 @@ export function LogsView({
                                 ) : s.ok > 0 && s.ok === s.total ? (
                                   <div className="space-y-0.5">
                                     <div className="flex items-center gap-1.5 text-xs font-medium tabular-nums text-emerald-700 dark:text-emerald-400">
-                                      <span>{s.scheduledDone === s.total ? "已定时" : "全部成功"}</span>
-                                      <span className="font-normal text-muted-foreground">
-                                        {s.ok}/{s.total}
-                                      </span>
+                                      {s.total === 1
+                                        ? s.scheduledDone === 1
+                                          ? "已定时"
+                                          : "发好了"
+                                        : `${s.total} 个账号都${s.scheduledDone === s.total ? "定时好了" : "发好了"}`}
+                                    </div>
+                                  </div>
+                                ) : s.draftSaved > 0 && s.ok + s.draftSaved === s.total ? (
+                                  <div className="space-y-0.5">
+                                    <Badge variant="secondary">{s.draftSaved} 个等你发布</Badge>
+                                    <div className="text-[11px] tabular-nums text-muted-foreground">
+                                      其他 {s.ok} 个已发好
                                     </div>
                                   </div>
                                 ) : s.dismissed > 0 ? (
@@ -1770,7 +1694,7 @@ export function LogsView({
 
                               {/* Created Time */}
                               <td
-                                className="px-3 py-3 align-middle tabular-nums text-muted-foreground"
+                                className="whitespace-nowrap px-3 py-3 align-middle tabular-nums text-muted-foreground"
                                 title={formatBeijingTime(batch.created_at)}
                               >
                                 {formatCompactBeijingTime(batch.created_at, bucket)}
@@ -1818,7 +1742,7 @@ export function LogsView({
             {/* Pagination Footer */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface-subtle/40 px-4 py-2.5 text-xs text-muted-foreground">
               <span className="tabular-nums">
-                共 {filteredBatches.length} 个批次 · {totalFilteredJobs} 个子任务
+                共 {filteredBatches.length} 条
               </span>
               {(filteredBatches.length > 20 || totalPages > 1) && (
                 <div className="flex flex-wrap items-center gap-2 tabular-nums">
@@ -1906,7 +1830,7 @@ export function LogsView({
                 .map((s) => String((s as { reason?: unknown })?.reason ?? ""))
                 .find((r) => Boolean(r));
               if (res.retried_job_ids.length === 0) {
-                setNotice(`未提交补投：${skipReason || "当前没有符合条件的失败任务"}`);
+                setNotice(`没有重新发：${skipReason || "当前没有符合条件的失败任务"}`);
               } else {
                 setNotice(
                   res.skipped.length > 0
@@ -1978,11 +1902,8 @@ export function LogsView({
           })();
         }}
         onOpenAccountBackend={(job, url) => void handleOpenAccountBackend(job, url)}
-        onOpenResolve={(job) => {
-          setResolveUrl("");
-          setResolveNote("");
-          setResolveTarget(job);
-        }}
+        onConfirmPublished={(job) => void handleConfirmResult(job, true)}
+        onConfirmNotPublished={setResolveTarget}
         onPauseJob={(job) => {
           void (async () => {
             setActionBusy(true);
@@ -2048,7 +1969,7 @@ export function LogsView({
             setActionBusy(true);
             try {
               await sauApi.dismissJobAttention(job.id);
-              setNotice("已忽略该任务的异常提醒，可在批次详情中随时恢复提醒");
+              setNotice("已忽略该任务的异常提醒，可在任务详情里随时恢复提醒");
               onRefresh?.();
             } catch (err) {
               setNotice(err instanceof Error ? err.message : String(err));
@@ -2077,7 +1998,7 @@ export function LogsView({
             try {
               const res = await sauApi.bulkDismissJobAttention({ batch_ids: [batch.id] });
               setNotice(
-                `已忽略该批次的 ${res.dismissed_job_ids.length} 个异常提醒` +
+                `已忽略这条任务的 ${res.dismissed_job_ids.length} 个异常提醒` +
                   (res.skipped_waiting_human > 0
                     ? `（已保留 ${res.skipped_waiting_human} 个待扫码验证任务）`
                     : ""),
@@ -2092,143 +2013,27 @@ export function LogsView({
         }}
       />
 
-      {/* Resolve unknown dialog */}
+      {/* Posting twice cannot be undone, so ask once more before a repost */}
       <Dialog
         open={resolveTarget !== null}
         onClose={() => {
-          setResolveTarget(null);
-          setResolveUrl("");
-          setResolveNote("");
+          if (!actionBusy) setResolveTarget(null);
         }}
-        title="核对发布结果"
-        description="平台可能已收到该稿件。请先打开平台创作者后台确认作品是否已出现，再选择对应结果。"
+        title="平台上真的没有这条吗？"
+        description={`请先在${
+          resolveTarget ? (PLATFORM_LABELS[resolveTarget.platform] ?? "平台") : "平台"
+        }的作品列表里确认，审核中的也算。如果其实已经发出去了，再发会重复。`}
       >
-        <div className="space-y-3">
-          {resolveTarget && (
-            <div className="space-y-2 rounded-lg border border-border bg-surface-subtle/60 px-3 py-2.5 text-xs">
-              <div className="font-medium text-foreground">
-                {String(resolveTarget.payload?.title || drawerBatch?.title_hint || "未命名稿件")}
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <AccountIdentity
-                  account={accountById[resolveTarget.account_id]}
-                  accountId={resolveTarget.account_id}
-                  platform={resolveTarget.platform}
-                  displayName={accountNameMap[resolveTarget.account_id] ?? resolveTarget.account_id}
-                  size="sm"
-                />
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                  <span className="tabular-nums">尝试于 {formatBeijingTime(resolveTarget.updated_at)}</span>
-                  {resolveTarget.clicked_publish && (
-                    <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
-                      已触发发布动作
-                    </Badge>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-          <div>
-            <label className="mb-1 block text-xs font-medium">作品链接（可选）</label>
-            <Input
-              value={resolveUrl}
-              onChange={(e) => setResolveUrl(e.target.value)}
-              placeholder="https://..."
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium">备注（可选）</label>
-            <Input
-              value={resolveNote}
-              onChange={(e) => setResolveNote(e.target.value)}
-              placeholder="已在后台查看作品列表..."
-            />
-          </div>
-          <div className="flex flex-wrap justify-end gap-2 pt-1">
-            {resolveTarget && isJobDismissibleAttention(resolveTarget) && (
-              <Button
-                variant="ghost"
-                disabled={actionBusy}
-                className="mr-auto text-muted-foreground hover:text-foreground"
-                onClick={async () => {
-                  const target = resolveTarget;
-                  setActionBusy(true);
-                  try {
-                    await sauApi.dismissJobAttention(target.id, resolveNote);
-                    setResolveTarget(null);
-                    setResolveUrl("");
-                    setResolveNote("");
-                    setNotice("已忽略该任务的异常提醒，可在批次详情中随时恢复提醒");
-                    onRefresh?.();
-                  } catch (err) {
-                    setNotice(err instanceof Error ? err.message : String(err));
-                  } finally {
-                    setActionBusy(false);
-                  }
-                }}
-              >
-                <BellOff className="h-3.5 w-3.5" />
-                忽略提醒
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              disabled={actionBusy}
-              onClick={() => {
-                setResolveTarget(null);
-                setResolveUrl("");
-                setResolveNote("");
-              }}
-            >
-              稍后核对
-            </Button>
-            <Button
-              variant="outline"
-              disabled={actionBusy}
-              onClick={async () => {
-                if (!resolveTarget) return;
-                setActionBusy(true);
-                try {
-                  await sauApi.resolveUnknown(resolveTarget.id, {
-                    resolution: "failed",
-                    note: resolveNote || "已确认未发布",
-                  });
-                  setResolveTarget(null);
-                  setResolveUrl("");
-                  setResolveNote("");
-                  setNotice("已标记为未发布，现在可以重新投稿");
-                  onRefresh?.();
-                } finally {
-                  setActionBusy(false);
-                }
-              }}
-            >
-              确认未发布
-            </Button>
-            <Button
-              disabled={actionBusy}
-              onClick={async () => {
-                if (!resolveTarget) return;
-                setActionBusy(true);
-                try {
-                  await sauApi.resolveUnknown(resolveTarget.id, {
-                    resolution: "success",
-                    work_url: resolveUrl || undefined,
-                    note: resolveNote || "已确认发布成功",
-                  });
-                  setResolveTarget(null);
-                  setResolveUrl("");
-                  setResolveNote("");
-                  setNotice("已标记为发布成功");
-                  onRefresh?.();
-                } finally {
-                  setActionBusy(false);
-                }
-              }}
-            >
-              确认已发布
-            </Button>
-          </div>
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" disabled={actionBusy} onClick={() => setResolveTarget(null)}>
+            再看看
+          </Button>
+          <Button
+            disabled={actionBusy}
+            onClick={() => resolveTarget && void handleConfirmResult(resolveTarget, false)}
+          >
+            确认没有，重新发
+          </Button>
         </div>
       </Dialog>
 
@@ -2327,49 +2132,6 @@ export function LogsView({
         </div>
       </Dialog>
 
-      {/* Direct 1-step 7-day cleanup confirmation */}
-      <Dialog
-        open={showCleanup7DaysConfirm}
-        onClose={() => {
-          if (!cleanupBusy) setShowCleanup7DaysConfirm(false);
-        }}
-        title="清理 7 天前的已完成任务？"
-        description="仅删除本机 7 天前已结束的任务记录，不影响平台已发作品；进行中、定时与待核对记录会自动保留。"
-      >
-        <div className="space-y-4 text-xs">
-          <div className="rounded-lg border border-border bg-surface-subtle/60 p-3 space-y-1">
-            <div className="font-medium text-foreground">
-              将清理 {cleanupStats.oldFinishedCount} 条 7 天前已结束批次
-            </div>
-            {(cleanupStats.activeCount > 0 || cleanupStats.unknownCount > 0) && (
-              <div className="text-[11px] text-muted-foreground">
-                自动保留 {cleanupStats.activeCount} 条进行中/定时批次
-                {cleanupStats.unknownCount > 0
-                  ? `，以及 ${cleanupStats.unknownCount} 条结果待确认批次`
-                  : ""}
-                。
-              </div>
-            )}
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button
-              variant="outline"
-              disabled={cleanupBusy}
-              onClick={() => setShowCleanup7DaysConfirm(false)}
-            >
-              取消
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={cleanupBusy || cleanupStats.oldFinishedCount === 0}
-              onClick={() => void handleBulkCleanup("older_than_days", 7)}
-            >
-              确认清理
-            </Button>
-          </div>
-        </div>
-      </Dialog>
-
       {/* Full history cleanup dialog */}
       <Dialog
         open={showCleanupDialog}
@@ -2415,15 +2177,15 @@ export function LogsView({
             >
               <div>
                 <div className="font-medium text-rose-700 dark:text-rose-300">清理全部已结束记录</div>
-                <div className="text-[11px] text-muted-foreground">清空已完成、已失败与已取消的批次</div>
+                <div className="text-[11px] text-muted-foreground">清空已完成、已失败与已取消的任务</div>
               </div>
               <Badge variant="outline">{cleanupStats.finishedCount} 条</Badge>
             </button>
           </div>
           {(cleanupStats.activeCount > 0 || cleanupStats.unknownCount > 0) && (
             <div className="rounded-lg border border-border bg-surface-subtle/60 px-3 py-2 text-[11px] text-muted-foreground">
-              将自动保留 {cleanupStats.activeCount} 条进行中/定时批次
-              {cleanupStats.unknownCount > 0 ? `，以及 ${cleanupStats.unknownCount} 条结果待确认批次` : ""}。
+              将自动保留 {cleanupStats.activeCount} 条进行中/定时任务
+              {cleanupStats.unknownCount > 0 ? `，以及 ${cleanupStats.unknownCount} 条结果待确认任务` : ""}。
             </div>
           )}
           <div className="flex justify-end">
@@ -2454,7 +2216,7 @@ export function LogsView({
               将忽略 {liveCounts.dismissibleAttentionJobs} 个待处理的失败 / 待核对 / 未确认任务
             </div>
             <div className="text-[11px] text-muted-foreground">
-              仅隐藏提醒，不会删除历史记录或修改任务结果，也仍保留防重发保护；你随时可在批次详情中点击「恢复提醒」、重试或人工核对。
+              仅隐藏提醒，不会删除历史记录或修改任务结果，也仍保留防重发保护；你随时可在任务详情里点击「恢复提醒」、重试或人工核对。
             </div>
             {liveCounts.waitingHuman > 0 && (
               <div className="text-[11px] text-amber-700 dark:text-amber-300">
@@ -2493,16 +2255,16 @@ export function LogsView({
           {bulkDeleteModalStats && (
             <div className="space-y-1.5 rounded-lg border border-border bg-surface-subtle/60 p-3">
               <div className="font-medium text-foreground">
-                将删除 {bulkDeleteModalStats.batchCount} 个批次（共 {bulkDeleteModalStats.jobsCount} 个子任务）
+                将删除 {bulkDeleteModalStats.batchCount} 条任务（共 {bulkDeleteModalStats.jobsCount} 个账号）
               </div>
               {bulkDeleteModalStats.skippedActive > 0 && (
                 <div className="text-[11px] text-muted-foreground">
-                  已自动保留 {bulkDeleteModalStats.skippedActive} 个进行中/定时/待验证批次。
+                  已自动保留 {bulkDeleteModalStats.skippedActive} 个进行中/定时/待验证任务。
                 </div>
               )}
               {bulkDeleteModalStats.hasUnknown && (
                 <div className="mt-1 rounded border border-amber-300 bg-amber-50/70 px-2 py-1.5 text-[11px] text-amber-900 dark:border-amber-900 dark:bg-amber-950/35 dark:text-amber-200">
-                  注意：所选批次中包含「结果待确认」任务，删除后将无法在此继续核对，请确认已在平台后台检查完毕。
+                  注意：所选任务中包含「结果待确认」任务，删除后将无法在此继续核对，请确认已在平台后台检查完毕。
                 </div>
               )}
             </div>
@@ -2542,11 +2304,11 @@ export function LogsView({
                 {deleteTargetBatch.title_hint || deleteTargetBatch.id}
               </div>
               <div className="text-[11px] text-muted-foreground">
-                共 {deleteTargetBatch.jobs.length} 个子任务
+                共 {deleteTargetBatch.jobs.length} 个账号
               </div>
               {deleteTargetBatch.jobs.some((j) => j.status === "unknown") && (
                 <div className="mt-1 rounded border border-amber-300 bg-amber-50/70 px-2 py-1.5 text-[11px] text-amber-900 dark:border-amber-900 dark:bg-amber-950/35 dark:text-amber-200">
-                  注意：该批次包含「结果待确认」任务，删除后将无法在此继续核对，请确认已在平台后台检查完毕。
+                  注意：这条任务包含「结果待确认」任务，删除后将无法在此继续核对，请确认已在平台后台检查完毕。
                 </div>
               )}
             </div>

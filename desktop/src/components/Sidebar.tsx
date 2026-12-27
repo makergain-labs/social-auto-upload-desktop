@@ -52,6 +52,7 @@ export function Sidebar({
   collapsed,
   onToggleCollapse,
   draftCount = 0,
+  waitingDraftCount = 0,
   attentionCount = 0,
   expiredAccountCount = 0,
   hasUpdateAvailable = false,
@@ -74,6 +75,8 @@ export function Sidebar({
   collapsed: boolean;
   onToggleCollapse: () => void;
   draftCount?: number;
+  /** Saved to a platform's drafts, waiting for the user to publish there. */
+  waitingDraftCount?: number;
   attentionCount?: number;
   expiredAccountCount?: number;
   hasUpdateAvailable?: boolean;
@@ -106,11 +109,13 @@ export function Sidebar({
 
   const renderNavItem = ({ key, label, icon: Icon }: { key: NavKey; label: string; icon: typeof Home }) => {
     const isActive = active === key;
-    const showDraftBadge = key === "drafts" && draftCount > 0;
+    const showWaitingBadge = key === "drafts" && waitingDraftCount > 0;
+    const showDraftBadge = key === "drafts" && draftCount > 0 && !showWaitingBadge;
     const showAttentionBadge = key === "logs" && attentionCount > 0;
     const showExpiredDot = key === "accounts" && expiredAccountCount > 0;
     const showUpdateDot = key === "settings" && hasUpdateAvailable;
     let collapsedTitle = label;
+    if (showWaitingBadge) collapsedTitle += `（${waitingDraftCount} 篇等你发布）`;
     if (showDraftBadge) collapsedTitle += `（${draftCount} 个草稿）`;
     if (showAttentionBadge) collapsedTitle += `（${attentionCount} 个待处理）`;
     if (showExpiredDot) collapsedTitle += `（${expiredAccountCount} 个账号需重登）`;
@@ -191,6 +196,14 @@ export function Sidebar({
         )}
         <Icon className="relative z-10 h-4 w-4 shrink-0" />
         {!collapsed && <span className="relative z-10 flex-1 truncate text-left">{label}</span>}
+        {showWaitingBadge && !collapsed && (
+          <span className="relative z-10 shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums leading-none text-amber-700 dark:text-amber-300">
+            {waitingDraftCount} 篇等你发布
+          </span>
+        )}
+        {showWaitingBadge && collapsed && (
+          <span className="pointer-events-none absolute right-1.5 top-1.5 z-10 h-2 w-2 rounded-full bg-amber-500" />
+        )}
         {showDraftBadge && !collapsed && (
           <span className="relative z-10 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold tabular-nums leading-none text-muted-foreground">
             {draftCount}

@@ -1167,7 +1167,7 @@ def run_ui_simulation(
     rules = {
         "rules": [
             {"platform": "bilibili", "title_contains": "UI_RETRY_JOB", "mode": "fail_once", "key": "ui_bili_retry"},
-            {"platform": "douyin", "title_contains": "UI_UNKNOWN_JOB", "mode": "crash_after_commit", "key": "ui_dy_unknown"},
+            {"platform": "douyin", "title_contains": "UI_UNKNOWN_JOB", "mode": "crash_after_commit", "once": True, "key": "ui_dy_unknown"},
         ]
     }
     rules_path.write_text(json.dumps(rules, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1393,7 +1393,7 @@ def run_ui_simulation(
                     page.wait_for_timeout(300)
                     csv_btn = page.get_by_role("button", name="导入表格", exact=False)
                     if csv_btn.count() == 0:
-                        csv_btn = page.get_by_role("button", name="CSV", exact=False)
+                        csv_btn = page.get_by_role("button", name="用表格导入", exact=False)
                     csv_btn.first.click()
                     dlg = page.get_by_role("dialog")
                     dlg.wait_for(state="visible", timeout=5000)
@@ -1512,34 +1512,31 @@ def run_ui_simulation(
                     page.locator("main").get_by_role("button", name="列表", exact=True).click()
                     page.wait_for_timeout(600)
 
-                    # Switch to formal publish filter
-                    formal = page.get_by_role("button", name="正式投稿", exact=False)
-                    if formal.count() > 0:
-                        formal.first.click()
-                        page.wait_for_timeout(300)
-
-                    # Select unknown batch & dismiss its reminder via UI
+                    # The user checked the platform, the post is not there: post it again
                     page.get_by_text("UI_UNKNOWN_JOB").first.click()
                     page.wait_for_timeout(300)
-                    page.get_by_text("待确认", exact=True).first.wait_for(state="visible", timeout=5000)
-                    # An unknown result is never offered for a blind repost.
-                    assert page.locator("button:has-text('补投')").count() == 0
-                    page.get_by_role("button", name="忽略", exact=True).click()
-                    page.get_by_role("button", name="恢复提醒").first.wait_for(state="visible", timeout=5000)
+                    page.get_by_text("不确定", exact=True).first.wait_for(state="visible", timeout=5000)
+                    page.get_by_role("button", name="没有，重新发", exact=True).click()
+                    page.wait_for_timeout(300)
+                    # Nothing is posted again before the second confirmation.
+                    st, before = daemon.request("GET", f"/api/v1/batches/{b_unk['id']}")
+                    assert before["jobs"][0]["status"] == "unknown"
+                    page.get_by_role("button", name="确认没有，重新发", exact=True).click()
+                    _wait_for_jobs(daemon, b_unk["id"], {"success"}, timeout=15.0)
                     page.keyboard.press("Escape")  # close the task details drawer
                     page.wait_for_timeout(400)
 
                     # Select failed batch & retry via UI
                     page.get_by_text("UI_RETRY_JOB").first.click()
                     page.wait_for_timeout(300)
-                    retry_btn = page.locator("button:has-text('补投'), button:has-text('重试')").first
+                    retry_btn = page.get_by_role("button", name="重新发", exact=True).first
                     retry_btn.click()
                     _wait_for_jobs(daemon, b_fail["id"], {"success"}, timeout=15.0)
                     page.keyboard.press("Escape")
                     page.wait_for_timeout(400)
-                    return "LogsView dismiss-unknown & retry-failed executed cleanly via UI"
+                    return "LogsView confirm-unknown & retry-failed executed cleanly via UI"
 
-                ui_step("UI-7 LogsView dismiss unknown & retry failed", "07_logs", _ui7)
+                ui_step("UI-7 LogsView confirm unknown & retry failed", "07_logs", _ui7)
 
                 # UI-8: SettingsView tabs + theme + sidebar collapse
                 def _ui8() -> str:

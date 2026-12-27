@@ -938,3 +938,23 @@ def test_rate_limit_403_backoff_and_log_dedup(tmp_path: Path) -> None:
     assert len(logs) == 2
 
 
+
+
+def test_preview_build_follows_preview_updates_unless_user_chose_stable(tmp_path: Path) -> None:
+    service = _make_service(tmp_path)
+    # What older versions left behind: every check stored "stable" by itself.
+    service.update_update_settings(last_checked_at="2026-12-01T00:00:00+00:00")
+    assert service.get_update_settings()["channel"] == "stable"
+
+    service.default_update_channel = "beta"
+    assert service.get_update_settings()["channel"] == "beta"
+    # Another check must not pin the user to either channel.
+    service.update_update_settings(last_checked_at="2026-12-02T00:00:00+00:00")
+    assert service.get_update_settings()["channel"] == "beta"
+
+    service.update_update_settings(channel="stable")
+    assert service.get_update_settings()["channel"] == "stable"
+
+    service.update_update_settings(channel="beta")
+    service.default_update_channel = "stable"
+    assert service.get_update_settings()["channel"] == "beta"

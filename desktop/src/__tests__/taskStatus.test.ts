@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  describeAttention,
   describeJobDetailText,
   formatBeijingTime,
   formatBeijingTimestamp,
@@ -132,4 +133,13 @@ test("humanStatusBadge and describeJobDetailText avoid redundant scheduled copy"
     describeJobDetailText(localSuccess, { scheduled_at: scheduledAt, content_type: "video" }),
     "2026/12/28 09:00 本机定时发布",
   );
+});
+
+test("describeAttention names the platform and what it needs", () => {
+  const failed = makeJob({ status: "failed", error_code: "engine_bug" });
+  const unknown = makeJob({ id: "job_test_2", platform: "bilibili", status: "unknown" });
+  const done = makeJob({ id: "job_test_3", platform: "kuaishou", status: "success" });
+  assert.equal(describeAttention({ jobs: [failed, done] }), "抖音没发成功");
+  assert.equal(describeAttention({ jobs: [unknown] }), "B 站不确定发没发");
+  assert.equal(describeAttention({ jobs: [failed, unknown] }), "2 个账号要处理");
 });

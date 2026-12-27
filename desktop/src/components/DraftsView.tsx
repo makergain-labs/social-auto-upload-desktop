@@ -13,7 +13,6 @@ import {
   Play,
   RotateCcw,
   Search,
-  Send,
   Trash2,
   X,
 } from "lucide-react";
@@ -25,7 +24,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { TabsBar } from "@/components/ui/tabs";
 import {
   CONTENT_TYPE_LABELS,
   PLATFORM_LABELS,
@@ -97,7 +95,6 @@ export function DraftsView({
     () => Object.fromEntries(accounts.map((a) => [a.id, a.display_name])),
     [accounts],
   );
-  const [tab, setTab] = useState<"local" | "platform">("local");
   const [draftSearch, setDraftSearch] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [lastDeletedDraft, setLastDeletedDraft] = useState<LocalDraft | null>(null);
@@ -212,14 +209,14 @@ export function DraftsView({
         const isPublishedDraft =
           (Boolean(j.payload?.origin_save_draft) || isDraftIntent) &&
           Boolean(j.payload?.draft_published);
-        if (isPendingDraft || isPublishedDraft) {
-          rows.push({ batch: b, job: j, draftPublished: isPublishedDraft });
+        // Once published it is an ordinary task record, no longer a draft.
+        if (isPendingDraft && !isPublishedDraft && j.status !== "cancelled") {
+          rows.push({ batch: b, job: j, draftPublished: false });
         }
       }
     }
     return rows;
   }, [batches]);
-  const effectiveTab: "local" | "platform" = platformDraftJobs.length > 0 ? tab : "local";
 
   return (
     <div className="space-y-6">
@@ -227,21 +224,10 @@ export function DraftsView({
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">草稿箱</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            保存在本机的编辑草稿，支持版本回溯、一键复制与随时继续编辑发布。
+            还没写完的稿子，和存在平台里等你发布的稿子。
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {platformDraftJobs.length > 0 && (
-            <TabsBar
-              layoutId="drafts-view-tab"
-              value={effectiveTab}
-              onChange={(v) => setTab(v as "local" | "platform")}
-              options={[
-                { value: "local", label: "本地草稿", count: drafts.length },
-                { value: "platform", label: "平台草稿", count: platformDraftJobs.length },
-              ]}
-            />
-          )}
           <Button size="sm" onClick={onNewPublish}>
             新建投稿
           </Button>
@@ -297,13 +283,149 @@ export function DraftsView({
         )}
       </AnimatePresence>
 
-      {effectiveTab === "local" && (drafts.length >= 2 || draftSearch.length > 0) && (
+      {platformDraftJobs.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-sm font-semibold">存在平台里，等你发布</h2>
+        <div className="space-y-3">
+          {platformDraftJobs.map(({ batch, job, draftPublished }) => {
+            const isUncertain =
+              Boolean(job.payload?.draft_publish_uncertain) || job.status === "unknown";
+            const isPublishing = Boolean(job.payload?.draft_publishing_in_progress);
+            const canPublish = !draftPublished && !isUncertain && !isPublishing && job.status === "success";
+            const statusBadge = draftPublished
+              ? { label: "已正式发布", variant: "success" as const }
+              : isUncertain
+                ? { label: "不确定", variant: "warning" as const }
+                : isPublishing
+                  ? { label: "正在发布草稿", variant: "info" as const }
+                  : job.status === "success"
+                    ? { label: "等你发布", variant: "warning" as const }
+                  : job.status === "failed"
+                    ? { label: "存稿失败", variant: "danger" as const }
+                    : job.status === "cancelled"
+                      ? { label: "已取消", variant: "secondary" as const }
+                      : { label: "正在存稿", variant: "outline" as const };
+            const effectiveTitle =
+              String(job.payload?.title || "").trim() || batch.title_hint || "未命名稿件";
+            const accountLabel = accountNameMap[job.account_id] ?? job.account_id;
+            return (
+              <Card key={job.id}>
+                <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4 text-xs">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <AccountAvatar
+                      account={
+                        accountById[job.account_id] ?? {
+                          id: job.account_id,
+                          platform: job.platform,
+                          display_name: accountLabel,
+                          health_status: "unknown",
+                        }
+                      }
+                      size="md"
+                      showPlatformBadge={false}
+                      showStatusDot={false}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
+                        <span className="truncate text-sm">{effectiveTitle}</span>
+                        <Badge variant={statusBadge.variant}>{statusBadge.label}</Badge>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground">
+                        <span className="font-medium text-foreground">{accountLabel}</span>
+                        <span className="inline-flex items-center gap-1">
+                          <PlatformIcon platform={job.platform} size="xs" />
+                          <span>{PLATFORM_LABELS[job.platform] ?? job.platform}</span>
+                        </span>
+                        <span className="tabular-nums">· {formatBeijingTime(job.updated_at)}</span>
+                        {job.error_detail && !draftPublished ? ` · ${job.error_detail}` : ""}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => onOpenLogs(batch.id, job.id)}
+                    >
+                      查看详情
+                    </Button>
+                    {canPublish && (
+                      <>
+                        {accounts.some((a) => a.id === job.account_id) ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={openingBrowserJobId === job.id}
+                            title="以当前账号登录态打开平台创作后台发布草稿"
+                            onClick={async () => {
+                              setOpeningBrowserJobId(job.id);
+                              try {
+                                const res = await sauApi.openAccountBrowser(job.account_id);
+                                setNotice(res.message);
+                              } catch (err) {
+                                setNotice(
+                                  `进入创作后台失败：${err instanceof Error ? err.message : String(err)}`,
+                                );
+                              } finally {
+                                setOpeningBrowserJobId((curr) =>
+                                  curr === job.id ? null : curr,
+                                );
+                              }
+                            }}
+                          >
+                            去{PLATFORM_LABELS[job.platform] ?? "平台"}发布
+                            {openingBrowserJobId === job.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <ExternalLink className="h-3 w-3" />
+                            )}
+                          </Button>
+                        ) : (
+                          manifest?.platforms?.[job.platform]?.creator_url && (
+                            <a
+                              href={manifest.platforms[job.platform].creator_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted"
+                            >
+                              去{PLATFORM_LABELS[job.platform] ?? "平台"}发布
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busyId === job.id}
+                          onClick={() => {
+                            setMarkDraftUrl("");
+                            setMarkDraftTarget(job);
+                          }}
+                        >
+                          我已发布
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+        </section>
+      )}
+
+      {platformDraftJobs.length > 0 && drafts.length > 0 && (
+        <h2 className="text-sm font-semibold">还没写完</h2>
+      )}
+
+      {(drafts.length >= 2 || draftSearch.length > 0) && (
         <div className="relative max-w-sm">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={draftSearch}
             onChange={(e) => setDraftSearch(e.target.value)}
-            placeholder="搜索本地草稿标题或文件名"
+            placeholder="搜索标题或文件名"
             className="pl-8 pr-7"
           />
           {draftSearch && (
@@ -320,18 +442,17 @@ export function DraftsView({
       )}
 
       <motion.div
-        key={effectiveTab}
         initial={{ opacity: 0, y: 5 }}
         animate={{ opacity: 1, y: 0 }}
         transition={MOTION_TRANSITIONS.page}
       >
 
-      {effectiveTab === "local" ? (
+      {(drafts.length > 0 || platformDraftJobs.length === 0) && (
         visibleDrafts.length === 0 ? (
           <Card className="border-dashed py-14 text-center">
             <FileEdit className="mx-auto mb-2.5 h-7 w-7 text-muted-foreground/70" />
             <p className="text-sm font-medium">
-              {drafts.length === 0 ? "暂无本地草稿" : "没有匹配的本地草稿"}
+              {drafts.length === 0 ? "还没有草稿" : "没有匹配的草稿"}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
               在「新建投稿」中输入内容后会自动保存到这里，切换页面也不会丢失。
@@ -429,7 +550,7 @@ export function DraftsView({
                             await sauApi.deleteDraft(draft.id);
                             clearAutosaveDraftIfMatches(draft.id);
                             setLastDeletedDraft(draft);
-                            setNotice(`已删除本地草稿「${displayTitle}」`);
+                            setNotice(`已删除草稿「${displayTitle}」`);
                             onRefresh();
                           } finally {
                             setBusyId(null);
@@ -446,141 +567,6 @@ export function DraftsView({
             })}
           </div>
         )
-      ) : platformDraftJobs.length === 0 ? (
-        <Card className="border-dashed py-14 text-center">
-          <Send className="mx-auto mb-2.5 h-7 w-7 text-muted-foreground/70" />
-          <p className="text-sm font-medium">暂无已保存的平台草稿</p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            仅支持平台草稿的账号（视频号视频、大鱼号视频/文章、知乎视频/文章、公众号文章、雪球文章）可在此查看状态；最终发布请前往对应平台后台完成。
-          </p>
-        </Card>
-      ) : (
-        <div className="space-y-3">
-          {platformDraftJobs.map(({ batch, job, draftPublished }) => {
-            const isUncertain =
-              Boolean(job.payload?.draft_publish_uncertain) || job.status === "unknown";
-            const isPublishing = Boolean(job.payload?.draft_publishing_in_progress);
-            const canPublish = !draftPublished && !isUncertain && !isPublishing && job.status === "success";
-            const statusBadge = draftPublished
-              ? { label: "已正式发布", variant: "success" as const }
-              : isUncertain
-                ? { label: "结果待核对", variant: "warning" as const }
-                : isPublishing
-                  ? { label: "正在发布草稿", variant: "info" as const }
-                  : job.status === "success"
-                    ? { label: "已存入平台草稿箱", variant: "info" as const }
-                  : job.status === "failed"
-                    ? { label: "存稿失败", variant: "danger" as const }
-                    : job.status === "cancelled"
-                      ? { label: "已取消", variant: "secondary" as const }
-                      : { label: "正在存稿", variant: "outline" as const };
-            const effectiveTitle =
-              String(job.payload?.title || "").trim() || batch.title_hint || "未命名稿件";
-            const accountLabel = accountNameMap[job.account_id] ?? job.account_id;
-            return (
-              <Card key={job.id}>
-                <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4 text-xs">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <AccountAvatar
-                      account={
-                        accountById[job.account_id] ?? {
-                          id: job.account_id,
-                          platform: job.platform,
-                          display_name: accountLabel,
-                          health_status: "unknown",
-                        }
-                      }
-                      size="md"
-                      showPlatformBadge={false}
-                      showStatusDot={false}
-                    />
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
-                        <span className="truncate text-sm">{effectiveTitle}</span>
-                        <Badge variant={statusBadge.variant}>{statusBadge.label}</Badge>
-                      </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground">
-                        <span className="font-medium text-foreground">{accountLabel}</span>
-                        <span className="inline-flex items-center gap-1">
-                          <PlatformIcon platform={job.platform} size="xs" />
-                          <span>{PLATFORM_LABELS[job.platform] ?? job.platform}</span>
-                        </span>
-                        <span className="tabular-nums">· {formatBeijingTime(job.updated_at)}</span>
-                        {job.error_detail && !draftPublished ? ` · ${job.error_detail}` : ""}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onOpenLogs(batch.id, job.id)}
-                    >
-                      查看详情
-                    </Button>
-                    {canPublish && (
-                      <>
-                        {accounts.some((a) => a.id === job.account_id) ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={openingBrowserJobId === job.id}
-                            title="以当前账号登录态打开平台创作后台发布草稿"
-                            onClick={async () => {
-                              setOpeningBrowserJobId(job.id);
-                              try {
-                                const res = await sauApi.openAccountBrowser(job.account_id);
-                                setNotice(res.message);
-                              } catch (err) {
-                                setNotice(
-                                  `进入创作后台失败：${err instanceof Error ? err.message : String(err)}`,
-                                );
-                              } finally {
-                                setOpeningBrowserJobId((curr) =>
-                                  curr === job.id ? null : curr,
-                                );
-                              }
-                            }}
-                          >
-                            去检查并发布
-                            {openingBrowserJobId === job.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <ExternalLink className="h-3 w-3" />
-                            )}
-                          </Button>
-                        ) : (
-                          manifest?.platforms?.[job.platform]?.creator_url && (
-                            <a
-                              href={manifest.platforms[job.platform].creator_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted"
-                            >
-                              去检查并发布
-                              <ExternalLink className="h-3 w-3" />
-                            </a>
-                          )
-                        )}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busyId === job.id}
-                          onClick={() => {
-                            setMarkDraftUrl("");
-                            setMarkDraftTarget(job);
-                          }}
-                        >
-                          我已发布
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
       )}
       </motion.div>
 
@@ -591,7 +577,7 @@ export function DraftsView({
           setDraftVersions([]);
         }}
         title={versionsDraft ? `「${resolveDraftTitle(versionsDraft)}」历史版本` : "历史版本记录"}
-        description="每次保存本地草稿时自动留存最近 20 个快照，恢复前会先自动备份当前内容。"
+        description="每次保存草稿时自动留存最近 20 个快照，恢复前会先自动备份当前内容。"
         maxWidthClass="max-w-lg"
       >
         <div className="space-y-2.5 text-xs">

@@ -28,7 +28,17 @@ from sadou.policies import (
 logger = logging.getLogger("sadou.ai_optimizer")
 
 DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
-DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
+DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
+
+
+def _model_params(endpoint: str, model: str) -> dict[str, Any]:
+    """Request fields that pick the model; DeepSeek needs two corrections."""
+    if urlsplit(endpoint).hostname != "api.deepseek.com":
+        return {"model": model}
+    if model == "deepseek-chat":  # name retired by DeepSeek in 2026, still in saved settings
+        model = DEFAULT_DEEPSEEK_MODEL
+    # Thinking is on by default there: slow, and it eats the token limit.
+    return {"model": model, "thinking": {"type": "disabled"}}
 
 _URL_STRIP_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 _DECORATIVE_PREFIX_RE = re.compile(r"^(?:[【\[][^】\]]{1,8}[】\]]\s*)+")
@@ -401,7 +411,7 @@ def test_openai_compatible_provider(
                     "Content-Type": "application/json",
                 },
                 json={
-                    "model": clean_model,
+                    **_model_params(endpoint, clean_model),
                     "messages": [{"role": "user", "content": "hi"}],
                     "max_tokens": 4,
                     "temperature": 0,
@@ -583,7 +593,7 @@ def optimize_publish_with_ai(
                 "Content-Type": "application/json",
             },
             json={
-                "model": clean_model,
+                **_model_params(endpoint, clean_model),
                 "messages": [
                     {
                         "role": "system",

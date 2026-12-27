@@ -13,11 +13,7 @@ import {
   Copy,
   Download,
   ExternalLink,
-  FileText,
-  Film,
-  Headphones,
   FolderOpen,
-  Images,
   Loader2,
   Pause,
   Play,
@@ -63,15 +59,10 @@ import {
 } from "@/components/tasks/taskStatus";
 
 const DRAWER_JOBS_PAGE_SIZE = 20;
+// A short list needs no filter: accounts that need the user are sorted first.
+const FILTER_MIN_JOBS = 8;
 
 export type DrawerFilterTab = "all" | "attention" | "running" | "success";
-
-function contentIcon(ct: ContentType) {
-  if (ct === "image_note") return Images;
-  if (ct === "article") return FileText;
-  if (ct === "audio") return Headphones;
-  return Film;
-}
 
 function publishModeText(summary: BatchSummary): string {
   switch (summary.publishModeKind) {
@@ -145,7 +136,8 @@ export function BatchDetailDrawer({
   onRetryJob,
   onReportTelemetry,
   onOpenAccountBackend,
-  onOpenResolve: _onOpenResolve,
+  onConfirmPublished,
+  onConfirmNotPublished,
   onPauseJob,
   onResumeJob,
   onCancelJob,
@@ -192,7 +184,8 @@ export function BatchDetailDrawer({
   onRetryJob: (job: PublishJob, options?: { switch_to_immediate?: boolean }) => void;
   onReportTelemetry: (job: PublishJob) => void;
   onOpenAccountBackend: (job: PublishJob, targetUrl?: string) => void;
-  onOpenResolve?: (job: PublishJob) => void;
+  onConfirmPublished: (job: PublishJob) => void;
+  onConfirmNotPublished: (job: PublishJob) => void;
   onPauseJob: (job: PublishJob) => void;
   onResumeJob: (job: PublishJob) => void;
   onCancelJob: (job: PublishJob) => void;
@@ -256,6 +249,7 @@ export function BatchDetailDrawer({
   const sortedFilteredJobs = useMemo(() => {
     if (!batch) return [];
     const list = batch.jobs.filter((job) => {
+      if (batch.jobs.length < FILTER_MIN_JOBS) return true;
       if (filterTab === "attention") return isJobAttention(job);
       if (filterTab === "running") {
         return ["running", "validating", "queued"].includes(job.status);
@@ -307,7 +301,7 @@ export function BatchDetailDrawer({
           <motion.aside
             role="dialog"
             aria-modal="true"
-            aria-label="批次详情"
+            aria-label="任务详情"
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%", transition: MOTION_TRANSITIONS.exit }}
@@ -317,13 +311,10 @@ export function BatchDetailDrawer({
             {/* Sticky Header */}
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3.5">
               <div className="flex min-w-0 items-center gap-2.5">
-                <h2 className="text-sm font-semibold text-foreground">批次详情</h2>
-                <span className="truncate rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-                  {batch.id}
-                </span>
-                <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline">
-                  创建于 {formatBeijingTime(batch.created_at)}
-                </span>
+                <h2 className="truncate text-base font-semibold text-foreground">
+                  {batch.title_hint || "未命名稿件"}
+                </h2>
+                {summary.isDry && <Badge variant="secondary">演练（未发送到平台）</Badge>}
               </div>
               <div className="flex items-center gap-1.5">
                 {totalCount > 0 && currentIndex >= 0 && (
@@ -336,31 +327,29 @@ export function BatchDetailDrawer({
                   size="sm"
                   disabled={!canPrev}
                   onClick={() => onStepBatch(-1)}
-                  title="上一条批次 (↑)"
-                  aria-label="上一条批次"
+                  title="上一条 (↑)"
+                  aria-label="上一条"
                   className="h-8 gap-1 px-2"
                 >
                   <ArrowUp className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">上一条</span>
                 </Button>
                 <Button
                   variant="outline"
                   size="sm"
                   disabled={!canNext}
                   onClick={() => onStepBatch(1)}
-                  title="下一条批次 (↓)"
-                  aria-label="下一条批次"
+                  title="下一条 (↓)"
+                  aria-label="下一条"
                   className="h-8 gap-1 px-2"
                 >
                   <ArrowDown className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">下一条</span>
                 </Button>
                 <Button
                   variant="ghost"
                   size="icon"
                   onClick={onClose}
                   title="关闭 (Esc)"
-                  aria-label="关闭批次详情"
+                  aria-label="关闭任务详情"
                   className="ml-1 h-8 w-8"
                 >
                   <X className="h-4 w-4" />
@@ -371,33 +360,11 @@ export function BatchDetailDrawer({
             {/* Scrollable Body */}
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4">
               {/* Summary Card */}
-              <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-border bg-surface-subtle/50 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex min-w-0 flex-1 items-start gap-3.5">
-                  {(() => {
-                    const ct = (batch.content_type || "video") as ContentType;
-                    const Icon = contentIcon(ct);
-                    const iconTone =
-                      ct === "image_note"
-                        ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
-                        : ct === "article"
-                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                          : ct === "audio"
-                            ? "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20"
-                            : "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20";
-                    return (
-                      <div
-                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${iconTone}`}
-                      >
-                        <Icon className="h-5 w-5" />
-                      </div>
-                    );
-                  })()}
                   <div className="min-w-0 flex-1 space-y-2">
                     <div>
-                      <h3 className="break-words text-base font-semibold leading-snug text-foreground">
-                        {batch.title_hint || "未命名稿件"}
-                      </h3>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                         <span>{CONTENT_TYPE_LABELS[(batch.content_type || "video") as ContentType] ?? "视频"}</span>
                         <span>·</span>
                         <span>{publishModeText(summary)}</span>
@@ -417,69 +384,11 @@ export function BatchDetailDrawer({
                         )}
                         <span>·</span>
                         <span className="tabular-nums">{summary.total} 个账号</span>
+                        <span>·</span>
+                        <span className="tabular-nums">创建于 {formatBeijingTime(batch.created_at)}</span>
                       </div>
                     </div>
 
-                    {/* Decoupled Status Pills */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {summary.isDry && (
-                        <Badge variant="secondary">演练（未发送到平台）</Badge>
-                      )}
-                      {summary.ok > 0 && (
-                        <Badge variant="success" className="tabular-nums">
-                          已成功 {summary.ok}
-                        </Badge>
-                      )}
-                      {summary.draftSaved > 0 && (
-                        <Badge variant="secondary" className="tabular-nums">
-                          等你确认 {summary.draftSaved}
-                        </Badge>
-                      )}
-                      {summary.running > 0 && (
-                        <Badge variant="info" className="tabular-nums">
-                          执行中 {summary.running}
-                        </Badge>
-                      )}
-                      {summary.waitingHuman > 0 && (
-                        <Badge variant="warning" className="tabular-nums">
-                          待扫码验证 {summary.waitingHuman}
-                        </Badge>
-                      )}
-                      {summary.unknown > 0 && (
-                        <Badge variant="warning" className="tabular-nums">
-                          待人工核对 {summary.unknown}
-                        </Badge>
-                      )}
-                      {summary.unconfirmed > 0 && (
-                        <Badge variant="warning" className="tabular-nums">
-                          待确认回执 {summary.unconfirmed}
-                        </Badge>
-                      )}
-                      {summary.failed > 0 && (
-                        <Badge variant="danger" className="tabular-nums">
-                          失败 {summary.failed}
-                        </Badge>
-                      )}
-                      {summary.queued > 0 && (
-                        <Badge variant="outline" className="tabular-nums">
-                          {summary.paused === summary.queued
-                            ? `已暂停 ${summary.paused}`
-                            : summary.paused > 0
-                              ? `排队 ${summary.queued}（含暂停 ${summary.paused}）`
-                              : `排队/待定时 ${summary.queued}`}
-                        </Badge>
-                      )}
-                      {summary.cancelled > 0 && (
-                        <Badge variant="secondary" className="tabular-nums">
-                          已取消 {summary.cancelled}
-                        </Badge>
-                      )}
-                      {summary.dismissed > 0 && (
-                        <Badge variant="secondary" className="tabular-nums">
-                          已忽略 {summary.dismissed}
-                        </Badge>
-                      )}
-                    </div>
                   </div>
                 </div>
 
@@ -493,7 +402,7 @@ export function BatchDetailDrawer({
                       onClick={() => onRetryFailedBatch(batch)}
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
-                      一键补投失败账号
+                      失败的都重新发
                     </Button>
                   )}
                   {summary.dismissibleAttention > 0 && onDismissBatchAttention && (
@@ -504,7 +413,7 @@ export function BatchDetailDrawer({
                       onClick={() => onDismissBatchAttention(batch)}
                     >
                       <BellOff className="h-3.5 w-3.5" />
-                      忽略异常
+                      不再提醒
                     </Button>
                   )}
                   {summary.isDry && onReuseDryRun && (
@@ -531,13 +440,14 @@ export function BatchDetailDrawer({
               </div>
 
               {/* Account Filter Tabs */}
+              {batch.jobs.length >= FILTER_MIN_JOBS && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(
                     [
                       { key: "all", label: "全部", count: summary.total },
-                      { key: "attention", label: "待处理", count: summary.attention },
-                      { key: "running", label: "执行/排队", count: summary.running + summary.queued },
+                      { key: "attention", label: "等你处理", count: summary.attention },
+                      { key: "running", label: "进行中", count: summary.running + summary.queued },
                       { key: "success", label: "已成功", count: summary.ok + summary.draftSaved },
                     ] as const
                   ).map((tab) => {
@@ -563,10 +473,8 @@ export function BatchDetailDrawer({
                     );
                   })}
                 </div>
-                <span className="text-xs text-muted-foreground">
-                  点击任意账号行可切换下方技术日志
-                </span>
               </div>
+              )}
 
               {/* Compact Per-Account Detail Table */}
               <div className="overflow-hidden rounded-xl border border-border">
@@ -610,7 +518,7 @@ export function BatchDetailDrawer({
                             (job.status === "unknown" ||
                               (job.status === "success" && !isJobDryRun(job)) ||
                               isPendingDraftPublish);
-                          const activeRow = selectedJob?.id === job.id;
+                          const activeRow = showTechDetails && selectedJob?.id === job.id;
 
                           return (
                             <tr
@@ -747,7 +655,7 @@ export function BatchDetailDrawer({
                                         onClick={() => onRetryJob(job)}
                                       >
                                         <RefreshCw className="h-3.5 w-3.5" />
-                                        重新投稿
+                                        重新发
                                       </Button>
                                     )}
                                   {job.status === "failed" &&
@@ -769,19 +677,42 @@ export function BatchDetailDrawer({
                                   {job.status === "unknown" && (
                                     <>
                                       {hasAccount ? (
-                                        <OpenBackendButton
-                                          loading={openingBrowserJobId === job.id}
-                                          tooltip="打开创作后台"
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                          disabled={openingBrowserJobId === job.id}
                                           onClick={() => onOpenAccountBackend(job)}
-                                        />
+                                        >
+                                          去{PLATFORM_LABELS[job.platform] ?? "平台"}看看
+                                          {openingBrowserJobId === job.id ? (
+                                            <Loader2 className="h-3 w-3 animate-spin" />
+                                          ) : (
+                                            <ExternalLink className="h-3 w-3" />
+                                          )}
+                                        </Button>
                                       ) : (
                                         creatorUrl && (
-                                          <OpenBackendButton
-                                            href={creatorUrl}
-                                            tooltip="打开创作后台"
-                                          />
+                                          <OpenBackendButton href={creatorUrl} tooltip="打开创作后台" />
                                         )
                                       )}
+                                      <Button
+                                        size="sm"
+                                        className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                        disabled={actionBusy}
+                                        onClick={() => onConfirmPublished(job)}
+                                      >
+                                        已经发出去了
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                        disabled={actionBusy}
+                                        onClick={() => onConfirmNotPublished(job)}
+                                      >
+                                        没有，重新发
+                                      </Button>
                                     </>
                                   )}
                                   {job.status === "queued" && !isJobDryRun(job) && (
@@ -823,6 +754,17 @@ export function BatchDetailDrawer({
                                     )}
                                   {job.status === "success" && !isJobDryRun(job) && (
                                     <>
+                                      {job.work_url && hasAccount && (
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                          disabled={openingBrowserJobId === job.id}
+                                          onClick={() => onOpenAccountBackend(job, job.work_url ?? undefined)}
+                                        >
+                                          看作品
+                                        </Button>
+                                      )}
                                       {!isPendingDraftPublish &&
                                         (hasAccount ? (
                                           <OpenBackendButton
@@ -980,19 +922,20 @@ export function BatchDetailDrawer({
                   onClick={onToggleTechDetails}
                   className="flex w-full items-center justify-between px-4 py-3 text-xs font-medium text-muted-foreground hover:text-foreground"
                 >
-                  <span>
-                    查看技术详情（
-                    {selectedJob
-                      ? `${PLATFORM_LABELS[selectedJob.platform] ?? selectedJob.platform} · ${selectedJob.id}`
-                      : "未选任务"}
-                    ）
-                  </span>
+                  <span>遇到问题？</span>
                   <ChevronDown
                     className={`h-4 w-4 transition-transform ${showTechDetails ? "rotate-180" : ""}`}
                   />
                 </button>
                 {showTechDetails && selectedJob && (
                   <div className="space-y-3 border-t border-border p-4">
+                    <p className="text-xs text-muted-foreground">
+                      这里是「{accountNameMap[selectedJob.account_id] ?? selectedJob.account_id}」的运行记录
+                      {batch.jobs.length > 1 ? "，点上面的账号可以切换" : ""}。反馈问题时，把它复制或导出发给开发者。
+                    </p>
+                    <p className="select-all break-all font-mono text-[11px] text-muted-foreground">
+                      {batch.id} · {selectedJob.id}
+                    </p>
                     <FailureSnapshotPanel
                       jobId={selectedJob.id}
                       status={selectedJob.status}
@@ -1081,13 +1024,6 @@ export function BatchDetailDrawer({
               </div>
             </div>
 
-            {/* Sticky Footer */}
-            <div className="flex shrink-0 items-center justify-between border-t border-border bg-surface-subtle/40 px-5 py-2.5 text-xs text-muted-foreground">
-              <span>快捷键：↑ / ↓ 切换批次 · Esc 关闭</span>
-              <Button variant="outline" size="sm" onClick={onClose}>
-                关闭
-              </Button>
-            </div>
           </motion.aside>
         </div>
       )}

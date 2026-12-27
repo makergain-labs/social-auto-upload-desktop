@@ -732,6 +732,7 @@ class UpdateManager:
         self.event_bus = event_bus
         self.updates_dir = Path(updates_dir)
         self.build_info = build_info or load_build_info()
+        service.default_update_channel = self.build_info.channel_hint
         self.github_repo = (
             github_repo
             if github_repo is not None
@@ -803,9 +804,7 @@ class UpdateManager:
     def get_state(self) -> dict[str, Any]:
         return {
             "build": asdict(self.build_info),
-            "settings": self.service.get_update_settings(
-                default_channel=self.build_info.channel_hint
-            ),
+            "settings": self.service.get_update_settings(),
             "status": self._status,
             "available_update": self._available_update,
             "download_progress": dict(self._download_progress),
@@ -844,9 +843,7 @@ class UpdateManager:
             pass
         while not self._stop_event.is_set():
             try:
-                settings = self.service.get_update_settings(
-                    default_channel=self.build_info.channel_hint
-                )
+                settings = self.service.get_update_settings()
                 if settings["auto_check"]:
                     await self.check_for_updates(manual=False)
             except asyncio.CancelledError:

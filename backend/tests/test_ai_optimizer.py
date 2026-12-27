@@ -261,3 +261,15 @@ def test_ai_optimize_with_guard_and_fallback(tmp_path: Path) -> None:
         )
     assert fb_res["used_engine"] == "rule"
     assert "network down" in (fb_res["fallback_reason"] or "")
+
+
+def test_deepseek_requests_replace_retired_model_and_turn_thinking_off() -> None:
+    from sadou.ai_optimizer import _model_params
+
+    deepseek = "https://api.deepseek.com/v1/chat/completions"
+    off = {"type": "disabled"}
+    assert _model_params(deepseek, "deepseek-chat") == {"model": "deepseek-flash", "thinking": off}
+    assert _model_params(deepseek, "deepseek-v4-pro") == {"model": "deepseek-v4-pro", "thinking": off}
+    # Other services keep exactly what the user typed.
+    other = "https://proxy.example.com/v1/chat/completions"
+    assert _model_params(other, "deepseek-chat") == {"model": "deepseek-chat"}

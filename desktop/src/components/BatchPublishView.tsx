@@ -1912,21 +1912,10 @@ export function BatchPublishView({
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">批量投稿</h1>
           <p className="mt-1 text-xs text-muted-foreground">
-            列表自动保稿、切页不丢；点击任意稿件在右侧预览缩略图、修改独立排期并逐条确认。
+            一次放进很多视频，排好时间一起发。内容会自动保存。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface-subtle/60 px-2.5 py-1.5 text-xs">
-            <span className="font-medium text-foreground">自动识别填写</span>
-            <Switch
-              aria-label="自动识别填写"
-              checked={autoSmartFill}
-              onCheckedChange={(checked) => {
-                setAutoSmartFill(checked);
-                writeAutoSmartFillSetting(checked);
-              }}
-            />
-          </label>
           {rows.length > 0 && (
             <Button variant="ghost" size="sm" onClick={() => setShowClearConfirm(true)}>
               <Trash2 className="h-3.5 w-3.5" />
@@ -1939,7 +1928,7 @@ export function BatchPublishView({
           </Button>
           <Button variant="outline" size="sm" onClick={() => setShowCsvModal(true)}>
             <FileSpreadsheet className="h-3.5 w-3.5" />
-            导入 Excel / CSV
+            用表格导入
           </Button>
           {rows.length > 0 && (
             <>
@@ -2236,9 +2225,9 @@ export function BatchPublishView({
           ) : (
             <>
               <Layers className="mx-auto mb-2.5 h-8 w-8 text-muted-foreground/70" />
-              <p className="text-sm font-medium">拖入视频或文件夹，一次安排整周发布</p>
+              <p className="text-sm font-medium">把所有视频拖到这里</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                只选视频也能直接导入；封面和简介均为可选，按下方规范摆放可自动识别填写。
+                标题先用文件名，放进来后再改。
               </p>
               <div className="mt-4 flex justify-center gap-2">
                 <Button
@@ -3129,11 +3118,10 @@ export function BatchPublishView({
 
       {/* Bottom usage guide & naming specification */}
       <BatchNamingGuide
-        isEmpty={rows.length === 0}
         autoSmartFill={autoSmartFill}
-        onEnableAutoSmartFill={() => {
-          setAutoSmartFill(true);
-          writeAutoSmartFillSetting(true);
+        onAutoSmartFillChange={(checked) => {
+          setAutoSmartFill(checked);
+          writeAutoSmartFillSetting(checked);
         }}
       />
 
@@ -3546,7 +3534,7 @@ export function BatchPublishView({
       <Dialog
         open={showCsvModal}
         onClose={() => setShowCsvModal(false)}
-        title="导入 Excel / CSV 发布计划"
+        title="用表格导入"
         description="支持直接选择 .xlsx 或 .csv 文件；将严格校验分组名、视频文件路径、封面路径与排期时间，不确定项会标红等待你修正。"
         maxWidthClass="max-w-xl"
       >

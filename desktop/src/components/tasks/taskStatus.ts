@@ -1,4 +1,5 @@
 import { stripAnsi } from "@/lib/logFormat";
+import { PLATFORM_LABELS } from "@/lib/api/types";
 import type {
   ContentType,
   PlatformPolicyItem,
@@ -345,8 +346,8 @@ export function humanStatusBadge(
       return { label: "待验证", variant: "warning" };
     case "unknown":
       return isJobAttentionDismissed(job)
-        ? { label: "待确认（已忽略）", variant: "secondary" }
-        : { label: "待确认", variant: "warning" };
+        ? { label: "不确定（已忽略）", variant: "secondary" }
+        : { label: "不确定", variant: "warning" };
     case "failed":
       if (isJobAttentionDismissed(job)) {
         return { label: "失败（已忽略）", variant: "secondary" };
@@ -384,7 +385,7 @@ export function describeJobDetailText(
   policies?: Record<string, PlatformPolicyItem>,
 ): string {
   if (job.status === "unknown") {
-    return "平台可能已收到该稿件，请先查作品列表后再决定是否重发。";
+    return `先去${PLATFORM_LABELS[job.platform] ?? "平台"}看一眼，这条发出去了吗？`;
   }
   if (job.status === "waiting_human") {
     return stripAnsi(job.error_detail || "等待扫码或人工安全验证完成...");
@@ -467,7 +468,7 @@ export interface BatchSummary {
   platforms: string[];
   platformStates: Record<string, PlatformAggregateState>;
   activeJob: PublishJob | null;
-  primaryCta: "去验证" | "重新登录" | "重选文件" | "处理失败" | null;
+  primaryCta: "去验证" | "去确认" | "重新登录" | "重选文件" | "处理失败" | null;
   isDry: boolean;
   isActive: boolean;
   isAttention: boolean;
@@ -625,7 +626,7 @@ export function summarizeBatch(
     if (waitingHuman > 0) {
       primaryCta = "去验证";
     } else if (unknown > 0) {
-      primaryCta = null;
+      primaryCta = "去确认";
     } else if (failed > 0) {
       const hasAuth = jobs.some(
         (j) => j.status === "failed" && !isJobAttentionDismissed(j) && j.error_code === "auth_required",
@@ -700,4 +701,24 @@ export function summarizeBatch(
     isFinished,
     canDelete,
   };
+}
+
+/** One plain phrase for what a post needs from the user, e.g. "抖音要验证". */
+export function describeAttention(batch: Pick<PublishBatch, "jobs">): string {
+  const jobs = batch.jobs.filter(isJobAttention);
+  const need = (job: PublishJob) =>
+    job.status === "waiting_human"
+      ? "要验证"
+      : job.status === "failed"
+        ? job.error_code === "auth_required"
+          ? "要重新登录"
+          : "没发成功"
+        : "不确定发没发";
+  const needs = new Set(jobs.map(need));
+  if (needs.size !== 1) return `${jobs.length} 个账号要处理`;
+  const [text] = needs;
+  const platforms = new Set(jobs.map((j) => j.platform));
+  return platforms.size === 1
+    ? `${PLATFORM_LABELS[jobs[0].platform] ?? jobs[0].platform}${text}`
+    : `${jobs.length} 个账号${text}`;
 }

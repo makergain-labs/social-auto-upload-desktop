@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  AlertCircle,
   BookOpen,
   Check,
   ChevronDown,
@@ -11,13 +10,12 @@ import {
   Sparkles,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Switch } from "@/components/ui/switch";
 
 interface BatchNamingGuideProps {
-  isEmpty: boolean;
   autoSmartFill: boolean;
-  onEnableAutoSmartFill: () => void;
+  onAutoSmartFillChange: (enabled: boolean) => void;
 }
 
 const RULES_ROWS: Array<{ type: string; example: string; effect: string }> = [
@@ -108,42 +106,13 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
   }
 }
 
-const BATCH_NAMING_GUIDE_OPEN_KEY = "sadou_batch_naming_guide_open_v1";
-const LEGACY_BATCH_NAMING_GUIDE_OPEN_KEY = "sau_desktop_batch_naming_guide_open_v1";
-
-function readGuidePref(): boolean | null {
-  try {
-    const raw =
-      localStorage.getItem(BATCH_NAMING_GUIDE_OPEN_KEY) ??
-      localStorage.getItem(LEGACY_BATCH_NAMING_GUIDE_OPEN_KEY);
-    if (raw === "1") return true;
-    if (raw === "0") return false;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function writeGuidePref(open: boolean): void {
-  try {
-    localStorage.setItem(BATCH_NAMING_GUIDE_OPEN_KEY, open ? "1" : "0");
-  } catch {
-    // ignore storage errors
-  }
-}
-
 export function BatchNamingGuide({
-  isEmpty,
   autoSmartFill,
-  onEnableAutoSmartFill,
+  onAutoSmartFillChange,
 }: BatchNamingGuideProps) {
-  const [sectionOpen, setSectionOpen] = useState<boolean>(() => {
-    const saved = readGuidePref();
-    return saved !== null ? saved : isEmpty;
-  });
+  const [sectionOpen, setSectionOpen] = useState(false);
   const [showFullRules, setShowFullRules] = useState(false);
   const [copied, setCopied] = useState(false);
-  const prevIsEmptyRef = useRef(isEmpty);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -167,23 +136,6 @@ export function BatchNamingGuide({
     }, 2000);
   };
 
-  // Only auto-collapse once when transitioning from empty -> populated if the user hasn't
-  // explicitly chosen a preference. Never override a saved collapse/expand choice.
-  useEffect(() => {
-    if (prevIsEmptyRef.current && !isEmpty && readGuidePref() === null) {
-      setSectionOpen(false);
-    }
-    prevIsEmptyRef.current = isEmpty;
-  }, [isEmpty]);
-
-  const handleToggleSection = () => {
-    setSectionOpen((prev) => {
-      const next = !prev;
-      writeGuidePref(next);
-      return next;
-    });
-  };
-
   return (
     <Card className="border-border/80 bg-surface-subtle/30">
       <CardContent className={sectionOpen ? "space-y-3.5 p-4" : "px-4 py-2.5"}>
@@ -191,34 +143,28 @@ export function BatchNamingGuide({
           <div className="flex min-w-0 items-center gap-2">
             <BookOpen className="h-4 w-4 shrink-0 text-primary" />
             <span className="text-xs font-semibold text-foreground">
-              批量导入使用姿势与命名规范
+              怎么自动带上封面和标签？
             </span>
-            {!sectionOpen && (
-              <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
-                只选视频也能导入；支持「多文件一起选」与「一稿一文件夹」自动配对封面与简介
-              </span>
-            )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {sectionOpen && (
+              <button
+                type="button"
+                onClick={() => void handleCopyForAi()}
+                title="复制后发给 AI 助手，让它帮你把文件夹整理好"
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+              >
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{copied ? "已复制" : "复制给 AI，让它帮我整理"}</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => void handleCopyForAi()}
-              title="复制给 AI 的目录与命名规范指令"
-              className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
-                copied
-                  ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
-                  : "border-border bg-card text-foreground hover:bg-muted"
-              }`}
-            >
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              <span>{copied ? "已复制" : "复制给 AI"}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleToggleSection}
+              aria-expanded={sectionOpen}
+              onClick={() => setSectionOpen((open) => !open)}
               className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              <span>{sectionOpen ? "收起" : "展开查看"}</span>
+              <span>{sectionOpen ? "收起" : "看看"}</span>
               {sectionOpen ? (
                 <ChevronUp className="h-3.5 w-3.5" />
               ) : (
@@ -230,17 +176,14 @@ export function BatchNamingGuide({
 
         {sectionOpen && (
           <>
-            {!autoSmartFill && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/75 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                  <span>自动识别填写当前已关闭，导入时仅添加视频文件。</span>
-                </div>
-                <Button type="button" size="sm" variant="outline" onClick={onEnableAutoSmartFill}>
-                  立即开启
-                </Button>
-              </div>
-            )}
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+              <span>按文件名自动填好标题、标签、封面和简介</span>
+              <Switch
+                aria-label="自动识别填写"
+                checked={autoSmartFill}
+                onCheckedChange={onAutoSmartFillChange}
+              />
+            </label>
 
             <div className="grid gap-3 md:grid-cols-2">
               {/* Method 1: flat multi-file */}
@@ -248,9 +191,8 @@ export function BatchNamingGuide({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                     <Files className="h-4 w-4 text-primary" />
-                    <span>① 多个文件一起选</span>
+                    <span>文件放在一起，名字一样</span>
                   </div>
-                  <span className="text-[11px] text-muted-foreground">轻量快速</span>
                 </div>
                 <pre className="mt-2.5 overflow-x-auto rounded-md border border-border/70 bg-surface-subtle/70 px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground">
 {`环湖骑行 #骑行 #户外.mp4
@@ -272,12 +214,11 @@ export function BatchNamingGuide({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                     <FolderTree className="h-4 w-4 text-primary" />
-                    <span>② 一稿一个文件夹</span>
+                    <span>一条视频一个文件夹</span>
                     <Badge variant="info" className="text-[10px]">
                       推荐
                     </Badge>
                   </div>
-                  <span className="text-[11px] text-muted-foreground">多封面 / 整周排期</span>
                 </div>
                 <pre className="mt-2.5 overflow-x-auto rounded-md border border-border/70 bg-surface-subtle/70 px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground">
 {`本周投稿/
@@ -301,7 +242,7 @@ export function BatchNamingGuide({
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" />
                 <span>
                   支持自动识别标题、#标签、简介（.txt / .md）及 16:9、4:3、3:4
-                  多比例封面；也可以用顶部「导入 Excel / CSV」按表格导入。
+                  多比例封面；也可以用顶部的「用表格导入」。
                 </span>
               </div>
               <button
@@ -309,7 +250,7 @@ export function BatchNamingGuide({
                 onClick={() => setShowFullRules((prev) => !prev)}
                 className="inline-flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
               >
-                <span>{showFullRules ? "收起完整规则" : "查看完整命名规则与操作步骤"}</span>
+                <span>{showFullRules ? "收起完整规则" : "查看全部规则"}</span>
                 {showFullRules ? (
                   <ChevronUp className="h-3.5 w-3.5" />
                 ) : (

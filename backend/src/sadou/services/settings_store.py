@@ -122,6 +122,9 @@ from sadou.state_machine import (
 )
 
 
+_UPDATE_CHANNEL_CHOSEN_KEY = "updates.channel_chosen"
+
+
 class SettingsServiceMixin:
     """Mixin providing settings_store domain operations for ControlPlaneService."""
 
@@ -259,8 +262,11 @@ class SettingsServiceMixin:
         return self.get_notification_settings()
 
 
-    def get_update_settings(self, *, default_channel: str = "stable") -> dict[str, Any]:
-        safe_default = default_channel if default_channel in ("stable", "beta") else "stable"
+    # Follows the installed build (set by UpdateManager): preview builds get preview updates.
+    default_update_channel = "stable"
+
+    def get_update_settings(self) -> dict[str, Any]:
+        safe_default = self.default_update_channel
         row = self.db.fetchone("SELECT * FROM update_settings WHERE id = 'default'")
         if row is None:
             return {
@@ -274,7 +280,15 @@ class SettingsServiceMixin:
         return {
             "auto_check": bool(row["auto_check"]),
             "auto_download_install": bool(row["auto_download_install"]),
-            "channel": str(row["channel"]),
+            # Older versions stored "stable" on every check, so "stable" only counts
+            # as the user's own choice when it was marked as one.
+            "channel": (
+                "stable"
+                if self.get_kv(_UPDATE_CHANNEL_CHOSEN_KEY) and row["channel"] == "stable"
+                else "beta"
+                if row["channel"] == "beta"
+                else safe_default
+            ),
             "skipped_version": str(row["skipped_version"] or ""),
             "last_checked_at": row["last_checked_at"],
             "updated_at": str(row["updated_at"] or ""),
@@ -297,7 +311,11 @@ class SettingsServiceMixin:
             if auto_download_install is None
             else bool(auto_download_install)
         )
-        next_channel = current["channel"] if channel is None else str(channel).strip().lower()
+        if channel is None:
+            row = self.db.fetchone("SELECT channel FROM update_settings WHERE id = 'default'")
+            next_channel = str(row["channel"]) if row else "stable"
+        else:
+            next_channel = str(channel).strip().lower()
         if next_channel not in ("stable", "beta"):
             raise ValueError(f"Unsupported update channel: {next_channel!r} (expected 'stable' or 'beta')")
         next_skipped = (
@@ -332,6 +350,8 @@ class SettingsServiceMixin:
                     now,
                 ),
             )
+        if channel is not None:
+            self.set_kv(_UPDATE_CHANNEL_CHOSEN_KEY, True)
         return self.get_update_settings()
 
 

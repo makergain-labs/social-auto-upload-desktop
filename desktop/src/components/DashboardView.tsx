@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { TabsBar } from "@/components/ui/tabs";
+import { formatBeijingTime } from "@/components/tasks/taskStatus";
 import {
   CONTENT_TYPE_LABELS,
   PLATFORM_LABELS,
@@ -129,7 +130,6 @@ export function DashboardView({
   const [overview, setOverview] = useState<AnalyticsOverview | null>(null);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [showAddAccount, setShowAddAccount] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [refreshFeedback, setRefreshFeedback] = useState<"idle" | "done" | "error">("idle");
@@ -218,18 +218,25 @@ export function DashboardView({
     return map;
   }, [groups]);
 
-  const scheduledOrActiveJobs = useMemo(() => {
-    const rows: Array<{ batch: PublishBatch; job: PublishJob }> = [];
-    for (const b of batches) {
-      for (const j of b.jobs) {
-        if (isJobDryRun(j)) continue;
-        if (["running", "queued"].includes(j.status)) {
-          rows.push({ batch: b, job: j });
-        }
+  // One row per post and time: the platforms it goes to share the row.
+  const plannedPosts = useMemo(() => {
+    const rows = new Map<string, { batch: PublishBatch; jobs: PublishJob[]; dueAt: string }>();
+    for (const batch of batches) {
+      for (const job of batch.jobs) {
+        if (isJobDryRun(job) || !["running", "queued"].includes(job.status)) continue;
+        const dueAt = String(job.payload?.scheduled_at ?? batch.scheduled_at ?? "").trim();
+        const key = `${batch.id}|${dueAt}`;
+        const row = rows.get(key);
+        if (row) row.jobs.push(job);
+        else rows.set(key, { batch, jobs: [job], dueAt });
       }
     }
-    return rows;
+    const time = (iso: string) => (iso ? new Date(iso).getTime() : 0);
+    return [...rows.values()].sort((a, b) => time(a.dueAt) - time(b.dueAt));
   }, [batches]);
+  const needsThisComputer = plannedPosts.some(
+    (p) => p.dueAt && p.jobs.some((j) => j.status === "queued" && j.payload?.schedule_strategy !== "platform"),
+  );
 
   // First-time onboarding experience when no accounts exist yet
   if (accounts.length === 0) {
@@ -449,12 +456,12 @@ export function DashboardView({
         }`}
       >
       {/* Normal scheduled & in-progress jobs kept strictly separate from anomalies */}
-      {scheduledOrActiveJobs.length > 0 && (
+      {plannedPosts.length > 0 && (
         <Card>
           <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <CalendarDays className="h-4 w-4 text-sky-600" />
-              今日与近期发布计划 / 进行中（{scheduledOrActiveJobs.length}）
+              近期发布计划（{plannedPosts.length}）
             </CardTitle>
             <Button variant="ghost" size="sm" onClick={onNavigateCalendar}>
               打开发布日历
@@ -462,80 +469,50 @@ export function DashboardView({
             </Button>
           </CardHeader>
           <CardContent className="space-y-2">
-            {scheduledOrActiveJobs.slice(0, 6).map(({ batch, job }) => {
-              const prog = progressMap[job.id];
-              const dueRaw = String(job.payload?.scheduled_at ?? batch.scheduled_at ?? "").trim();
-              const dueText = dueRaw
-                ? new Date(dueRaw).toLocaleString("zh-CN", {
-                    timeZone: "Asia/Shanghai",
-                    month: "2-digit",
-                    day: "2-digit",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    hour12: false,
-                  })
-                : "";
-              const isPlatformSched = job.payload?.schedule_strategy === "platform";
+            {plannedPosts.slice(0, 6).map(({ batch, jobs, dueAt }) => {
+              const running = jobs.find((j) => j.status === "running");
+              const prog = running ? progressMap[running.id] : undefined;
+              const allPaused = jobs.every((j) => j.paused);
+              const platforms = [...new Set(jobs.map((j) => j.platform))];
               return (
                 <div
-                  key={job.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface-subtle/40 px-3 py-2 text-xs"
+                  key={`${batch.id}|${dueAt}`}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface-subtle/40 px-3 py-2 text-xs"
                 >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <PlatformIcon platform={job.platform} size="xs" />
-                    <Badge variant={job.status === "running" ? "info" : job.paused ? "warning" : "outline"}>
-                      {job.status === "running"
-                        ? "执行中"
-                        : job.paused
-                          ? "已暂停"
-                          : dueText
-                            ? "已排期"
-                            : "排队中"}
-                    </Badge>
-                    <span className="truncate font-medium">{batch.title_hint || "未命名稿件"}</span>
-                    <span className="text-muted-foreground">
-                      · {PLATFORM_LABELS[job.platform] ?? job.platform}
-                    </span>
-                    {dueText && (
-                      <span className="tabular-nums text-muted-foreground">
-                        {dueText}（{isPlatformSched ? "平台排期" : "本机排期"}）
+                  <div className="min-w-0 space-y-1">
+                    <div className="truncate font-medium">{batch.title_hint || "未命名稿件"}</div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+                      <span className="flex items-center gap-1">
+                        {platforms.map((p) => (
+                          <span key={p} title={PLATFORM_LABELS[p] ?? p}>
+                            <PlatformIcon platform={p} size="xs" />
+                          </span>
+                        ))}
                       </span>
-                    )}
-                    {job.status === "running" && prog && (
-                      <span className="tabular-nums text-muted-foreground">{prog.percent}%</span>
-                    )}
+                      <span className="tabular-nums">
+                        {running
+                          ? `正在发布${prog ? ` ${prog.percent}%` : ""}`
+                          : allPaused
+                            ? "已暂停"
+                            : dueAt
+                              ? formatBeijingTime(dueAt)
+                              : "马上发布"}
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    {!job.clicked_publish && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={busyId === job.id}
-                        onClick={async () => {
-                          setBusyId(job.id);
-                          try {
-                            await sauApi.cancelJob(job.id, "用户在工作台取消任务");
-                            onRefresh();
-                            await loadAnalytics();
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
-                      >
-                        取消
-                      </Button>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => onOpenLogsCenter(batch.id, job.id)}
-                    >
-                      查看详情
-                    </Button>
-                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onOpenLogsCenter(batch.id, running?.id ?? jobs[0].id)}
+                  >
+                    查看
+                  </Button>
                 </div>
               );
             })}
+            {needsThisComputer && (
+              <p className="px-1 text-xs text-muted-foreground">到点时电脑和软件要开着。</p>
+            )}
           </CardContent>
         </Card>
       )}

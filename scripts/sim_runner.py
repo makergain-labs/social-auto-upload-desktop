@@ -205,6 +205,9 @@ def main(argv: list[str] | None = None) -> int:
     rule_key = str((matched or {}).get("key") or f"{req.job_id}:{req.platform}:{req.title}")
     attempt = _bump_attempt(args.state, rule_key)
 
+    if action == "crash_after_commit" and (matched or {}).get("once") and attempt > 1:
+        action = "success"
+
     if action == "success":
         return _emit_success(req, delay=delay)
 

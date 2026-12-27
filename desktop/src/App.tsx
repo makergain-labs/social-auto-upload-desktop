@@ -298,6 +298,10 @@ export default function App() {
     [pendingRetryJobsRef, upsertLoginSession],
   );
 
+  const waitingDraftCount = useMemo(
+    () => batches.reduce((n, b) => n + b.jobs.filter(isJobDraftSaved).length, 0),
+    [batches],
+  );
   const attentionCount = useMemo(() => {
     let cnt = 0;
     for (const b of batches) {
@@ -420,6 +424,7 @@ export default function App() {
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         draftCount={drafts.length}
+        waitingDraftCount={waitingDraftCount}
         attentionCount={attentionCount}
         expiredAccountCount={expiredAccountCount}
         hasUpdateAvailable={hasUpdateAvailable}
