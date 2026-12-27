@@ -249,6 +249,7 @@ jobs:
             --artifacts-dir release-assets \
             --output release-assets/release-manifest.json \
             --checksums-output release-assets/SHA256SUMS.txt \
+            --notes-file "docs/release-notes/${{ needs.resolve-version.outputs.tag }}.md" \
             --require-signature
 
       - name: Create or update GitHub Release
@@ -307,6 +308,10 @@ jobs:
           ---
           EOF
           )"
+          NOTES_FILE="docs/release-notes/${TAG}.md"
+          if [[ -f "${NOTES_FILE}" ]]; then
+            NOTES_HEADER="$(cat "${NOTES_FILE}")"$'\n\n'"${NOTES_HEADER}"
+          fi
           if gh release view "${TAG}" >/dev/null 2>&1; then
             EXISTING_SHA="$(gh api "repos/${REPO}/git/ref/tags/${TAG}" --jq '.object.sha' 2>/dev/null || true)"
             if [[ -n "${EXISTING_SHA}" && "${EXISTING_SHA}" != "${{ github.sha }}" ]]; then
