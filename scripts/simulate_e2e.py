@@ -1179,7 +1179,7 @@ def run_ui_simulation(
     vite_env["VITE_DAEMON_URL"] = daemon.base_url
     vite_env["VITE_DAEMON_TOKEN"] = daemon.token
     vite_proc = subprocess.Popen(
-        ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(vite_port), "--strictPort"],
+        [shutil.which("npm") or "npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(vite_port), "--strictPort"],
         cwd=str(DESKTOP_DIR),
         env=vite_env,
         stdout=subprocess.PIPE,
@@ -1206,14 +1206,19 @@ def run_ui_simulation(
             def on_console(msg: Any) -> None:
                 if msg.type == "error":
                     text = msg.text
-                    # Ignore intentional favicon/font noise if external, keep all app errors.
+                    if text.startswith("Failed to load resource"):
+                        return  # on_response checks these, with the URL
                     report.console_errors.append(text)
 
             def on_pageerror(err: Any) -> None:
                 report.page_errors.append(str(err))
 
             def on_response(resp: Any) -> None:
-                if resp.status >= 400:
+                # Normal on a first run: a setting that was never saved, a thumbnail without ffmpeg.
+                expected_404 = resp.status == 404 and (
+                    "/api/v1/kv/" in resp.url or "/api/v1/media/thumbnail" in resp.url
+                )
+                if resp.status >= 400 and not expected_404:
                     report.http_errors.append(f"{resp.status} {resp.request.method} {resp.url}")
 
             page.on("console", on_console)
@@ -1285,7 +1290,7 @@ def run_ui_simulation(
 
                 # UI-2: AccountsView - create group + create Douyin & Bilibili accounts + search
                 def _ui2() -> str:
-                    page.get_by_role("button", name="账号管理").click()
+                    page.get_by_role("button", name="账号与分组").click()
                     page.get_by_role("button", name="发布分组", exact=False).first.click()
                     page.get_by_role("button", name="新建分组").first.click()
                     g_dlg = page.get_by_role("dialog")
@@ -1350,7 +1355,10 @@ def run_ui_simulation(
                     title_input.fill("UI端到端演练视频")
 
                     # Select Douyin account
-                    page.get_by_text("UI抖音主号").first.click()
+                    page.get_by_role("button", name="选择账号", exact=True).click()
+                    picker = page.get_by_role("dialog")
+                    picker.get_by_text("UI抖音主号").first.click()
+                    picker.get_by_role("button", name="确认选择", exact=False).click()
                     page.wait_for_timeout(200)
 
                     # Save local draft first
@@ -1358,23 +1366,8 @@ def run_ui_simulation(
                     save_draft_btn.first.click()
                     page.wait_for_timeout(400)
 
-                    # Enable opt-in developer dry-run mode (hidden by default in production UI)
-                    page.evaluate("() => localStorage.setItem('sadou_dev_dry_run_enabled_v1', '1')")
-                    page.reload()
-                    page.wait_for_timeout(400)
-                    page.get_by_role("button", name="新建投稿").click()
-                    page.wait_for_timeout(300)
-
-                    # Re-upload video via hidden file input after reload
-                    file_inputs = page.locator('input[type="file"]')
-                    file_inputs.first.set_input_files(str(fixtures["video"]))
-                    page.wait_for_timeout(800)
-                    page.locator('input[placeholder*="标题"]').first.fill("UI端到端演练视频")
-                    page.get_by_text("UI抖音主号").first.click()
-                    page.wait_for_timeout(200)
-
                     # Ensure Dry-Run execution mode selected
-                    page.get_by_role("button", name="模拟演练", exact=False).first.click()
+                    page.get_by_role("button", name="先演练", exact=True).click()
                     page.wait_for_timeout(150)
 
                     # Open submit confirm dialog via the form submit button
@@ -1388,6 +1381,8 @@ def run_ui_simulation(
                     # Should redirect to LogsView and show dry-run success via SSE
                     page.get_by_text("UI端到端演练视频").first.wait_for(state="visible", timeout=10000)
                     page.get_by_text("演练完成").first.wait_for(state="visible", timeout=15000)
+                    page.keyboard.press("Escape")  # close the task details drawer
+                    page.wait_for_timeout(400)
                     return "Content tabs, video intake, draft save, dry-run submit & SSE success OK"
 
                 ui_step("UI-3 PublishComposer full dry-run flow", "03_publish_done", _ui3)
@@ -1459,7 +1454,9 @@ def run_ui_simulation(
                         },
                     )
                     assert st == 201
-                    page.get_by_role("button", name="发布日历").click()
+                    page.get_by_role("button", name="任务中心").click()
+                    page.wait_for_timeout(300)
+                    page.locator("main").get_by_role("button", name="日历", exact=True).click()
                     page.wait_for_timeout(500)
                     page.get_by_role("button", name="下个月").click()
                     page.wait_for_timeout(200)
@@ -1510,7 +1507,9 @@ def run_ui_simulation(
                     assert st == 201
                     _wait_for_jobs(daemon, b_unk["id"], {"unknown"})
 
-                    page.get_by_role("button", name="投稿记录").click()
+                    page.get_by_role("button", name="任务中心").click()
+                    page.wait_for_timeout(300)
+                    page.locator("main").get_by_role("button", name="列表", exact=True).click()
                     page.wait_for_timeout(600)
 
                     # Switch to formal publish filter
@@ -1519,16 +1518,16 @@ def run_ui_simulation(
                         formal.first.click()
                         page.wait_for_timeout(300)
 
-                    # Select unknown batch & resolve via UI
+                    # Select unknown batch & dismiss its reminder via UI
                     page.get_by_text("UI_UNKNOWN_JOB").first.click()
                     page.wait_for_timeout(300)
-                    resolve_trigger = page.get_by_role("button", name="去核对").first
-                    resolve_trigger.click()
-                    dlg = page.get_by_role("dialog")
-                    dlg.wait_for(state="visible", timeout=5000)
-                    dlg.get_by_role("button", name="确认已发布", exact=False).click()
-                    dlg.wait_for(state="hidden", timeout=5000)
-                    page.wait_for_timeout(500)
+                    page.get_by_text("待确认", exact=True).first.wait_for(state="visible", timeout=5000)
+                    # An unknown result is never offered for a blind repost.
+                    assert page.locator("button:has-text('补投')").count() == 0
+                    page.get_by_role("button", name="忽略", exact=True).click()
+                    page.get_by_role("button", name="恢复提醒").first.wait_for(state="visible", timeout=5000)
+                    page.keyboard.press("Escape")  # close the task details drawer
+                    page.wait_for_timeout(400)
 
                     # Select failed batch & retry via UI
                     page.get_by_text("UI_RETRY_JOB").first.click()
@@ -1536,16 +1535,18 @@ def run_ui_simulation(
                     retry_btn = page.locator("button:has-text('补投'), button:has-text('重试')").first
                     retry_btn.click()
                     _wait_for_jobs(daemon, b_fail["id"], {"success"}, timeout=15.0)
-                    return "LogsView resolve-unknown & retry-failed executed cleanly via UI"
+                    page.keyboard.press("Escape")
+                    page.wait_for_timeout(400)
+                    return "LogsView dismiss-unknown & retry-failed executed cleanly via UI"
 
-                ui_step("UI-7 LogsView resolve unknown & retry failed", "07_logs", _ui7)
+                ui_step("UI-7 LogsView dismiss unknown & retry failed", "07_logs", _ui7)
 
                 # UI-8: SettingsView tabs + theme + sidebar collapse
                 def _ui8() -> str:
                     page.get_by_role("button", name="设置").click()
                     page.wait_for_timeout(300)
                     main_area = page.locator("main")
-                    for tab in ("常规与提醒", "发布模板", "隐私与免责声明", "开发者与 AI 接入", "关于与更新"):
+                    for tab in ("常规", "AI 接入", "平台状态", "运行日志", "关于与更新"):
                         t_btn = main_area.get_by_role("button", name=tab, exact=False)
                         t_btn.first.click()
                         page.wait_for_timeout(150)
@@ -1601,7 +1602,7 @@ def main(argv: list[str] | None = None) -> int:
         started_at=datetime.now(timezone.utc).isoformat(),
     )
 
-    with tempfile.TemporaryDirectory(prefix="sau-sim-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="sau-sim-", ignore_cleanup_errors=True) as tmp:
         tmp_root = Path(tmp)
         fixtures = generate_fixtures(tmp_root / "fixtures")
 

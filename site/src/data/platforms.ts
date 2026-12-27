@@ -199,8 +199,8 @@ export const PLATFORMS: PlatformSpec[] = [
     brandFg: "#FFFFFF",
     icon: xiaohongshuIcon,
     highRisk: true,
-    noteZh: "默认高风控保护，需手动确认启用",
-    noteEn: "High-risk guard on by default (opt-in)",
+    noteZh: "暂不支持自动投稿",
+    noteEn: "Automated posting not available",
   },
 
   // Overseas (7)

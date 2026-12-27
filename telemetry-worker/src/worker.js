@@ -1182,7 +1182,7 @@ const WEATHER_META = {
   regressed_degraded: { label: "刚转多云", cls: "st-warn" },
   persistent_outage: { label: "持续阴雨", cls: "st-err" },
   persistent_degraded: { label: "局部阵雨", cls: "st-warn" },
-  high_risk: { label: "大风风控", cls: "st-risk" },
+  high_risk: { label: "暂不支持投稿", cls: "st-risk" },
   recovered: { label: "雨过天晴", cls: "st-ok" },
   operational: { label: "晴朗", cls: "st-ok" },
   no_data: { label: "待观测", cls: "st-none" },
@@ -1841,7 +1841,7 @@ function renderWeatherRow(entry, granularity, selectedVersion) {
           ? `v${escapeHtml(seen[0])} 等 ${seen.length} 版`
           : "等待上报";
   const subParts = [regionText];
-  if (entry.status === "high_risk") subParts.push("建议低频发布");
+  if (entry.status === "high_risk") subParts.push("暂不支持投稿");
   if (entry.since_label) subParts.push(escapeHtml(entry.since_label));
   if (entry.trend === "regressed" && errLabel) subParts.push(escapeHtml(errLabel));
 

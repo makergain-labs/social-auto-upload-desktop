@@ -29,6 +29,7 @@ import html
 import json
 import os
 import socket
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1516,7 +1517,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from patchright.sync_api import sync_playwright
 
-    with tempfile.TemporaryDirectory(prefix="sadou-shots-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="sadou-shots-", ignore_cleanup_errors=True) as tmp:
         tmp_root = Path(tmp)
         home_dir = tmp_root / "demo_home"
         media_src_dir = tmp_root / "media_src"
@@ -1536,7 +1537,7 @@ def main(argv: list[str] | None = None) -> int:
         vite_env["VITE_DAEMON_URL"] = daemon.base_url
         vite_env["VITE_DAEMON_TOKEN"] = daemon.token
         vite_proc = subprocess.Popen(
-            ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(vite_port), "--strictPort"],
+            [shutil.which("npm") or "npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(vite_port), "--strictPort"],
             cwd=str(DESKTOP_DIR),
             env=vite_env,
             stdout=subprocess.PIPE,
@@ -1552,7 +1553,12 @@ def main(argv: list[str] | None = None) -> int:
                 browser = p.chromium.launch(
                     executable_path=chrome_exe,
                     headless=True,
-                    args=["--disable-gpu", "--no-sandbox"],
+                    args=[
+                        "--disable-gpu",
+                        "--no-sandbox",
+                        # Mocked routes make newer Chrome refuse calls to the local daemon.
+                        "--disable-features=LocalNetworkAccessChecks",
+                    ],
                 )
                 try:
                     cover_169, cover_34 = _generate_covers(browser, media_src_dir)

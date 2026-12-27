@@ -14,7 +14,7 @@
 ![Windows x64](https://img.shields.io/badge/Windows-x64%20(.exe)-0078D4?logo=windows)
 ![CLI & MCP Ready](https://img.shields.io/badge/AI%20Agent-CLI%20%26%20MCP%20Ready-10B981)
 
-[官方网站](https://sadou.makergain.com) · [安装教程](https://sadou.makergain.com/install/) · [批量投稿对比](https://sadou.makergain.com/batch-publish/) · [MCP 指南](https://sadou.makergain.com/mcp/) · [下载安装](#安装与快速开始) · [界面预览](#界面预览) · [支持平台](#支持平台) · [建议与反馈](https://github.com/makergain-labs/social-auto-upload-desktop/issues)
+[English](README.en.md) · [官方网站](https://sadou.makergain.com) · [安装教程](https://sadou.makergain.com/install/) · [批量投稿对比](https://sadou.makergain.com/batch-publish/) · [MCP 指南](https://sadou.makergain.com/mcp/) · [下载安装](#安装与快速开始) · [界面预览](#界面预览) · [支持平台](#支持平台) · [建议与反馈](https://github.com/makergain-labs/social-auto-upload-desktop/issues)
 
 <br />
 
@@ -35,7 +35,7 @@
 > 产品中文名为 **撒豆自动投稿**，英文名为 **Sadou**，取意“撒豆成兵”，也呼应 `social-auto-upload` 的桌面端形态——把一条内容一次分发到多个平台的繁琐流程，变成像“撒豆”一样轻松可控的本地工作流。
 >
 > **当前版本状态：Alpha（早期预览版）**
-> 本项目目前处于 **Alpha 预览版**阶段，仍在快速迭代中，界面交互、功能细节与各平台适配可能会持续调整；首次上手建议先使用内置的 Dry-Run 演练模式体验。**非常欢迎大家下载试用，并随时通过 [GitHub Issues](https://github.com/makergain-labs/social-auto-upload-desktop/issues) 提交使用体验、功能建议或平台适配问题反馈！**
+> 本项目目前处于 **Alpha 预览版**阶段，仍在快速迭代中，界面交互、功能细节与各平台适配可能会持续调整；首次上手建议先用「先演练」模式体验。**非常欢迎大家下载试用，并随时通过 [GitHub Issues](https://github.com/makergain-labs/social-auto-upload-desktop/issues) 提交使用体验、功能建议或平台适配问题反馈！**
 
 ---
 
@@ -93,9 +93,11 @@
 - **双击即用，零环境配置**
   安装包内嵌裁剪后的独立 Python 运行时与锁定依赖，无需安装 Python / `uv` / `git`；直接复用本机已安装的 Chrome / Edge / Brave（不打包 300 MB 浏览器），为每个账号分配独立的本地隔离空间。
 - **一站式多形态发片工作台**
-  完整提供「工作台、新建投稿、批量投稿、草稿箱、发布日历、投稿记录、账号管理、设置」流程；支持 **视频、图文、文章** 三种内容形态、多分组与多账号管理、发布模板、素材拖拽自动识别封面比例与 SHA-256，以及北京时间定时排期。
+  完整提供「工作台、新建投稿、批量投稿、草稿箱、任务中心、账号与分组、设置」流程；支持 **视频、图文、文章、音频** 四种内容形态、多分组与多账号管理、发布模板、素材拖拽自动识别封面比例与 SHA-256，以及北京时间定时排期。
 - **防重投安全状态机**
-  同平台任务串行执行；显式区分 `waiting_human`（扫码 / 滑块人工接力）与 `unknown`（点击发布后断连或超时，**永不自动盲目重投**），支持 Dry-Run 演练、单平台失败一键补投与人工确认结果。
+  同平台任务串行执行；显式区分 `waiting_human`（扫码 / 滑块人工接力）与 `unknown`（点击发布后断连或超时，**永不自动盲目重投**），支持先演练、单平台失败一键补投与人工确认结果。
+- **尽量降低账号风险，但不保证**
+  使用你本机的真实浏览器和平台自带的发布页面，优先用平台自己的定时功能；同平台多个账号会自动错开时间。这些做法能降低风险，**但不保证账号不被限制**。视频号、头条、知乎等平台还可以选「我来点」：软件填好并存为平台草稿，你检查后自己点发布。
 - **Cookie 零上云 & 多渠道提醒**
   账号登录态、浏览器 Profile、台账与日志全部保存在你自己的电脑本地；可选开启系统桌面通知，或添加多个免密群机器人 / Webhook（自动识别飞书、企业微信、钉钉、Discord、Slack、Bark、Server酱及通用 Webhook）。
 - **23 平台实时状态页 & 透明匿名共建**
@@ -130,7 +132,7 @@
 | 雪球 | 文章 | ✅ 已支持 |
 | 爱奇艺 | 视频 | ✅ 已支持 |
 | 小宇宙 | 音频 | ✅ 已支持 |
-| 小红书 | 视频 / 图文 | ⚠️ 默认高风控保护（需在平台策略中手动确认启用） |
+| 小红书 | 视频 / 图文 | ⛔ 暂不支持自动投稿（为保护账号，软件、CLI 与 MCP 均不可用） |
 
 ### 海外平台（7 个）
 
@@ -166,9 +168,9 @@
 
 ### 三步发出第一条内容
 
-1. 打开「撒豆自动投稿」，在 **「账号管理」** 新建账号并扫码登录（每个账号使用独立本地浏览器 Profile，互不串号）。
+1. 打开「撒豆自动投稿」，在 **「账号与分组」** 新建账号并扫码登录（每个账号使用独立本地浏览器 Profile，互不串号）。
 2. 进入 **「新建投稿」** 或 **「批量投稿」**，拖入视频 / 图文 / 文章素材，填写标题、标签、封面或套用发布模板。
-3. 选择立即发布或按北京时间定时排期（在 **「发布日历」** 与 **「投稿记录」** 实时查看进度、日志与回执；首次使用建议先勾选 Dry-Run 演练）。
+3. 选择立即发布或按北京时间定时排期（在 **「任务中心」** 实时查看进度、日志与回执；首次使用建议先选「先演练」）。
 
 ---
 
@@ -215,7 +217,7 @@ sadou --json batches retry-failed bat_xxx
 | `~/.sadou/logs/daemon-YYYY-MM-DD.log` | `0700` 目录 / `0600` 文件 | 每日滚动运行日志，**启动时与每 6 小时自动清理 7 天前日志**（含 `job_logs` 表中 7 天前记录；投稿任务台账本身永久保留） |
 | `~/.sadou/daemon.token` & `daemon.json` | `0600` | 本地随机 32 字节 Bearer Token 与动态端口 |
 
-你可以在桌面端 **「设置 → 常规与提醒 → 本地数据与日志」** 中一键导出脱敏日志包（自动剔除 Token、Cookie、代理密码与本机用户路径）、清理旧日志，或清理可释放的孤立媒体副本（**绝不会触碰你的原始素材文件**）；任务级日志也可在侧边栏 **「投稿记录」** 中查看。
+你可以在桌面端 **「设置 → 常规与提醒 → 本地数据与日志」** 中一键导出脱敏日志包（自动剔除 Token、Cookie、代理密码与本机用户路径）、清理旧日志，或清理可释放的孤立媒体副本（**绝不会触碰你的原始素材文件**）；任务级日志也可在侧边栏 **「任务中心」** 中查看。
 
 ```bash
 uv run --directory backend sadou --json storage
@@ -290,7 +292,7 @@ pwsh -ExecutionPolicy Bypass -File packaging/windows/build.ps1 -Version 0.1.0
 
 ### 开源致谢
 
-- 本项目代码采用 **[MIT License](LICENSE)** 开源。
+- 本项目代码采用 **[MIT License](LICENSE)** 开源，上游署名见 [`NOTICE`](NOTICE)。
 - 感谢 [`dreammis/social-auto-upload`](https://github.com/dreammis/social-auto-upload)（MIT）及上游贡献者。
 - 打包脚本结构参考了双架构通用 macOS `.pkg` 与 Inno Setup Windows 发布流程的最佳实践。
 

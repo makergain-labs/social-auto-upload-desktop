@@ -98,5 +98,20 @@ const schemas = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
   </head>
   <body class="bg-background text-foreground selection:bg-brand/20 selection:text-foreground">
     <slot />
+    <script is:inline>
+      // Keep the shown version current without redeploying the site.
+      (function () {
+        var nodes = document.querySelectorAll("[data-app-version]");
+        if (!nodes.length || typeof fetch !== "function") return;
+        fetch("https://api.github.com/repos/makergain-labs/social-auto-upload-desktop/releases?per_page=1")
+          .then(function (res) { return res.ok ? res.json() : []; })
+          .then(function (list) {
+            var tag = list[0] && list[0].tag_name;
+            if (!/^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(tag || "")) return;
+            nodes.forEach(function (el) { el.textContent = tag; });
+          })
+          .catch(function () {});
+      })();
+    </script>
   </body>
 </html>

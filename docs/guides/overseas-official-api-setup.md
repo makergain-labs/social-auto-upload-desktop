@@ -19,6 +19,7 @@
    - 用户类型选择 **External（外部）**。
    - 填写应用名称与联系邮箱，保存。
    - 在 **测试用户（Test users）** 中添加你要授权的 Google 账号邮箱。
+   - 点击 **发布应用（Publish app）**，把状态从“测试”改成“正式版（In production）”。不做这一步，授权 7 天后就会失效。
 4. 进入 **API 和服务 → 凭据 → 创建凭据 → OAuth 客户端 ID**：
    - 应用类型推荐选择 **Desktop app（桌面应用）**（若选择 Web 应用，请将 `http://127.0.0.1:8788/callback` 加入「已获授权的重定向 URI」）。
    - 创建后点击 **下载 JSON**（`client_secret_*.json`）。
@@ -35,7 +36,7 @@
 ### 常见问题
 - **提示 `Error 403: access_denied`**：确认你的 Google 账号已加入 OAuth 同意屏幕的 **Test users**。
 - **提示自定义封面上传跳过**：YouTube 要求频道完成一次手机号验证后才允许通过 API 上传自定义封面，不影响视频本体上传。
-- **Token 会过期吗？**：授权时已自动请求 `access_type=offline` 与 `prompt=consent`，Sadou 会在过期前自动用 `refresh_token` 续期。
+- **Token 会过期吗？**：授权时已自动请求 `access_type=offline` 与 `prompt=consent`，Sadou 会自动续期。但如果 Google 后台还停在“测试（Testing）”状态，Google 会让授权在 7 天后失效，需要点 **发布应用** 后重新授权一次。改密码或在 Google 账号里撤销授权后，也要重新授权。
 
 ---
 

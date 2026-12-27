@@ -1,4 +1,4 @@
-import { APP_VERSION, LINKS, type SiteCopy } from "./types";
+import { LINKS, type SiteCopy } from "./types";
 
 export const zhCopy: SiteCopy = {
   lang: "zh-CN",
@@ -24,7 +24,7 @@ export const zhCopy: SiteCopy = {
     openMenu: "展开菜单",
   },
   hero: {
-    alphaBadge: `开源免费 · MIT · social-auto-upload-desktop ${APP_VERSION}`,
+    alphaBadge: `开源免费 · MIT · social-auto-upload-desktop`,
     titleLine1: "一条内容，",
     titleHighlight: "撒豆分发 23 个平台",
     subtitle:
@@ -84,7 +84,7 @@ export const zhCopy: SiteCopy = {
       article: "文章",
       audio: "音频",
     },
-    highRiskBadge: "高风控保护",
+    highRiskBadge: "暂不支持投稿",
     officialApiBadge: "官方 API",
     statusBanner: {
       loading: "正在同步 23 平台近 24 小时实时状态…",
@@ -93,7 +93,7 @@ export const zhCopy: SiteCopy = {
       operational: "正常",
       degraded: "波动",
       outage: "异常",
-      highRisk: "高风控保护",
+      highRisk: "暂不支持投稿",
       noData: "样本不足",
       updatedPrefix: "统计窗口：近 24h",
       cta: "打开平台气象台",
@@ -238,6 +238,10 @@ export const zhCopy: SiteCopy = {
         a: "项目正在快速迭代，界面与部分平台适配可能随平台网页改版持续调整。首次上手某个平台时，建议先开启内置的 Dry-Run 演练模式；遇到问题欢迎到 GitHub Issues 反馈并附上脱敏日志包。",
       },
       {
+        q: "用它发稿，账号会被限制吗？",
+        a: "能降低风险，但不保证账号不被限制。软件用你自己的浏览器和平台自带的发布页面，同平台账号会自动错开时间，也不会重复发。发得太频繁、内容违规或平台改规则，都可能让账号受限。",
+      },
+      {
         q: "为什么不打包内置浏览器？",
         a: "打包 Chromium 会让安装包暴涨约 300 MB，且容易触发平台风控指纹异常。撒豆直接复用你本机已安装的 Chrome / Edge / Brave，既大幅缩小安装包体积，也更贴近正常日常浏览环境。",
       },
@@ -246,8 +250,8 @@ export const zhCopy: SiteCopy = {
         a: "不会。账号登录态、浏览器 Profile、台账与运行日志全部保存在你电脑本地的 ~/.sadou/ 目录（0700/0600 权限）。桌面端默认仅只读拉取公开的 23 平台状态灯；匿名投稿结果与脱敏崩溃摘要上报默认关闭，需你主动开启（严格 Opt-in）。",
       },
       {
-        q: "为什么小红书默认处于「高风控保护」状态？",
-        a: "小红书对自动化发布策略较为严格，为避免新手误操作触发风控限制，默认设为不可勾选的高风控保护状态。仅在你充分了解风险后，才可在应用内平台策略中手动确认启用。",
+        q: "可以自动发小红书吗？",
+        a: "暂时不可以。小红书对自动发布管得很严，为了保护你的账号，软件、命令行和 AI 助手里都不能发小红书。",
       },
       {
         q: "这个项目与 dreammis/social-auto-upload 是什么关系？",
@@ -308,7 +312,7 @@ export const zhCopy: SiteCopy = {
     operational: "正常",
     degraded: "波动",
     outage: "异常",
-    high_risk: "高风控保护",
+    high_risk: "暂不支持投稿",
     no_data: "样本不足",
     liveSummary: "近 24h 实时监测中",
     healthyCount: "正常",

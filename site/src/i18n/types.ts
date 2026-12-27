@@ -1,3 +1,4 @@
+import desktopPackage from "../../../desktop/package.json";
 import type { ScreenshotKey } from "../data/screenshots";
 import type { PlatformContentType } from "../data/platforms";
 
@@ -17,7 +18,8 @@ export const LINKS = {
   upstream: "https://github.com/dreammis/social-auto-upload",
 } as const;
 
-export const APP_VERSION = "v0.1.0-alpha.3";
+/** Build-time version. BaseLayout replaces it with the newest GitHub release in the browser. */
+export const APP_VERSION = `v${desktopPackage.version}`;
 
 export interface SiteCopy {
   lang: string;

@@ -210,14 +210,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if action == "fail_once":
         if attempt == 1:
-            _emit(make_log_event(f"[sim] {req.platform} 模拟首次尝试网络抖动 (attempt=1)"))
+            _emit(make_log_event(f"[sim] {req.platform} 模拟首次尝试失败 (attempt=1)"))
             _emit(make_progress_event(25, "uploading"))
             time.sleep(delay)
             _emit(
+                # Not "network": the scheduler retries those on its own, and this rule
+                # exists to test the retry the user asks for.
                 make_error_event(
-                    "network",
-                    f"[sim] {req.platform} 首次上传超时（可安全重试）",
-                    retryable=True,
+                    "engine_bug",
+                    f"[sim] {req.platform} 首次发布页面没有加载完整",
+                    retryable=False,
                 )
             )
             return 1

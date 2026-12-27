@@ -1,4 +1,4 @@
-import { APP_VERSION, LINKS, type SiteCopy } from "./types";
+import { LINKS, type SiteCopy } from "./types";
 
 export const enCopy: SiteCopy = {
   lang: "en",
@@ -24,7 +24,7 @@ export const enCopy: SiteCopy = {
     openMenu: "Open menu",
   },
   hero: {
-    alphaBadge: `Free & MIT Open Source · social-auto-upload-desktop ${APP_VERSION}`,
+    alphaBadge: `Free & MIT Open Source · social-auto-upload-desktop`,
     titleLine1: "One piece of content,",
     titleHighlight: "scattered to 23 platforms",
     subtitle:
@@ -85,7 +85,7 @@ export const enCopy: SiteCopy = {
       article: "Article",
       audio: "Audio",
     },
-    highRiskBadge: "High-risk guard",
+    highRiskBadge: "Posting not available",
     officialApiBadge: "Official API",
     statusBanner: {
       loading: "Syncing 24h community health for 23 platforms…",
@@ -94,7 +94,7 @@ export const enCopy: SiteCopy = {
       operational: "Operational",
       degraded: "Degraded",
       outage: "Outage",
-      highRisk: "High-risk guard",
+      highRisk: "Posting not available",
       noData: "Low sample",
       updatedPrefix: "Window: last 24h",
       cta: "Open Status Page",
@@ -244,12 +244,16 @@ export const enCopy: SiteCopy = {
         a: "Bundling Chromium adds ~300 MB to every installer and can trigger stricter anti-bot checks. Reusing your locally installed Chrome, Edge, or Brave keeps downloads lean and closer to everyday browsing sessions.",
       },
       {
+        q: "Can my accounts get restricted?",
+        a: "Sadou lowers the risk but cannot guarantee your accounts won't be restricted. It uses your own browser and each platform's own publishing page, spreads out posts on the same platform, and never posts twice blindly. Posting too often, breaking content rules or platform changes can still lead to limits.",
+      },
+      {
         q: "Are my cookies, credentials, or content ever uploaded?",
         a: "No. Session state, browser profiles, task ledgers, and logs live only in ~/.sadou/ (0700/0600 permissions). Fetching public platform status is read-only; anonymous outcome & redacted crash reporting is strictly opt-in and off by default.",
       },
       {
-        q: "Why is Xiaohongshu protected by default?",
-        a: "Xiaohongshu enforces stricter automation risk controls. To protect creators from accidental restrictions, it stays disabled behind a high-risk guard until you explicitly opt in inside platform policy settings.",
+        q: "Can it post to Xiaohongshu (RED)?",
+        a: "Not at the moment. Xiaohongshu is very strict about automated posting, so to protect your account it is turned off in the app, the CLI and the MCP server.",
       },
       {
         q: "How does Sadou relate to dreammis/social-auto-upload?",
@@ -310,7 +314,7 @@ export const enCopy: SiteCopy = {
     operational: "Operational",
     degraded: "Degraded",
     outage: "Outage",
-    high_risk: "High-risk guard",
+    high_risk: "Posting not available",
     no_data: "Low sample",
     liveSummary: "Live 24h monitoring",
     healthyCount: "operational",
