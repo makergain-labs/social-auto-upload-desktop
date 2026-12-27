@@ -2,6 +2,10 @@ name: Build Windows Installer
 
 on:
   workflow_dispatch:
+  # Catch a broken installer script before a release needs it.
+  push:
+    paths:
+      - "packaging/windows/**"
 
 permissions:
   contents: read

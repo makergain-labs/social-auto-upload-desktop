@@ -814,7 +814,7 @@ def test_packaging_scripts_adapted_to_sadou_and_clean() -> None:
     assert "撒豆自动投稿" not in win_build
     assert "ChineseSimplified.isl" not in win_build
 
-    win_iss = (REPO_ROOT / "packaging/windows/installer.iss").read_text(encoding="utf-8")
+    win_iss = (REPO_ROOT / "packaging/windows/installer.iss").read_text(encoding="utf-8-sig")
     assert '#define MyAppName      "Sadou"' in win_iss
     assert "sadou.exe" in win_iss
     assert "Sadou-Setup-" in win_iss
@@ -823,7 +823,11 @@ def test_packaging_scripts_adapted_to_sadou_and_clean() -> None:
     assert "{cm:UninstallProgram,{#MyAppName}}" in win_iss
     assert "{cm:LaunchProgram,{#MyAppName}}" in win_iss
     assert "撒豆自动投稿" not in win_iss
-    assert "ChineseSimplified.isl" not in win_iss
+    # The product name stays English, the wizard itself follows the Windows language.
+    assert r"languages\ChineseSimplified.isl" in win_iss
+    for name in ("installer.iss", "languages/ChineseSimplified.isl"):
+        # Without a BOM the compiler may read the Chinese text in the wrong encoding.
+        assert (REPO_ROOT / "packaging/windows" / name).read_bytes().startswith(b"\xef\xbb\xbf")
 
     tauri_conf = json.loads((REPO_ROOT / "desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
     assert tauri_conf["productName"] == "Sadou"

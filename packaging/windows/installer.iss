@@ -1,4 +1,4 @@
-; =====================================================================
+﻿; =====================================================================
 ; Sadou — Inno Setup 6 Installer Script
 ;
 ; Invoked by packaging/windows/build.ps1:
@@ -34,6 +34,7 @@ DefaultDirName={autopf}\{#MyAppShortName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 DisableDirPage=no
+ShowLanguageDialog=no
 SetupIconFile=..\..\desktop\src-tauri\icons\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 OutputDir={#OutputDir}
@@ -50,7 +51,14 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
 [Languages]
+; Follows the Windows display language; anything but Chinese gets English.
 Name: "english"; MessagesFile: "compiler:Default.isl"
+; Inno Setup 6 has no built-in Chinese. Copied from its repository (tag is-6_7_0).
+Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
+
+[CustomMessages]
+english.RemoveUserData=Remove local account profiles and publishing history as well?%n%nLocation: %1%nYes = Delete local data   No = Keep for future reinstall
+chinesesimplified.RemoveUserData=要把账号登录信息和投稿记录也一起删掉吗？%n%n位置：%1%n是 = 全部删除   否 = 保留，以后重装还能用
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
@@ -178,9 +186,7 @@ begin
     if DirExists(UserHome) then
     begin
       if MsgBox(
-        'Remove local account profiles and publishing history as well?' + #13#10 + #13#10 +
-        'Location: ' + UserHome + #13#10 +
-        'Yes = Delete local data   No = Keep for future reinstall',
+        FmtMessage(CustomMessage('RemoveUserData'), [UserHome]),
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       begin
         DelTree(UserHome, True, True, True);
