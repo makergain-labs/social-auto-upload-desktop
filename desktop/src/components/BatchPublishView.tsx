@@ -16,8 +16,9 @@ import {
   Layers,
   Loader2,
   Send,
-  ShieldCheck,
   SlidersHorizontal,
+  Tag,
+  Users,
   Trash2,
   UploadCloud,
   X,
@@ -29,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { AccountPickerDialog } from "@/components/composer/AccountPickerDialog";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -69,6 +71,7 @@ import {
   type TelemetryStateResponse,
 } from "@/lib/api";
 
+import { parseFilenameParts } from "@/lib/mediaSmartFill";
 import {
   BATCH_AUTOSAVE_KEY,
   BATCH_AUTOSAVE_KV_KEY,
@@ -76,7 +79,6 @@ import {
   CSV_TEMPLATE,
   LEGACY_BATCH_AUTOSAVE_KEY,
   extractVideoMetaFromFile,
-  fileStem,
   formatBytes,
   formatDuration,
   formatImportNotice,
@@ -124,12 +126,13 @@ export function BatchPublishView({
   const [error, setError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
-  // Bulk editing tool state (orthogonal execution vs timing modes)
-  const [bulkExecutionMode, setBulkExecutionMode] = useState<"dry_run" | "live">("live");
-  const [bulkTimingMode, setBulkTimingMode] = useState<"immediate" | "scheduled">("immediate");
-  const [bulkAiDeclaration, setBulkAiDeclaration] = useState<"keep" | "on" | "off">("keep");
-  const [bulkGroupId, setBulkGroupId] = useState("");
+  // Accounts last chosen for the whole list. Videos added later start with them.
+  const [defaultAccountIds, setDefaultAccountIds] = useState<string[]>([]);
+  const [showAccountPicker, setShowAccountPicker] = useState(false);
+  const [pickerInitialIds, setPickerInitialIds] = useState<string[]>([]);
+  const [showTagDialog, setShowTagDialog] = useState(false);
   const [bulkTags, setBulkTags] = useState("");
+  const [showMoreTools, setShowMoreTools] = useState(false);
   const [bulkCategory, setBulkCategory] = useState("");
   const [expandedConfirmIds, setExpandedConfirmIds] = useState<string[]>([]);
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -183,21 +186,12 @@ export function BatchPublishView({
   }, []);
 
   const resolveInitialTargetsForImport = useCallback((): { accountIds: string[]; groupIds: string[] } => {
-    if (!bulkGroupId) return { accountIds: [], groupIds: [] };
-    const grp = groups.find((g) => g.id === bulkGroupId);
-    if (!grp) return { accountIds: [], groupIds: [] };
-    const excl = new Set(grp.excluded_platforms ?? []);
-    const ids = grp.account_ids.filter((aid) => {
-      const acc = accounts.find((a) => a.id === aid);
-      return (
-        acc &&
-        !excl.has(acc.platform) &&
-        isPlatformSelectable(acc.platform, policies) &&
-        supportsVideo(acc.platform)
-      );
+    const ids = defaultAccountIds.filter((id) => {
+      const acc = accounts.find((a) => a.id === id);
+      return acc && isPlatformSelectable(acc.platform, policies) && supportsVideo(acc.platform);
     });
-    return { accountIds: ids, groupIds: [grp.id] };
-  }, [accounts, bulkGroupId, groups, policies]);
+    return { accountIds: ids, groupIds: [] };
+  }, [accounts, defaultAccountIds, policies]);
 
   // Fetch thumbnail preview for a saved path when none is cached
   const hydrateThumbForRow = useCallback((row: BatchRow) => {
@@ -269,13 +263,7 @@ export function BatchPublishView({
   const applySavedBatchPayload = useCallback(
     (parsed: {
       rows?: Array<BatchRow & { publishAction?: string }>;
-      bulkAction?: "dry_run" | "immediate" | "scheduled";
-      bulkExecutionMode?: "dry_run" | "live";
-      bulkTimingMode?: "immediate" | "scheduled";
-      bulkAiDeclaration?: "keep" | "on" | "off";
-      bulkGroupId?: string;
-      bulkTags?: string;
-      bulkCategory?: string;
+      defaultAccountIds?: string[];
     }) => {
       if (Array.isArray(parsed.rows) && parsed.rows.length > 0) {
         const restored: BatchRow[] = parsed.rows.map((r) => {
@@ -294,17 +282,7 @@ export function BatchPublishView({
         restored.forEach(hydrateThumbForRow);
         setNotice(`已自动恢复上次未提交的 ${restored.length} 篇批量稿件`);
       }
-      if (parsed.bulkExecutionMode) {
-        setBulkExecutionMode(parsed.bulkExecutionMode);
-      } else if (parsed.bulkAction) {
-        setBulkExecutionMode(parsed.bulkAction === "dry_run" ? "dry_run" : "live");
-      }
-      if (parsed.bulkTimingMode) setBulkTimingMode(parsed.bulkTimingMode);
-      else if (parsed.bulkAction === "scheduled") setBulkTimingMode("scheduled");
-      if (parsed.bulkAiDeclaration) setBulkAiDeclaration(parsed.bulkAiDeclaration);
-      if (typeof parsed.bulkGroupId === "string") setBulkGroupId(parsed.bulkGroupId);
-      if (typeof parsed.bulkTags === "string") setBulkTags(parsed.bulkTags);
-      if (typeof parsed.bulkCategory === "string") setBulkCategory(parsed.bulkCategory);
+      if (Array.isArray(parsed.defaultAccountIds)) setDefaultAccountIds(parsed.defaultAccountIds);
     },
     [hydrateThumbForRow],
   );
@@ -318,13 +296,7 @@ export function BatchPublishView({
     didHydrateRef.current = true;
     let localParsed: {
       rows?: Array<BatchRow & { publishAction?: string }>;
-      bulkAction?: "dry_run" | "immediate" | "scheduled";
-      bulkExecutionMode?: "dry_run" | "live";
-      bulkTimingMode?: "immediate" | "scheduled";
-      bulkAiDeclaration?: "keep" | "on" | "off";
-      bulkGroupId?: string;
-      bulkTags?: string;
-      bulkCategory?: string;
+      defaultAccountIds?: string[];
     } | null = null;
     try {
       const raw =
@@ -382,12 +354,7 @@ export function BatchPublishView({
       } else {
         const snapshot = {
           rows: serializeRowsForStorage(rows),
-          bulkExecutionMode,
-          bulkTimingMode,
-          bulkAiDeclaration,
-          bulkGroupId,
-          bulkTags,
-          bulkCategory,
+          defaultAccountIds,
         };
         localStorage.setItem(BATCH_AUTOSAVE_KEY, JSON.stringify(snapshot));
         if (kvReadyRef.current) {
@@ -405,7 +372,7 @@ export function BatchPublishView({
         kvTimerRef.current = null;
       }
     };
-  }, [bulkAiDeclaration, bulkCategory, bulkExecutionMode, bulkGroupId, bulkTags, bulkTimingMode, hydrated, rows]);
+  }, [defaultAccountIds, hydrated, rows]);
 
   // Append videos handed off from single-post multi-video dialog
   useEffect(() => {
@@ -421,7 +388,7 @@ export function BatchPublishView({
       width: v.width,
       height: v.height,
       durationSec: v.duration_sec,
-      title: v.suggested_title,
+      title: parseFilenameParts(v.filename || v.suggested_title).title,
       description: "",
       tags: "",
       category: "",
@@ -430,9 +397,9 @@ export function BatchPublishView({
       accountIds: initTargets.accountIds,
       groupIds: initTargets.groupIds,
       scheduledAt: null,
-      executionMode: bulkExecutionMode,
-      timingMode: bulkTimingMode,
-      aiDeclaration: bulkAiDeclaration === "on",
+      executionMode: "live",
+      timingMode: "immediate",
+      aiDeclaration: false,
       rowErrors: [],
       preflight: null,
     }));
@@ -441,11 +408,11 @@ export function BatchPublishView({
     additions.forEach(hydrateThumbForRow);
     setNotice(
       initTargets.accountIds.length > 0
-        ? `已导入 ${additions.length} 个视频到批量投稿列表（已按当前分组填入 ${initTargets.accountIds.length} 个账号）`
-        : `已导入 ${additions.length} 个视频，请先选择目标账号组或手动勾选账号`,
+        ? `已放入 ${additions.length} 个视频，账号和上次选的一样`
+        : `已放入 ${additions.length} 个视频，接下来选账号`,
     );
     onConsumedInitial?.();
-  }, [bulkAiDeclaration, bulkExecutionMode, bulkTimingMode, hydrateThumbForRow, hydrated, initialVideos, onConsumedInitial, resolveInitialTargetsForImport]);
+  }, [hydrateThumbForRow, hydrated, initialVideos, onConsumedInitial, resolveInitialTargetsForImport]);
 
   const updateRow = useCallback((rowId: string, updater: (r: BatchRow) => BatchRow) => {
     bumpRowVersion(rowId);
@@ -570,9 +537,9 @@ export function BatchPublishView({
           accountIds: initTargets.accountIds,
           groupIds: initTargets.groupIds,
           scheduledAt: null,
-          executionMode: bulkExecutionMode,
-          timingMode: bulkTimingMode,
-          aiDeclaration: bulkAiDeclaration === "on",
+          executionMode: "live",
+          timingMode: "immediate",
+          aiDeclaration: false,
           rowErrors: [],
           preflight: null,
         };
@@ -916,9 +883,9 @@ export function BatchPublishView({
           accountIds: initTargets.accountIds,
           groupIds: initTargets.groupIds,
           scheduledAt: null,
-          executionMode: bulkExecutionMode,
-          timingMode: bulkTimingMode,
-          aiDeclaration: bulkAiDeclaration === "on",
+          executionMode: "live",
+          timingMode: "immediate",
+          aiDeclaration: false,
           rowErrors: [],
           preflight: null,
         };
@@ -998,60 +965,44 @@ export function BatchPublishView({
     setNotice(
       targetMissing
         ? `模板「${tpl.name}」的目标分组/账号为空或已失效，已阻止沿用原有全部账号，请手动指定目标账号。`
-        : `已将模板「${tpl.name}」应用到勾选稿件（请重新点击「逐条检查」）`,
+        : `已将模板「${tpl.name}」应用到勾选稿件`,
     );
   };
 
-  const applyBulkEdits = () => {
-    const grp = groups.find((g) => g.id === bulkGroupId);
+  /** Changes every ticked row right away. The rows are then checked again on their own. */
+  const editSelected = (updater: (r: BatchRow) => BatchRow) =>
     setRows((prev) =>
       prev.map((r) => {
         if (!r.selected) return r;
         bumpRowVersion(r.rowId);
-        let nextAccs = r.accountIds;
-        let nextGids = r.groupIds;
-        let nextErrs = r.rowErrors;
-        if (grp) {
-          const excl = new Set(grp.excluded_platforms ?? []);
-          nextAccs = grp.account_ids.filter((aid) => {
-            const acc = accounts.find((a) => a.id === aid);
-            return (
-              acc &&
-              !excl.has(acc.platform) &&
-              isPlatformSelectable(acc.platform, policies) &&
-              supportsVideo(acc.platform)
-            );
-          });
-          nextGids = [grp.id];
-          nextErrs = nextErrs.filter((e) => !e.includes("分组") && !e.includes("目标账号"));
-        }
-        const mergedTags = bulkTags.trim()
-          ? parseTagsInput(`${r.tags},${bulkTags}`).join(", ")
-          : r.tags;
-        return {
-          ...r,
-          accountIds: nextAccs,
-          groupIds: nextGids,
-          tags: mergedTags,
-          category: bulkCategory.trim() || r.category,
-          executionMode: bulkExecutionMode,
-          timingMode: bulkTimingMode,
-          aiDeclaration:
-            bulkAiDeclaration === "keep" ? r.aiDeclaration : bulkAiDeclaration === "on",
-          rowErrors: nextErrs,
-          preflight: null,
-        };
+        return { ...updater(r), preflight: null };
       }),
     );
-    const missingTimeCount =
-      bulkTimingMode === "scheduled"
-        ? rows.filter((r) => r.selected && !r.scheduledAt).length
-        : 0;
-    setNotice(
-      missingTimeCount > 0
-        ? `已将勾选行设为「定时发布」，其中 ${missingTimeCount} 篇尚未设置时间，请点击「自动排期」或在右侧单独设置后再检查。`
-        : "已批量更新勾选稿件配置（旧检查结果已作废，请重新检查）",
-    );
+
+  const setAccountsForSelected = (ids: string[]) => {
+    editSelected((r) => ({
+      ...r,
+      accountIds: ids,
+      groupIds: [],
+      rowErrors: r.rowErrors.filter((e) => !e.includes("分组") && !e.includes("账号")),
+    }));
+    setDefaultAccountIds(ids);
+  };
+
+  const publishSelectedNow = () => {
+    editSelected((r) => ({
+      ...r,
+      timingMode: "immediate",
+      scheduledAt: null,
+      rowErrors: r.rowErrors.filter((e) => !e.includes("排期") && !e.includes("时间")),
+    }));
+    setShowScheduleGen(false);
+  };
+
+  const addTagsToSelected = () => {
+    editSelected((r) => ({ ...r, tags: parseTagsInput(`${r.tags},${bulkTags}`).join(", ") }));
+    setBulkTags("");
+    setShowTagDialog(false);
   };
 
   const handleGenerateSchedule = () => {
@@ -1069,7 +1020,7 @@ export function BatchPublishView({
 
     const selectedToSchedule = rows.filter((r) => r.selected);
     if (selectedToSchedule.length === 0) {
-      setNotice("请先勾选需要自动排期的稿件");
+      setNotice("先勾选要排时间的稿件");
       return;
     }
     selectedToSchedule.forEach((r) => bumpRowVersion(r.rowId));
@@ -1091,13 +1042,11 @@ export function BatchPublishView({
         };
       });
     });
-    setBulkTimingMode("scheduled");
     setShowScheduleGen(false);
     const keptDryCount = selectedToSchedule.filter((r) => r.executionMode === "dry_run").length;
     setNotice(
-      `已为 ${selectedToSchedule.length} 篇稿件生成排期时间` +
-        (keptDryCount > 0 ? `（${keptDryCount} 篇已保持「演练」模式未切换为正式发布）` : "") +
-        `，请点击「逐条检查」确认`,
+      `已给 ${selectedToSchedule.length} 条排好时间` +
+        (keptDryCount > 0 ? `，其中 ${keptDryCount} 条仍是演练，不会发出去` : ""),
     );
   };
 
@@ -1153,7 +1102,7 @@ export function BatchPublishView({
 
         // Strict schedule parsing with exact calendar-date validation & negative UTC offset support
         let parsedSched: string | null = null;
-        let rowTiming: "immediate" | "scheduled" = bulkTimingMode;
+        let rowTiming: "immediate" | "scheduled" = "immediate";
         if (rawSched) {
           rowTiming = "scheduled";
           const m = rawSched
@@ -1260,7 +1209,7 @@ export function BatchPublishView({
           width,
           height,
           durationSec,
-          title: cols[idx("title")] || fileStem(filename),
+          title: cols[idx("title")] || parseFilenameParts(filename).title,
           description: cols[idx("description")] ?? "",
           tags: cols[idx("tags")] ?? "",
           category: "",
@@ -1270,9 +1219,9 @@ export function BatchPublishView({
           accountIds: matchedAccountIds,
           groupIds: matchedGroupIds,
           scheduledAt: parsedSched,
-          executionMode: bulkExecutionMode,
+          executionMode: "live",
           timingMode: rowTiming,
-          aiDeclaration: bulkAiDeclaration === "on",
+          aiDeclaration: false,
           rowErrors,
           fileMissing,
           preflight: null,
@@ -1291,22 +1240,22 @@ export function BatchPublishView({
       const issueCount = newRows.filter((r) => r.rowErrors.length > 0).length;
       setNotice(
         issueCount > 0
-          ? `已导入 ${newRows.length} 篇 CSV 稿件，其中 ${issueCount} 篇存在待修复项（未知分组/缺失文件/无效时间），请逐条修正后再检查。`
-          : `已从 CSV 导入 ${newRows.length} 篇稿件，请点击「逐条检查」确认。`,
+          ? `已导入 ${newRows.length} 篇 CSV 稿件，其中 ${issueCount} 篇存在待修复项（未知分组/缺失文件/无效时间），请逐条修正。`
+          : `已从 CSV 导入 ${newRows.length} 篇稿件。`,
       );
     } finally {
       setIngesting(false);
     }
   };
 
-  const handlePreflightAll = async () => {
+  /** Checks the given rows, or every ticked one when the user asks for a full re-check. */
+  const checkRows = async (only?: string[]) => {
     const targets = rows
-      .filter((r) => r.selected)
+      .filter((r) => r.selected && (!only || only.includes(r.rowId)))
       .map((r) => ({ row: r, expectedVersion: rowVersionsRef.current[r.rowId] ?? 0 }));
-    if (targets.length === 0) return setError("请先勾选要检查的稿件");
+    if (targets.length === 0) return;
     setChecking(true);
     setError(null);
-    let discardedCount = 0;
     try {
       for (const { row: r, expectedVersion } of targets) {
         const validAccountSet = new Set(
@@ -1377,7 +1326,6 @@ export function BatchPublishView({
         );
         // Only apply validation result if this row was not edited since preflight began.
         if ((rowVersionsRef.current[r.rowId] ?? 0) !== expectedVersion) {
-          discardedCount += 1;
           continue;
         }
         setRows((prev) =>
@@ -1393,17 +1341,27 @@ export function BatchPublishView({
           ),
         );
       }
-      setNotice(
-        discardedCount > 0
-          ? `已完成预检；有 ${discardedCount} 篇稿件在检查期间被修改，其旧结果已丢弃，请重新检查。`
-          : "已完成所选稿件的逐条预检",
-      );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setChecking(false);
     }
   };
+
+  // Rows check themselves shortly after the last change, so nobody has to press a check button.
+  const checkRowsRef = useRef(checkRows);
+  checkRowsRef.current = checkRows;
+  const pendingCheckKey = rows
+    .filter((r) => r.selected && !r.preflight && r.accountIds.length > 0)
+    .map((r) => `${r.rowId}:${rowVersionsRef.current[r.rowId] ?? 0}`)
+    .join("|");
+  useEffect(() => {
+    if (!hydrated || checking || ingesting || submitting || !pendingCheckKey) return;
+    const timer = window.setTimeout(() => {
+      void checkRowsRef.current(pendingCheckKey.split("|").map((k) => k.slice(0, k.lastIndexOf(":"))));
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [checking, hydrated, ingesting, pendingCheckKey, submitting]);
 
   const scheduleConflicts = useMemo(() => {
     const conflicts = new Map<string, string[]>();
@@ -1472,7 +1430,7 @@ export function BatchPublishView({
         return { ...r, scheduledAt: nextIso, preflight: null };
       }),
     );
-    setNotice(`已对 ${nextTimes.size} 篇冲突稿件错峰顺延（+30 分钟，未改变模拟/正式模式），请重新检查。`);
+    setNotice(`已对 ${nextTimes.size} 篇冲突稿件错峰顺延（+30 分钟）。`);
   };
 
   const handleGenerateBulkCovers = async () => {
@@ -1531,7 +1489,7 @@ export function BatchPublishView({
         }
       }
       if (okCount > 0) {
-        setNotice(`已为 ${okCount} 篇稿件自动补齐缺失比例封面（保留已有封面），请重新检查。`);
+        setNotice(`已为 ${okCount} 篇稿件自动补齐缺失比例封面，原来的封面没有动。`);
       } else {
         setNotice("所选稿件均已配齐 16:9 / 4:3 / 3:4 封面，未覆盖已有封面。");
       }
@@ -1656,7 +1614,7 @@ export function BatchPublishView({
       }),
     );
     setShowBulkCopyModal(false);
-    setNotice(`已批量更新 ${selected.length} 篇稿件的标题/标签/简介尾注，请重新检查。`);
+    setNotice(`已批量更新 ${selected.length} 篇稿件的文案。`);
   };
 
   // Live summary counts
@@ -1677,7 +1635,14 @@ export function BatchPublishView({
   const uncheckedRows = selectedRows.filter(
     (r) => r.preflight === null && r.rowErrors.length === 0 && !getRowScheduleError(r),
   );
-  const totalTaskCount = readyRows.reduce((acc, r) => acc + r.accountIds.length, 0);
+  /** Starts from the accounts every ticked row already has. */
+  const openAccountPicker = () => {
+    const [first, ...rest] = selectedRows;
+    if (!first) return;
+    setPickerInitialIds(first.accountIds.filter((id) => rest.every((r) => r.accountIds.includes(id))));
+    setShowAccountPicker(true);
+  };
+  const noAccountCount = selectedRows.filter((r) => r.accountIds.length === 0).length;
 
   // Grouped breakdown for batch final confirmation modal (frozen snapshot!)
   const frozenRows = confirmSnapshotRows ?? [];
@@ -1689,6 +1654,8 @@ export function BatchPublishView({
       dry_run: frozenRows.filter((r) => r.executionMode === "dry_run"),
     };
   }, [frozenRows]);
+
+  const needsAccountsFirst = noAccountCount > 0 && noAccountCount === selectedRows.length;
 
   const needsLoginAccountIds = useMemo(() => {
     const s = new Set<string>();
@@ -1710,7 +1677,7 @@ export function BatchPublishView({
         return { ...r, accountIds: nextIds, preflight: null };
       }),
     );
-    setNotice(`已从批量稿件中移除 ${needsLoginAccountIds.size} 个待登录账号，请重新点击「逐条检查」`);
+    setNotice(`已从批量稿件中移除 ${needsLoginAccountIds.size} 个待登录账号`);
   };
 
   const handleSubmitReady = async () => {
@@ -1750,7 +1717,7 @@ export function BatchPublishView({
                   : item,
               ),
             );
-            throw new Error("检测到视频文件已修改，请重新检查后再提交");
+            throw new Error("检测到视频文件已修改，已重新检查，请再提交一次");
           }
 
           const staggered = isDry
@@ -2059,144 +2026,66 @@ export function BatchPublishView({
         </div>
       )}
 
-      {/* Bulk edit toolbar */}
+      {/* Everything here changes the ticked rows right away */}
       {rows.length > 0 && (
-        <Card>
-          <CardContent className="space-y-2 py-2.5 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-medium text-muted-foreground">
-                批量编辑工具（点击「应用到勾选行」后生效）
-              </span>
-              <Select
-                size="sm"
-                value={bulkGroupId}
-                onChange={setBulkGroupId}
-                aria-label="批量账号组"
-                className="min-w-[126px]"
-                options={[
-                  { value: "", label: "保持原账号组" },
-                  ...groups.map((g) => ({ value: g.id, label: `账号组：${g.name}` })),
-                ]}
-              />
-              <Select
-                  size="sm"
-                  value={bulkExecutionMode}
-                  onChange={(v) => setBulkExecutionMode(v as "dry_run" | "live")}
-                  aria-label="批量执行模式"
-                  className="min-w-[144px]"
-                  options={[
-                    { value: "live", label: "正式投稿" },
-                    { value: "dry_run", label: "先演练（不发布）" },
-                  ]}
-                />
-              <Select
-                size="sm"
-                value={bulkTimingMode}
-                onChange={(v) => setBulkTimingMode(v as "immediate" | "scheduled")}
-                aria-label="批量发布时间"
-                className="min-w-[100px]"
-                options={[
-                  { value: "immediate", label: "立即执行" },
-                  { value: "scheduled", label: "定时发布" },
-                ]}
-              />
-              <Select
-                size="sm"
-                value={bulkAiDeclaration}
-                onChange={(v) => setBulkAiDeclaration(v as "keep" | "on" | "off")}
-                aria-label="批量 AI 声明"
-                className="min-w-[138px]"
-                options={[
-                  { value: "keep", label: "AI 声明：保持原样" },
-                  { value: "on", label: "AI 声明：开启" },
-                  { value: "off", label: "AI 声明：关闭" },
-                ]}
-              />
-              <Input
-                value={bulkTags}
-                onChange={(e) => setBulkTags(e.target.value)}
-                placeholder="追加标签（逗号分隔）"
-                className="h-8 w-40 text-xs"
-              />
-              <Input
-                value={bulkCategory}
-                onChange={(e) => setBulkCategory(e.target.value)}
-                placeholder="分类"
-                className="h-8 w-24 text-xs"
-              />
-              <Button type="button" size="sm" variant="secondary" onClick={applyBulkEdits}>
-                应用到勾选行
-              </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => setShowScheduleGen(true)}>
-                <CalendarClock className="h-3.5 w-3.5" />
-                自动排期
-              </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => setShowBulkCopyModal(true)}>
-                批量改文案
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={generatingCovers}
-                onClick={() => void handleGenerateBulkCovers()}
-              >
-                {generatingCovers ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
-                批量抽帧生封面
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={generatingCovers}
-                onClick={() =>
-                  void openZeroCopyPicker(
-                    {
-                      multiple: true,
-                      title: "选择封面图片进行匹配",
-                      extensions: ["jpg", "jpeg", "png", "webp"],
-                    },
-                    (paths) => handleBulkMatchCoverPaths(paths),
-                    () => bulkCoverInputRef.current?.click(),
-                  )
-                }
-              >
-                批量匹配封面图
-              </Button>
-              <input
-                ref={bulkCoverInputRef}
-                type="file"
-                multiple
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  if (e.target.files?.length) void handleBulkMatchCoverFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-              <div className="flex flex-wrap items-center gap-1 border-l border-border pl-2">
-                {templates.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => applyTemplateToSelected(t)}
-                    className="rounded border border-border bg-surface-subtle px-2 py-1 text-[11px] hover:border-foreground/30"
-                  >
-                    套用 {t.name}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => setShowTemplateManager(true)}
-                  className="inline-flex items-center gap-1 rounded border border-dashed border-border px-2 py-1 text-[11px] text-muted-foreground hover:border-foreground/30 hover:text-foreground"
-                >
-                  <SlidersHorizontal className="h-3 w-3" />
-                  管理模板
-                </button>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-4 py-3">
+          <span className="mr-2 text-sm font-medium tabular-nums">选中了 {selectedRows.length} 条</span>
+          <Button
+            type="button"
+            size="sm"
+            variant={selectedRows.some((r) => r.accountIds.length === 0) ? "default" : "outline"}
+            disabled={selectedRows.length === 0}
+            onClick={openAccountPicker}
+          >
+            <Users className="h-3.5 w-3.5" />
+            选账号
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={selectedRows.length === 0}
+            onClick={() => setShowScheduleGen(true)}
+          >
+            <CalendarClock className="h-3.5 w-3.5" />
+            排时间
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={selectedRows.length === 0}
+            onClick={() => setShowTagDialog(true)}
+          >
+            <Tag className="h-3.5 w-3.5" />
+            加标签
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={selectedRows.length === 0}
+            onClick={() => setShowMoreTools(true)}
+          >
+            {generatingCovers ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+            )}
+            {generatingCovers ? "正在截封面" : "更多"}
+          </Button>
+          <input
+            ref={bulkCoverInputRef}
+            type="file"
+            multiple
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) void handleBulkMatchCoverFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+        </div>
       )}
 
       {/* Schedule conflict alert bar */}
@@ -2276,10 +2165,7 @@ export function BatchPublishView({
             <CardHeader className="pb-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <CardTitle className="text-sm">待提交稿件（{rows.length} 篇）</CardTitle>
-                  <Badge variant="success">已就绪 {readyRows.length}</Badge>
-                  {errorRows.length > 0 && <Badge variant="danger">需修复 {errorRows.length}</Badge>}
-                  <Badge variant="outline">待检查 {uncheckedRows.length}</Badge>
+                  <CardTitle className="text-sm">{rows.length} 条稿件</CardTitle>
                   {needsLoginAccountIds.size > 0 && (
                     <Button
                       type="button"
@@ -2287,11 +2173,11 @@ export function BatchPublishView({
                       variant="outline"
                       onClick={handleRemoveNeedsLoginAccounts}
                     >
-                      一键移除 {needsLoginAccountIds.size} 个待登录账号
+                      去掉 {needsLoginAccountIds.size} 个没登录的账号
                     </Button>
                   )}
                 </div>
-                <span className="text-[11px] text-muted-foreground">点击行在右侧预览编辑</span>
+                <span className="text-[11px] text-muted-foreground">点一条，在右边单独改</span>
               </div>
             </CardHeader>
             <CardContent className="overflow-x-auto p-0">
@@ -2394,7 +2280,7 @@ export function BatchPublishView({
                         <td className="min-w-[130px] whitespace-nowrap px-3 py-2.5 align-middle">
                           {row.accountIds.length === 0 ? (
                             <Badge variant="danger" className="text-[10px]">
-                              未选账号
+                              还没选账号
                             </Badge>
                           ) : (
                             <div className="flex flex-wrap items-center gap-1">
@@ -2446,7 +2332,7 @@ export function BatchPublishView({
                             <div className="space-y-0.5">
                               <Badge variant="danger" className="text-[10px]">
                                 <AlertTriangle className="h-3 w-3" />
-                                需修复
+                                要修改
                               </Badge>
                               {firstIssue && (
                                 <div className="max-w-[160px] truncate text-[10px] text-rose-600 dark:text-rose-400" title={firstIssue}>
@@ -2455,13 +2341,13 @@ export function BatchPublishView({
                               )}
                             </div>
                           ) : !row.preflight ? (
-                            <Badge variant="outline" className="text-[10px]">
-                              待检查
-                            </Badge>
+                            <span className="text-[11px] text-muted-foreground">
+                              {row.accountIds.length === 0 || !row.selected ? "" : "正在检查…"}
+                            </span>
                           ) : (
                             <Badge variant="success" className="text-[10px]">
                               <CheckCircle2 className="h-3 w-3" />
-                              通过
+                              {row.executionMode === "dry_run" ? "可以演练" : "可以发"}
                             </Badge>
                           )}
                         </td>
@@ -3181,26 +3067,23 @@ export function BatchPublishView({
         <div className="sticky bottom-0 z-30 -mx-2 rounded-xl border border-border bg-card/95 px-4 py-3 shadow-lg backdrop-blur-md">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">共 {rows.length} 篇</span>
-              <span>·</span>
-              <span className="text-emerald-700 dark:text-emerald-400">已就绪 {readyRows.length}</span>
-              <span>·</span>
-              <span className={errorRows.length > 0 ? "text-rose-600 dark:text-rose-400" : ""}>
-                需修复 {errorRows.length}
-              </span>
-              <span>·</span>
-              <span>待检查 {uncheckedRows.length}</span>
+              <span className="font-medium text-foreground">{readyRows.length} 条可以发</span>
+              {errorRows.length > 0 && (
+                <span className="text-rose-600 dark:text-rose-400">{errorRows.length} 条要修改</span>
+              )}
+              {noAccountCount > 0 && <span>{noAccountCount} 条还没选账号</span>}
+              {checking && <span>正在检查…</span>}
+              {!checking && errorRows.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void checkRows()}
+                  className="underline underline-offset-2 hover:text-foreground"
+                >
+                  重新检查
+                </button>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={checking || selectedRows.length === 0}
-                onClick={() => void handlePreflightAll()}
-              >
-                {checking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
-                逐条检查
-              </Button>
               <Button
                 size="sm"
                 variant="outline"
@@ -3211,8 +3094,11 @@ export function BatchPublishView({
               </Button>
               <Button
                 size="sm"
-                disabled={checking || submitting || readyRows.length === 0}
+                disabled={
+                  checking || submitting || selectedRows.length === 0 || (readyRows.length === 0 && !needsAccountsFirst)
+                }
                 onClick={() => {
+                  if (needsAccountsFirst) return openAccountPicker();
                   setConfirmSnapshotRows(
                     readyRows.map((r) => ({
                       ...r,
@@ -3226,10 +3112,12 @@ export function BatchPublishView({
               >
                 <Send className="h-3.5 w-3.5" />
                 {readyRows.length === 0
-                  ? "请先完成检查"
-                  : errorRows.length > 0 || uncheckedRows.length > 0
-                    ? `仅提交通过项（${readyRows.length} 篇 / ${totalTaskCount} 任务）`
-                    : `核对并提交 ${readyRows.length} 篇（${totalTaskCount} 任务）`}
+                  ? needsAccountsFirst
+                    ? "先选账号"
+                    : "发布"
+                  : errorRows.length + uncheckedRows.length > 0
+                    ? `先发这 ${readyRows.length} 条`
+                    : `发布 ${readyRows.length} 条`}
               </Button>
             </div>
           </div>
@@ -3257,8 +3145,8 @@ export function BatchPublishView({
         <div className="space-y-3 text-xs">
           {rows.filter((r) => r.selected).length > frozenRows.length && (
             <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
-              将仅提交预检通过的 {frozenRows.length} 篇稿件；其余{" "}
-              {rows.filter((r) => r.selected).length - frozenRows.length} 篇未通过或待检查稿件会保留在列表中供继续修改。
+              这次发 {frozenRows.length} 条，其余{" "}
+              {rows.filter((r) => r.selected).length - frozenRows.length} 条留在列表里，改好再发。
             </div>
           )}
           {(
@@ -3397,17 +3285,185 @@ export function BatchPublishView({
         </div>
       </Dialog>
 
+      <AccountPickerDialog
+        open={showAccountPicker}
+        onClose={() => setShowAccountPicker(false)}
+        accounts={accounts}
+        groups={groups}
+        policies={policies}
+        contentType="video"
+        selectedIds={pickerInitialIds}
+        supportsContentType={(platform) => supportsVideo(platform)}
+        onCommit={setAccountsForSelected}
+      />
+
+      <Dialog
+        open={showTagDialog}
+        onClose={() => setShowTagDialog(false)}
+        title={`给 ${selectedRows.length} 条加标签`}
+        description="原来的标签会保留。"
+      >
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (bulkTags.trim()) addTagsToSelected();
+          }}
+        >
+          <Input
+            value={bulkTags}
+            onChange={(e) => setBulkTags(e.target.value)}
+            placeholder="多个标签用逗号隔开"
+            aria-label="要加的标签"
+          />
+          <div className="flex justify-end">
+            <Button type="submit" disabled={!bulkTags.trim()}>
+              加上
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      <Dialog
+        open={showMoreTools}
+        onClose={() => setShowMoreTools(false)}
+        title={`一起改这 ${selectedRows.length} 条`}
+        maxWidthClass="max-w-lg"
+      >
+        <div className="divide-y divide-border/70 text-xs [&>div]:flex [&>div]:flex-wrap [&>div]:items-center [&>div]:justify-between [&>div]:gap-2 [&>div]:py-3">
+          <div>
+            <span className="font-medium">标题和简介</span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setShowMoreTools(false);
+                setShowBulkCopyModal(true);
+              }}
+            >
+              批量改文案
+            </Button>
+          </div>
+          <div>
+            <span className="font-medium">封面</span>
+            <span className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={generatingCovers}
+                onClick={() => {
+                  setShowMoreTools(false);
+                  void handleGenerateBulkCovers();
+                }}
+              >
+                从视频里截
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={generatingCovers}
+                onClick={() => {
+                  setShowMoreTools(false);
+                  void openZeroCopyPicker(
+                    {
+                      multiple: true,
+                      title: "选择封面图片",
+                      extensions: ["jpg", "jpeg", "png", "webp"],
+                    },
+                    (paths) => handleBulkMatchCoverPaths(paths),
+                    () => bulkCoverInputRef.current?.click(),
+                  );
+                }}
+              >
+                选图片，按文件名配
+              </Button>
+            </span>
+          </div>
+          <div>
+            <span className="font-medium">分类</span>
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const category = bulkCategory.trim();
+                if (!category) return;
+                editSelected((r) => ({ ...r, category }));
+                setBulkCategory("");
+                setShowMoreTools(false);
+              }}
+            >
+              <Input
+                value={bulkCategory}
+                onChange={(e) => setBulkCategory(e.target.value)}
+                aria-label="分类"
+                className="h-8 w-32 text-xs"
+              />
+              <Button type="submit" size="sm" variant="outline" disabled={!bulkCategory.trim()}>
+                填上
+              </Button>
+            </form>
+          </div>
+          <div>
+            <span className="font-medium">声明内容由 AI 生成</span>
+            <Switch
+              aria-label="声明内容由 AI 生成"
+              checked={selectedRows.length > 0 && selectedRows.every((r) => r.aiDeclaration)}
+              onCheckedChange={(on) => editSelected((r) => ({ ...r, aiDeclaration: on }))}
+            />
+          </div>
+          <div>
+            <span>
+              <span className="font-medium">先演练</span>
+              <span className="ml-2 text-muted-foreground">走一遍流程，不会发出去</span>
+            </span>
+            <Switch
+              aria-label="先演练"
+              checked={selectedRows.length > 0 && selectedRows.every((r) => r.executionMode === "dry_run")}
+              onCheckedChange={(on) => editSelected((r) => ({ ...r, executionMode: on ? "dry_run" : "live" }))}
+            />
+          </div>
+          <div>
+            <span className="font-medium">模板</span>
+            <span className="flex flex-wrap justify-end gap-2">
+              {templates.map((t) => (
+                <Button
+                  key={t.id}
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    applyTemplateToSelected(t);
+                    setShowMoreTools(false);
+                  }}
+                >
+                  用「{t.name}」
+                </Button>
+              ))}
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setShowMoreTools(false);
+                  setShowTemplateManager(true);
+                }}
+              >
+                管理模板
+              </Button>
+            </span>
+          </div>
+        </div>
+      </Dialog>
+
       {/* Auto-scheduler dialog */}
       <Dialog
         open={showScheduleGen}
         onClose={() => setShowScheduleGen(false)}
-        title="自动排期生成器"
-        description="按每天发布条数与间隔小时数，为勾选的稿件自动排期。"
+        title={`给 ${selectedRows.length} 条排时间`}
+        description="按列表里的顺序，从上往下排。都是北京时间。"
       >
         <div className="space-y-3 text-xs">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block font-medium">起始日期</label>
+              <label className="mb-1 block font-medium">从哪天开始</label>
               <DatePicker
                 value={genStartDate}
                 onChange={setGenStartDate}
@@ -3415,7 +3471,7 @@ export function BatchPublishView({
               />
             </div>
             <div>
-              <label className="mb-1 block font-medium">每天首条时间</label>
+              <label className="mb-1 block font-medium">每天第一条几点发</label>
               <TimePicker
                 value={genStartTime}
                 onChange={setGenStartTime}
@@ -3425,7 +3481,7 @@ export function BatchPublishView({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block font-medium">每天发布条数</label>
+              <label className="mb-1 block font-medium">每天发几条</label>
               <Input
                 type="number"
                 min={1}
@@ -3435,7 +3491,7 @@ export function BatchPublishView({
               />
             </div>
             <div>
-              <label className="mb-1 block font-medium">同日间隔（小时）</label>
+              <label className="mb-1 block font-medium">同一天隔几小时</label>
               <Input
                 type="number"
                 min={1}
@@ -3446,10 +3502,12 @@ export function BatchPublishView({
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setShowScheduleGen(false)}>
-              取消
-            </Button>
-            <Button onClick={handleGenerateSchedule}>生成排期</Button>
+            {selectedRows.some((r) => r.timingMode === "scheduled") && (
+              <Button variant="outline" onClick={publishSelectedNow}>
+                改成马上发
+              </Button>
+            )}
+            <Button onClick={handleGenerateSchedule}>排好</Button>
           </div>
         </div>
       </Dialog>
@@ -3458,8 +3516,8 @@ export function BatchPublishView({
       <Dialog
         open={showBulkCopyModal}
         onClose={() => setShowBulkCopyModal(false)}
-        title="批量修改文案"
-        description="对当前已勾选的稿件批量添加标题前后缀、查找替换、调整标签或追加简介尾注。"
+        title="批量改文案"
+        description="只改勾选的稿件。不用的留空。"
         maxWidthClass="max-w-lg"
       >
         <div className="space-y-3 text-xs">
@@ -3525,7 +3583,7 @@ export function BatchPublishView({
             <Button variant="outline" onClick={() => setShowBulkCopyModal(false)}>
               取消
             </Button>
-            <Button onClick={applyBulkCopyChanges}>应用到勾选稿件</Button>
+            <Button onClick={applyBulkCopyChanges}>改好了</Button>
           </div>
         </div>
       </Dialog>

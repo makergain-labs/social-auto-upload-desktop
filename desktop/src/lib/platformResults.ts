@@ -48,9 +48,3 @@ export function summarizePlatformResults(
   }
   return out;
 }
-
-export const UNTESTED_PLATFORM: PlatformResult = {
-  state: "untested",
-  label: "实验",
-  detail: "还没有验证过",
-};

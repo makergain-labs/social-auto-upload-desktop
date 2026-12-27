@@ -1358,7 +1358,7 @@ def run_ui_simulation(
                     page.get_by_role("button", name="选择账号", exact=True).click()
                     picker = page.get_by_role("dialog")
                     picker.get_by_text("UI抖音主号").first.click()
-                    picker.get_by_role("button", name="确认选择", exact=False).click()
+                    picker.get_by_role("button", name="选好了", exact=True).click()
                     page.wait_for_timeout(200)
 
                     # Save local draft first

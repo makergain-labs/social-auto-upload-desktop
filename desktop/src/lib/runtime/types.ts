@@ -25,6 +25,11 @@ export interface DesktopHost {
   keychainDelete: (account: string) => Promise<void>;
   setBrandMood: (mood: BrandLogoMood) => Promise<void>;
   quitApp: () => Promise<void>;
+  /** Runs when the user closes the window for the first time. Resolves to an unsubscribe function. */
+  onCloseAsked: (handler: () => void) => Promise<() => void>;
+  keepInBackground: () => Promise<void>;
+  autostartEnabled: () => Promise<boolean>;
+  setAutostart: (enabled: boolean) => Promise<void>;
   openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
   getPathForFile: (file: File) => string;
 }

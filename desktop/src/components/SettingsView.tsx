@@ -15,7 +15,6 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Search,
   Send,
   ShieldCheck,
   Sparkles,
@@ -28,12 +27,11 @@ import { AiProviderConfigCard } from "@/components/composer/AiProviderConfigCard
 import { BrandLogo } from "@/components/BrandLogo";
 import { DISCLAIMER_ITEMS } from "@/components/DisclaimerDialog";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
+import { PlatformList } from "@/components/PlatformList";
 import { PlatformHealthOverview } from "@/components/PlatformHealthOverview";
-import { PlatformIcon } from "@/components/PlatformIcon";
-import { PlatformStatusBadge } from "@/components/PlatformStatusBadge";
 import { SystemLogsSection } from "@/components/SystemLogsSection";
 import { isJobDraftSaved, isJobDryRun } from "@/components/tasks/taskStatus";
-import { UNTESTED_PLATFORM, summarizePlatformResults } from "@/lib/platformResults";
+import { summarizePlatformResults } from "@/lib/platformResults";
 import { getVersionStage } from "@/lib/version";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,15 +39,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { InfoTooltip } from "@/components/ui/info-tooltip";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { getDesktopHost } from "@/lib/runtime";
 import { Switch } from "@/components/ui/switch";
 import { TabsBar } from "@/components/ui/tabs";
 import {
-  CONTENT_TYPE_LABELS,
   DEFAULT_STATUS_PAGE_URL,
-  getPlatformDisabledReason,
-  isPlatformSelectable,
-  matchesPlatformOrAccountSearch,
-  PLATFORM_CATALOG,
   sauApi,
   type Account,
   type AIProvider,
@@ -139,6 +133,37 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function AutostartCard() {
+  const [host] = useState(getDesktopHost);
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (host.capabilities.tray) void host.autostartEnabled().then(setEnabled, () => setFailed(true));
+  }, [host]);
+  if (!host.capabilities.tray) return null;
+  return (
+    <Card>
+      <CardContent className="flex items-center justify-between gap-4 px-5 py-4">
+        <div className="min-w-0">
+          <div className="text-sm font-medium">开机时自动打开</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">
+            {failed ? "没有设置成功，请重试。" : "在后台运行，不会弹出窗口。定时投稿不会因为电脑重启而错过。"}
+          </div>
+        </div>
+        <Switch
+          aria-label="开机时自动打开"
+          checked={enabled ?? false}
+          disabled={enabled === null}
+          onCheckedChange={(next) => {
+            setFailed(false);
+            void host.setAutostart(next).then(() => setEnabled(next), () => setFailed(true));
+          }}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
 export function SettingsView({
   manifest,
   policies,
@@ -195,9 +220,6 @@ export function SettingsView({
   const noticeTimerRef = useRef<number | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [telemetryBusy, setTelemetryBusy] = useState(false);
-  const [compatSearch, setCompatSearch] = useState("");
-  const [compatRegion, setCompatRegion] = useState<"all" | "domestic" | "overseas">("all");
-  const [compatEngine, setCompatEngine] = useState<"all" | "live" | "protected">("all");
   const [customBrowserPath, setCustomBrowserPath] = useState(browsers?.custom_path ?? "");
   const [browserBusy, setBrowserBusy] = useState(false);
   const [browserError, setBrowserError] = useState<string | null>(null);
@@ -539,26 +561,6 @@ export function SettingsView({
   };
 
   const platformResults = useMemo(() => summarizePlatformResults(batches, (j) => isJobDryRun(j) || isJobDraftSaved(j)), [batches]);
-  const filteredCompatPlatforms = PLATFORM_CATALOG.filter((entry) => {
-    if (compatRegion !== "all" && entry.region !== compatRegion) return false;
-    const pol = policies?.[entry.key];
-    const selectable = isPlatformSelectable(entry.key, policies);
-    const engineOk = pol?.engine_supported ?? entry.engineSupported ?? true;
-    if (compatEngine === "live" && (!engineOk || !selectable)) return false;
-    if (compatEngine === "protected" && selectable) return false;
-    if (compatSearch.trim()) {
-      return matchesPlatformOrAccountSearch(compatSearch, {
-        platform: entry.key,
-        accountName: entry.label,
-      });
-    }
-    return true;
-  }).sort(
-    (a, b) =>
-      Number(!isPlatformSelectable(a.key, policies)) -
-      Number(!isPlatformSelectable(b.key, policies)),
-  );
-
   const totalContribCount = telemetryState
     ? telemetryState.settings.sent_publish_count + telemetryState.settings.sent_crash_count
     : 0;
@@ -634,6 +636,7 @@ export function SettingsView({
       >
       {tab === "general" && (
         <div className="space-y-4">
+          <AutostartCard />
           {/* Card 0: Browser Environment */}
           <Card className="overflow-hidden">
             <CardHeader className="flex-row items-center justify-between gap-3 space-y-0 border-b border-border/70 px-5 py-3.5">
@@ -1160,237 +1163,7 @@ export function SettingsView({
             onRefreshStatus={() => void handleRefreshPlatformStatus()}
             onOpenStatusSettings={() => setTab("general")}
           />
-          <Card>
-            <CardHeader className="flex-row flex-wrap items-end justify-between gap-3 space-y-0 px-5 py-4">
-              <div>
-                <CardTitle>支持平台（{PLATFORM_CATALOG.length} 个）</CardTitle>
-                <CardDescription>状态来自真实发布结果，演练不算。</CardDescription>
-              </div>
-              <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                  已接入
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-muted-foreground/35" />
-                  还没接入
-                </span>
-              </div>
-            </CardHeader>
-          <CardContent className="space-y-3 px-5 pb-5 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[200px] flex-1">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={compatSearch}
-                  onChange={(e) => setCompatSearch(e.target.value)}
-                  placeholder="搜索平台名称（如 抖音 / 视频号 / B站）"
-                  className="h-8 pl-8 text-xs"
-                />
-              </div>
-              <Select
-                aria-label="按地区筛选平台"
-                size="sm"
-                value={compatRegion}
-                onChange={(v) => setCompatRegion(v as "all" | "domestic" | "overseas")}
-                className="min-w-[104px]"
-                options={[
-                  { value: "all", label: "全部地区" },
-                  { value: "domestic", label: "国内平台" },
-                  { value: "overseas", label: "海外平台" },
-                ]}
-              />
-              <Select
-                aria-label="按状态筛选平台"
-                size="sm"
-                value={compatEngine}
-                onChange={(v) => setCompatEngine(v as "all" | "live" | "protected")}
-                className="min-w-[116px]"
-                options={[
-                  { value: "all", label: "全部状态" },
-                  { value: "live", label: "可发布" },
-                  { value: "protected", label: "暂不支持投稿" },
-                ]}
-              />
-            </div>
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full min-w-[740px] border-collapse text-left text-xs">
-                <thead className="bg-surface-subtle/70 text-[11px] text-muted-foreground">
-                  <tr>
-                    <th className="px-3 py-2 font-medium">平台</th>
-                    <th className="px-3 py-2 font-medium">在这台电脑上</th>
-                    <th className="px-3 py-2 font-medium">大家的情况</th>
-                    <th className="px-2.5 py-2 text-center font-medium">视频</th>
-                    <th className="px-2.5 py-2 text-center font-medium">图文</th>
-                    <th className="px-2.5 py-2 text-center font-medium">文章</th>
-                    <th className="px-2.5 py-2 text-center font-medium">音频</th>
-                    <th className="px-2.5 py-2 text-center font-medium">平台草稿</th>
-                    <th className="px-3 py-2 font-medium">AI 声明</th>
-                    <th className="px-3 py-2 font-medium">定时方式</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/70">
-                  {filteredCompatPlatforms.length === 0 ? (
-                    <tr>
-                      <td colSpan={10} className="px-3 py-6 text-center text-muted-foreground">
-                        没有匹配的平台
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredCompatPlatforms.map((entry) => {
-                      const pol = policies?.[entry.key];
-                      const result = platformResults[entry.key] ?? UNTESTED_PLATFORM;
-                      const selectable = isPlatformSelectable(entry.key, policies);
-                      const engineOk = pol?.engine_supported ?? entry.engineSupported ?? true;
-                      const types = pol?.supported_content_types ?? entry.supportedContentTypes;
-                      const draftTypes = pol?.draft_content_types ?? [];
-                      const aiTypes = pol?.ai_declaration_content_types ?? [];
-                      const scheduleLabel = pol?.supports_platform_schedule ? "平台定时" : "本机定时";
-                      return (
-                        <tr key={entry.key} className="hover:bg-muted/25">
-                          <td className="px-3 py-2 font-medium whitespace-nowrap">
-                            <div className="flex items-center gap-2">
-                              <PlatformIcon platform={entry.key} size="sm" />
-                              <span>{entry.label}</span>
-                            </div>
-                          </td>
-                          <td className="px-3 py-2 whitespace-nowrap">
-                            {!selectable ? (
-                              <Badge
-                                variant="warning"
-                                title={getPlatformDisabledReason(entry.key, policies)}
-                              >
-                                暂不支持投稿
-                              </Badge>
-                            ) : (
-                              <div className="flex items-center gap-2">
-                                <Badge
-                                  variant={
-                                    !engineOk
-                                      ? "secondary"
-                                      : result.state === "stable"
-                                        ? "success"
-                                        : result.state === "failing"
-                                          ? "warning"
-                                          : "outline"
-                                  }
-                                >
-                                  {engineOk ? result.label : "暂未开放"}
-                                </Badge>
-                                {engineOk && (
-                                  <span className="text-muted-foreground">{result.detail}</span>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-3 py-2 whitespace-nowrap">
-                            <PlatformStatusBadge
-                              entry={platformStatus?.enabled ? platformStatus.platforms?.[entry.key] : null}
-                            />
-                          </td>
-                          {(["video", "image_note", "article", "audio"] as const).map((ct) => (
-                            <td key={ct} className="px-2.5 py-2 text-center whitespace-nowrap">
-                              {selectable && types.includes(ct) ? (
-                                <span
-                                  className="inline-flex items-center justify-center"
-                                  title={`已接入${CONTENT_TYPE_LABELS[ct]}发布`}
-                                  aria-label={`支持${CONTENT_TYPE_LABELS[ct]}`}
-                                >
-                                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
-                                </span>
-                              ) : (
-                                <span
-                                  className="inline-flex items-center justify-center"
-                                  title={
-                                    !selectable
-                                      ? "暂不支持投稿"
-                                      : `暂未接入${CONTENT_TYPE_LABELS[ct]}发布`
-                                  }
-                                  aria-label="不支持"
-                                >
-                                  <span className="h-2 w-2 shrink-0 rounded-full bg-muted-foreground/35" />
-                                </span>
-                              )}
-                            </td>
-                          ))}
-                          <td className="px-2.5 py-2 text-center whitespace-nowrap">
-                            {selectable && draftTypes.length > 0 ? (
-                              (() => {
-                                const draftLabel = draftTypes
-                                  .map((t) => CONTENT_TYPE_LABELS[t] ?? t)
-                                  .join(" / ");
-                                const allCovered =
-                                  types.length > 0 && types.every((t) => draftTypes.includes(t));
-                                return (
-                                  <span
-                                    className="inline-flex items-center gap-1.5"
-                                    title={`支持平台草稿：${draftLabel}`}
-                                    aria-label={`支持平台草稿：${draftLabel}`}
-                                  >
-                                    <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
-                                    {!allCovered && (
-                                      <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
-                                        {draftLabel}
-                                      </span>
-                                    )}
-                                  </span>
-                                );
-                              })()
-                            ) : (
-                              <span
-                                className="inline-flex items-center justify-center"
-                                title={!selectable ? "暂不支持投稿" : "本软件还没接入平台草稿"}
-                                aria-label="不支持"
-                              >
-                                <span className="h-2 w-2 shrink-0 rounded-full bg-muted-foreground/35" />
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-3 py-2 whitespace-nowrap">
-                            {selectable && aiTypes.length > 0 ? (
-                              (() => {
-                                const aiLabel = aiTypes
-                                  .map((t) => CONTENT_TYPE_LABELS[t] ?? t)
-                                  .join(" / ");
-                                const allCovered =
-                                  types.length > 0 && types.every((t) => aiTypes.includes(t));
-                                return (
-                                  <span
-                                    className="inline-flex items-center gap-1.5"
-                                    title={`支持自动勾选 AI 声明：${aiLabel}`}
-                                    aria-label={`支持自动勾选 AI 声明：${aiLabel}`}
-                                  >
-                                    <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
-                                    {!allCovered && aiLabel && (
-                                      <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
-                                        {aiLabel}
-                                      </span>
-                                    )}
-                                  </span>
-                                );
-                              })()
-                            ) : (
-                              <span
-                                className="inline-flex items-center"
-                                title={!selectable ? "暂不支持投稿" : "暂不支持自动勾选 AI 声明"}
-                                aria-label="不支持"
-                              >
-                                <span className="h-2 w-2 shrink-0 rounded-full bg-muted-foreground/35" />
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-3 py-2 whitespace-nowrap text-muted-foreground">
-                            {scheduleLabel}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </CardContent>
-        </Card>
+          <PlatformList policies={policies} results={platformResults} platformStatus={platformStatus} />
         </div>
       )}
 

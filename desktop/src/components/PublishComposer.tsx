@@ -5343,6 +5343,15 @@ export function PublishComposer({
             60,
           );
         }}
+        onEditAccount={(accountId) => {
+          setShowConfirmDialog(false);
+          setActiveTarget(accountId);
+          setShowMore(true);
+          window.setTimeout(
+            () => moreRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+            60,
+          );
+        }}
         onLoginAccount={async (accountId) => {
           const originSession = sessionSeqRef.current;
           const originPreflightSeq = preflightReqSeqRef.current;

@@ -234,6 +234,15 @@ def test_tauri_shell_resolves_bundled_python_and_waits_for_readiness() -> None:
     assert "PYTHONDONTWRITEBYTECODE" in lib_rs
     assert 'include_image!("./icons/tray-icon.png")' in lib_rs
     assert (REPO_ROOT / "desktop" / "src-tauri" / "icons" / "tray-icon.png").is_file()
+    # A second start shows the running window, and the single-instance plugin has to come first.
+    assert lib_rs.index("tauri_plugin_single_instance::init") < lib_rs.index("tauri_plugin_autostart::init")
+
+
+def test_uninstaller_removes_the_autostart_entry() -> None:
+    iss = (REPO_ROOT / "packaging" / "windows" / "installer.iss").read_text(encoding="utf-8-sig")
+    for key in (r"CurrentVersion\Run", r"StartupApproved\Run"):
+        line = next(line for line in iss.splitlines() if key in line)
+        assert 'ValueName: "Sadou"' in line and "uninsdeletevalue" in line
     assert 'icon_templated(tauri::include_image!("./icons/tray-icon-macos.png"))' in lib_rs
     assert (REPO_ROOT / "desktop" / "src-tauri" / "icons" / "tray-icon-macos.png").is_file()
     assert "TrayIconBuilder" in lib_rs

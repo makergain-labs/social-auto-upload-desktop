@@ -24,6 +24,7 @@ type ComposerLaunchInput =
   | { kind: "reuse_dry_run"; batch: PublishBatch };
 import type { BrandLogoMood } from "@/components/BrandLogo";
 import { SettingsView } from "@/components/SettingsView";
+import { DesktopPrompts } from "@/components/DesktopPrompts";
 import { Sidebar, type NavKey } from "@/components/Sidebar";
 import type { UiFontScalePreset } from "@/components/FontScalePopover";
 import { useDaemonSync } from "@/hooks/useDaemonSync";
@@ -644,6 +645,8 @@ export default function App() {
         </div>
         </main>
       </div>
+
+      <DesktopPrompts batches={batches} policies={policies} />
 
       <DisclaimerDialog
         open={disclaimerOpen}

@@ -22,6 +22,13 @@ export function createTauriHost(): DesktopHost {
     keychainDelete: (account) => call<void>("keychain_delete", { account }),
     setBrandMood: (mood) => call<void>("set_brand_mood", { mood }),
     quitApp: () => call<void>("quit_app"),
+    onCloseAsked: async (handler) => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen("close-asked", handler);
+    },
+    keepInBackground: () => call<void>("keep_in_background"),
+    autostartEnabled: () => call<boolean>("autostart_enabled"),
+    setAutostart: (enabled) => call<void>("set_autostart", { enabled }),
     openExternalUrl: async (url) => {
       await call<void>("open_external_url", { url });
       return { ok: true };

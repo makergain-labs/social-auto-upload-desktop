@@ -26,6 +26,11 @@ test("parseTitleAndTagsFromFilename strips numeric prefixes and extracts hashtag
   assert.deepEqual(parsed.tags, ["骑行", "户外"]);
 });
 
+test("underscores in file names become spaces in titles", () => {
+  assert.equal(parseTitleAndTagsFromFilename("环湖骑行_第3集.mp4").title, "环湖骑行 第3集");
+  assert.equal(parseTitleAndTagsFromFilename("demo__ep24_final #旅行_日记.mp4").title, "demo ep24 final");
+});
+
 test("naturalComparePaths orders numbered filenames numerically", () => {
   const items = ["ep10.mp4", "ep2.mp4", "ep1.mp4"].sort(naturalComparePaths);
   assert.deepEqual(items, ["ep1.mp4", "ep2.mp4", "ep10.mp4"]);

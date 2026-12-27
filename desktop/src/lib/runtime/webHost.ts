@@ -23,6 +23,10 @@ export function createWebHost(): DesktopHost {
     keychainDelete: async () => {},
     setBrandMood: async () => {},
     quitApp: async () => {},
+    onCloseAsked: async () => () => {},
+    keepInBackground: async () => {},
+    autostartEnabled: async () => false,
+    setAutostart: async () => {},
     openExternalUrl: async (url) => {
       if (typeof window !== "undefined") {
         window.open(url, "_blank", "noopener,noreferrer");

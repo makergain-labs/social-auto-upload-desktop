@@ -47,9 +47,9 @@ const RULES_ROWS: Array<{ type: string; example: string; effect: string }> = [
 ];
 
 const WORKFLOW_STEPS: Array<{ step: string; title: string; detail: string }> = [
-  { step: "1", title: "选账号组 / 套模板", detail: "顶部批量工具栏一键应用到勾选行" },
-  { step: "2", title: "补封面 / 排期", detail: "可选批量抽帧生封面、自动排期或右侧微调" },
-  { step: "3", title: "点击「逐条检查」", detail: "核验本地文件、账号登录态与平台规则" },
+  { step: "1", title: "选账号", detail: "勾选的稿件一起选，选好马上生效" },
+  { step: "2", title: "排时间、补封面", detail: "不排时间就是马上发，也可以点一条单独改" },
+  { step: "3", title: "看检查结果", detail: "软件会自动检查文件、登录和平台规则" },
   { step: "4", title: "核对并提交", detail: "未通过项会保留在列表中方便继续修改" },
 ];
 

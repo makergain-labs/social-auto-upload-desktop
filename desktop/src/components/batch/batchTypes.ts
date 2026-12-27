@@ -80,10 +80,6 @@ export const CSV_TEMPLATE = [
 
 export const COVER_SLOTS_ORDER: CoverRatioSlot[] = ["16:9", "4:3", "3:4"];
 
-export function fileStem(name: string): string {
-  return name.replace(/\.[^.]+$/, "").toLowerCase().trim();
-}
-
 export function lastPathSegment(dirPath: string): string {
   const norm = dirPath.replace(/\\/g, "/").replace(/\/+$/, "");
   if (!norm) return "";

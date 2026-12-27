@@ -105,8 +105,11 @@ export function parseFilenameParts(filenameOrStem: string): ParsedFilenameParts 
     cleanStem = prefixMatch[2].trim();
   }
 
-  const rawTitleWithPrefix = (noTagsStem || tags.join(" ") || rawStem).slice(0, 80);
-  const title = (cleanStem || tags.join(" ") || rawStem).slice(0, 80);
+  // "_" stands for a space in file names, and some platforms reject it in titles.
+  const asTitle = (stem: string) =>
+    (stem || tags.join(" ") || rawStem).replace(/[\s_]+/g, " ").trim().slice(0, 80);
+  const rawTitleWithPrefix = asTitle(noTagsStem);
+  const title = asTitle(cleanStem);
 
   return {
     rawStem,

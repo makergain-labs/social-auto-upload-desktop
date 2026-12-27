@@ -135,7 +135,8 @@ export function PlatformHealthOverview({
       .slice(0, 8);
   }, [batches, platformStatus, telemetryState?.app_version]);
 
-  if (!platformStatus?.enabled) return null;
+  // Nothing has been shared yet, so there is nothing to say.
+  if (!platformStatus?.enabled || (!platformStatus.offline && platformStatus.summary.total_samples === 0)) return null;
 
   const s = platformStatus.summary;
   const flagged = Object.values(platformStatus.platforms ?? {}).filter(
@@ -151,7 +152,7 @@ export function PlatformHealthOverview({
       {/* Community 23-Platform Live Health Strip (CodexBar-inspired, read-only) */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="font-medium text-foreground">23 平台社区健康度</span>
+          <span className="font-medium text-foreground">大家最近的发布情况</span>
           {platformStatus.offline ? (
             <Badge variant="outline" className="text-[10px]">
               暂未连上状态页
