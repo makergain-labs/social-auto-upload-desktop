@@ -135,8 +135,8 @@ export function PlatformHealthOverview({
       .slice(0, 8);
   }, [batches, platformStatus, telemetryState?.app_version]);
 
-  // Nothing has been shared yet, so there is nothing to say.
-  if (!platformStatus?.enabled || (!platformStatus.offline && platformStatus.summary.total_samples === 0)) return null;
+  // Too little has been shared to judge any platform, so there is nothing to say.
+  if (!platformStatus?.enabled || (!platformStatus.offline && platformStatus.summary.operational + platformStatus.summary.degraded + platformStatus.summary.outage === 0)) return null;
 
   const s = platformStatus.summary;
   const flagged = Object.values(platformStatus.platforms ?? {}).filter(

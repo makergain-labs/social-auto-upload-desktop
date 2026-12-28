@@ -8,14 +8,14 @@ import { Input } from "@/components/ui/input";
 import {
   CONTENT_TYPE_LABELS,
   getPlatformDisabledReason,
-  isPlatformSelectable,
   matchesPlatformOrAccountSearch,
-  PLATFORM_CATALOG,
   type ContentType,
   type PlatformLiveStatusResponse,
   type PlatformPolicyItem,
 } from "@/lib/api";
 import type { PlatformResult } from "@/lib/platformResults";
+import { CONTENT_TYPES, describePlatforms } from "@/lib/platformTypes";
+import { cn } from "@/lib/utils";
 
 const names = (types: ContentType[]) => types.map((t) => CONTENT_TYPE_LABELS[t] ?? t).join("、");
 
@@ -30,21 +30,22 @@ export function PlatformList({
   platformStatus?: PlatformLiveStatusResponse | null;
 }) {
   const [search, setSearch] = useState("");
+  const [type, setType] = useState<ContentType | "all">("all");
   const [openKey, setOpenKey] = useState<string | null>(null);
 
+  const platforms = useMemo(() => describePlatforms(policies), [policies]);
   const rows = useMemo(
     () =>
-      PLATFORM_CATALOG.filter(
-        (e) => !search.trim() || matchesPlatformOrAccountSearch(search, { platform: e.key }),
-      ).map((entry) => {
-        const pol = policies?.[entry.key];
-        const usable =
-          isPlatformSelectable(entry.key, policies) && (pol?.engine_supported ?? entry.engineSupported ?? true);
-        return { entry, pol, usable, result: results[entry.key] };
-      })
+      platforms
+        .filter(
+          (p) =>
+            (type === "all" || p.canPost(type)) &&
+            (!search.trim() || matchesPlatformOrAccountSearch(search, { platform: p.entry.key })),
+        )
+        .map((p) => ({ ...p, result: results[p.entry.key] }))
         // The ones you have used come first, the ones that can't post come last.
         .sort((a, b) => Number(b.usable) - Number(a.usable) || Number(Boolean(b.result)) - Number(Boolean(a.result))),
-    [policies, results, search],
+    [platforms, results, search, type],
   );
 
   return (
@@ -63,10 +64,30 @@ export function PlatformList({
         </div>
       </CardHeader>
       <CardContent className="px-5 pb-3 text-xs">
+        <div role="group" aria-label="按内容类型筛选" className="mb-2 flex flex-wrap gap-2">
+          {(["all", ...CONTENT_TYPES] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={type === value}
+              onClick={() => setType(value)}
+              className={cn(
+                "rounded-full border px-3 py-1.5 font-medium transition-colors",
+                type === value
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-card text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {value === "all" ? "全部" : CONTENT_TYPE_LABELS[value]}
+              <span className="ml-1.5 tabular-nums opacity-70">
+                {value === "all" ? platforms.length : platforms.filter((p) => p.canPost(value)).length}
+              </span>
+            </button>
+          ))}
+        </div>
         {rows.length === 0 && <p className="py-6 text-center text-muted-foreground">没有找到这个平台</p>}
         <ul className="divide-y divide-border/70">
-          {rows.map(({ entry, pol, usable, result }) => {
-            const types = pol?.supported_content_types ?? entry.supportedContentTypes;
+          {rows.map(({ entry, pol, usable, types, result }) => {
             const drafts = pol?.draft_content_types ?? [];
             const declares = pol?.ai_declaration_content_types ?? [];
             const platformTimed = pol?.supports_platform_schedule
