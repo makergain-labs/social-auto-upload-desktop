@@ -598,10 +598,11 @@ export default function App() {
             : "发现新版本"
         }
         description={`当前版本 v${appVersion}，是否现在更新？`}
+        maxWidthClass="max-w-2xl"
       >
         <div className="space-y-3 text-xs">
           {updateState?.available_update?.notes && (
-            <ReleaseNotes notes={updateState.available_update.notes} className="max-h-60 overflow-y-auto" />
+            <ReleaseNotes notes={updateState.available_update.notes} className="max-h-[60vh] overflow-y-auto text-sm leading-7" />
           )}
           <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
             <Button
