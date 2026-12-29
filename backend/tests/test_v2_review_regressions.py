@@ -890,7 +890,8 @@ def test_codex_r3_draft_attempt_relink_legacy_sched_and_scheduler_isolation(tmp_
         j
         for day in svc.analytics_overview(
             days=30,
-            month=future_dt.strftime("%Y-%m"),
+            # The calendar is in Beijing time, which can already be the next month.
+            month=future_dt.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m"),
         )["calendar"]["days"]
         for item in day["items"]
         for j in item["jobs"]
