@@ -1237,7 +1237,7 @@ export function SettingsView({
 
       {tab === "about" && (() => {
         const currentVersion =
-          updateState?.build.version ?? manifest?.adapter_version ?? "0.1.0-alpha.8";
+          updateState?.build.version ?? manifest?.adapter_version ?? "0.1.0-alpha.9";
         const currentStage = getVersionStage(currentVersion);
         return (
         <div className="space-y-4">
