@@ -14,6 +14,9 @@ description: Manage multi-platform creator accounts and submit anti-double-post 
 3. **Prefer `--dry-run` first** when validating a new account or payload before real publishing.
 4. **AI declaration is opt-in.** Only pass `--ai-declaration` / `"ai_declaration": true` when the video actually contains AI-generated content.
 
+5. **The user clicks publish.** By default (`commit_mode: "manual"`) the app opens a browser window, fills everything in and waits (`waiting_human`). Tell the user to check it and click publish there. Only pass `--auto-publish` / `"commit_mode": "auto"` when the user asked for it: some platforms forbid automatic publishing and may limit the account.
+6. **Ask before going over the suggested frequency.** If a submit is refused because of posting frequency, ask the user first, then repeat with `--confirm-over-limit` / `"confirm_over_limit": true`.
+
 ## CLI Quick Reference (`sadou --json`)
 
 ```bash
@@ -29,6 +32,11 @@ sadou --json plan --video /path/to/video.mp4 --group "明哥秀" --cover-dir /pa
 # 正式提交（也支持重复传 --cover-ratio KEY=PATH 覆盖单个比例或平台封面，如 16:9=/a.jpg 或 douyin=/b.jpg）
 sadou --json publish --video /path/to/video.mp4 --group "明哥秀" --cover-dir /path/to/covers --title "标题" --desc "简介" --tags "搞笑,短视频" --ai-declaration
 sadou --json publish --video /path/to/video.mp4 --account acc_xxx --cover-ratio 16:9=/a.jpg --cover-ratio 3:4=/b.jpg --title "标题" --dry-run
+
+# 默认只填好内容，由用户在打开的窗口里点发布。用户明确要求软件自己点时才加 --auto-publish
+sadou --json publish --video /path/to/video.mp4 --account acc_xxx --title "标题" --auto-publish
+# B 站转载：写明出处
+sadou --json publish --video /path/to/video.mp4 --account acc_bili --title "标题" --repost-source "原作者主页或链接"
 
 sadou --json batches get bat_xxx
 sadou --json jobs logs job_xxx

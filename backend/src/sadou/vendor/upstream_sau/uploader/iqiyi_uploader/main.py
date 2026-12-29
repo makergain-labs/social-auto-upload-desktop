@@ -1040,9 +1040,10 @@ class IqiyiVideo(BaseVideoUploader):
                         result_file=self.result_file,
                     )
 
-                emit_sau_event("commit_point", message="即将点击爱奇艺号发布按钮")
-                await publish_btn.click()
-                work_url = await _wait_for_publish_confirmation(page)
+                from utils.manual_publish import commit_click, confirm_seconds
+
+                await commit_click(page, publish_btn, message="即将点击爱奇艺号发布按钮")
+                work_url = await _wait_for_publish_confirmation(page, timeout_s=confirm_seconds(25.0))
 
                 payload = {
                     "platform": "iqiyi",

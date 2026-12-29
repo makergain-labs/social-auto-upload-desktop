@@ -7,7 +7,9 @@ import {
   formatBeijingTimestamp,
   humanStatusBadge,
   summarizeBatch,
+  waitingKind,
 } from "@/components/tasks/taskStatus";
+import { readyToPublishJobs } from "@/components/tasks/ReadyToPublishBanner";
 import type { PublishBatch, PublishJob } from "@/lib/api";
 
 function makeJob(overrides: Partial<PublishJob> = {}): PublishJob {
@@ -74,6 +76,11 @@ test("humanStatusBadge and describeJobDetailText avoid redundant scheduled copy"
   assert.equal(humanStatusBadge(localQueued, scheduledAt).label, "本机待执行");
   assert.equal(
     describeJobDetailText(localQueued, { scheduled_at: scheduledAt, content_type: "video" }),
+    "2026/12/28 09:00 填好后提醒你点发布",
+  );
+  const localAuto = makeJob({ ...localQueued, payload: { ...localQueued.payload, commit_mode: "auto" } });
+  assert.equal(
+    describeJobDetailText(localAuto, { scheduled_at: scheduledAt, content_type: "video" }),
     "2026/12/28 09:00 自动发布",
   );
 
@@ -159,4 +166,41 @@ test("a batch shows the time its posts were moved to, not the original one", () 
   const sentNow = summary({ publish_mode: "automatic", scheduled_at: null });
   assert.equal(sentNow.scheduledPreview, null);
   assert.equal(sentNow.publishModeKind, "automatic");
+});
+
+test("jobs waiting for the user say what to do: publish, confirm, or pass a check", () => {
+  const waiting = (reason: string) => makeJob({ status: "waiting_human", payload: { waiting: { reason } } });
+  const batch = (jobs: PublishJob[]) => ({ jobs }) as unknown as PublishBatch;
+
+  assert.equal(waitingKind(waiting("confirm_publish")), "publish");
+  assert.equal(waitingKind(waiting("confirm_publish_app")), "confirm");
+  assert.equal(waitingKind(waiting("sms_code")), "check");
+  assert.equal(waitingKind(makeJob({ status: "running" })), null);
+  assert.equal(humanStatusBadge(waiting("confirm_publish")).label, "等你发布");
+  assert.equal(humanStatusBadge(waiting("sms_code")).label, "等你验证");
+  assert.equal(describeAttention(batch([waiting("confirm_publish")])), "抖音等你点发布");
+  assert.equal(describeAttention(batch([waiting("sms_code")])), "抖音要验证");
+  assert.equal(summarizeBatch(batch([waiting("confirm_publish")])).primaryCta, "去发布");
+  assert.equal(
+    summarizeBatch(batch([waiting("confirm_publish"), waiting("sms_code")])).primaryCta,
+    "去验证",
+  );
+});
+
+test("the ready banner waits until nothing is being filled in", () => {
+  const ready = makeJob({ status: "waiting_human", payload: { waiting: { reason: "confirm_publish" } } });
+  const running = makeJob({ id: "job_2", status: "running" });
+  assert.equal(readyToPublishJobs([{ jobs: [ready, running] }]).length, 0);
+  assert.equal(readyToPublishJobs([{ jobs: [ready] }]).length, 1);
+});
+
+test("a risk signal is explained, a post the user did not send keeps its own words", () => {
+  const failed = (code: string, detail: string, risk_signal?: string) =>
+    makeJob({ status: "failed", error_code: code, error_detail: detail, payload: { risk_signal } } as Partial<PublishJob>);
+  assert.match(describeJobDetailText(failed("platform_risk", "投稿过于频繁", "rate_limited")), /操作太频繁/);
+  assert.match(describeJobDetailText(failed("platform_risk", "作品未通过审核", "content_rejected")), /作品未通过审核/);
+  assert.equal(
+    describeJobDetailText(failed("user_input", "窗口关闭了，没有发出去", "sms_code")),
+    "窗口关闭了，没有发出去",
+  );
 });

@@ -234,13 +234,12 @@ class XueqiuArticle:
                 result.update(status="submission_unknown", editor_url=page.url)
                 result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
                 # 实测最终发表 POST /xq/statuses/update.json 返回作品 ID、user_id、title、text、is_private。
+                from utils.manual_publish import commit_click, commit_timeout_ms
                 # 页面随后回首页，因此不能用“跳转作者详情”这一错误假设判断成功。
                 async with page.expect_response(lambda response: response.request.method == "POST"
                                                 and response.url == "https://mp.xueqiu.com/xq/statuses/update.json",
-                                                timeout=60000) as submitted:
-                    from utils.sau_events import emit_sau_event
-                    emit_sau_event("commit_point", message="即将点击雪球长文发表按钮")
-                    await publish.click()
+                                                timeout=commit_timeout_ms(60000)) as submitted:
+                    await commit_click(page, publish, message="即将点击雪球长文发表按钮")
                 response = await submitted.value
                 payload = await response.json()
                 content_id = payload.get("id")

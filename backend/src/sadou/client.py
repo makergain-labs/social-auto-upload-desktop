@@ -487,6 +487,26 @@ def build_cover_map(
     return resolved
 
 
+def ensure_within_limits(client: DaemonClient, plan: dict[str, Any], *, confirmed: bool) -> None:
+    """超出平台的建议发布频率时先停下来，得到明确确认才继续提交。"""
+    if confirmed or plan.get("dry_run"):
+        return
+    result = client.validate_batch(plan)
+    checks = result.get("accounts") if isinstance(result, dict) else None
+    lines = [
+        f"{c.get('display_name') or c.get('account_id')}：{'；'.join(c['limit_warnings'])}"
+        for c in checks or []
+        if isinstance(c, dict) and c.get("limit_warnings")
+    ]
+    if lines:
+        raise DaemonClientError(
+            "这些账号超出了建议的发布频率，账号被限制的风险更高，任务没有提交：\n"
+            + "\n".join(lines)
+            + "\n请先问过账号的主人。确认要继续时，命令行加 --confirm-over-limit，"
+            "MCP 传 confirm_over_limit: true。"
+        )
+
+
 def resolve_publish_targets(
     client: DaemonClient,
     *,

@@ -1183,10 +1183,10 @@ export function SettingsView({
               <div className="flex items-center justify-between gap-4 px-5 py-3.5">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium">匿名共享发布成功率</span>
+                    <span className="text-sm font-medium">匿名共享发布情况</span>
                   </div>
                   <div className="mt-0.5 text-xs text-muted-foreground">
-                    默认关闭。只统计各平台发布成功或失败，不含账号和稿件内容
+                    默认关闭。只统计各平台有没有发成功、有没有被平台限制，不含账号和稿件内容
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
@@ -1197,7 +1197,7 @@ export function SettingsView({
                     </span>
                   )}
                   <Switch
-                    aria-label="匿名共享发布成功率"
+                    aria-label="匿名共享发布情况"
                     checked={telemetryState?.settings.share_anonymous_telemetry ?? false}
                     disabled={!telemetryState || telemetryBusy}
                     onCheckedChange={(checked) =>

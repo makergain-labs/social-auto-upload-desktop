@@ -262,6 +262,26 @@ def main(argv: list[str] | None = None) -> int:
         _sleep_until_stopped(max_seconds=float((matched or {}).get("hold_seconds", 120.0)))
         return 0 if _STOP else 1
 
+    if action == "wait_publish":
+        # 内容填好，等用户点发布。reason=confirm_publish 时把“窗口放到前面”当作用户随后点了发布。
+        reason = str((matched or {}).get("reason") or "confirm_publish")
+        _emit(make_progress_event(90, "filling_metadata"))
+        _emit(make_waiting_human_event(reason=reason, message="[sim] 内容已填好，等你点发布"))
+        key = "confirm" if reason == "confirm_publish_app" else "focus"
+        deadline = time.monotonic() + float((matched or {}).get("hold_seconds", 120.0))
+        while not _STOP and time.monotonic() < deadline:
+            try:
+                control = json.loads(Path(req.control_path or "").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                control = {}
+            if control.get(key):
+                time.sleep(float((matched or {}).get("click_delay", 0.1)))
+                return _emit_success(req, delay=delay)
+            time.sleep(0.05)
+        if not _STOP:
+            _emit(make_error_event("user_input", "[sim] 一直没有点发布，没有发出去"))
+        return 0 if _STOP else 1
+
     if action == "slow_running":
         _emit(make_log_event(f"[sim] {req.platform} 模拟长耗时上传中"))
         _emit(make_progress_event(20, "uploading"))

@@ -114,7 +114,9 @@ unknown → 人工核对或后台检查 → success / failed
 1. **`unknown` 永不自动重试**：必须由用户前往创作者后台确认或通过后续列表核对后，手工标记为 `success` 或 `failed`。
 2. **任务租约与崩溃恢复**：Python Daemon 启动时将所有遗留 `running` 任务置为 `unknown`（绝不盲目重置为 `queued` 或 `failed`）。
 3. **幂等键**：`idempotency_key = sha256(video_sha256 + account_id + platform + canonical_payload_hash)`。单平台补投仅重跑 `failed` 状态任务，跳过 `success` 与 `unknown`。
-4. **滑块与验证码**：仅在有界面浏览器中交由用户完成（进入 `waiting_human` 状态并弹桌面通知），无头/定时模式遇验证码直接暂停，绝不硬闯。
+4. **滑块与验证码**：仅在有界面浏览器中交由用户完成（进入 `waiting_human` 状态并弹桌面通知），后台运行时遇验证码直接暂停，绝不硬闯。
+   - **手动发布（默认）**：`commit_mode=manual` 时，引擎把内容填好后发出 `waiting_human`（`confirm_publish`，官方接口的平台是 `confirm_publish_app`），由用户点发布；用户点下去之后才发 `commit_point`。等待中的任务不占同平台的位置，下一个账号可以接着填，全部填好后只通知一次。`auto` 要用户主动切换，微信公众号始终是 `manual`。
+   - **风控信号**：平台提示按 `risk_signals.py` 的固定名单归类。`rate_limited` 和 `account_restricted` 会暂停同一账号后面排队的投稿。用户同意时，只上报名单里的名字，不带原文。
 5. **被动式 Cookie 状态灯**：依据「上次登录/发布成功时间」及用户手动点击「检测」刷新，**不在后台高频静默拉起浏览器巡检**，降低平台风控概率。
 6. **错误责任分类**：`user_input` / `auth_required` / `platform_risk` / `engine_bug` / `network`。`engine_bug` 支持一键生成脱敏反馈包（引擎 commit、适配层版本、平台、脱敏日志与截图）。
 

@@ -84,6 +84,54 @@ from sadou.runner.events import (
 _REAL_SUBPROCESS_POPEN = subprocess.Popen
 
 
+_WAITING_GRACE_SECONDS = 900.0
+
+
+class _Deadline:
+    """执行时限。等用户点发布或过验证码的时间不算进去。"""
+
+    def __init__(self, req: RunnerRequest, on_timeout: Callable[[], None] | None = None) -> None:
+        self._base = max(1.0, float(req.timeout_seconds))
+        self._manual_wait = float(req.manual_wait_seconds)
+        self._at = time.monotonic() + self._base
+        self.on_timeout = on_timeout
+        self._timer: threading.Timer | None = None
+        self._stopped = False
+
+    @property
+    def expired(self) -> bool:
+        return time.monotonic() > self._at
+
+    def note_event(self, evt: RunnerEvent) -> None:
+        if evt.event == "waiting_human":
+            wait = self._manual_wait if evt.reason == "confirm_publish" else 0.0
+            self._at = max(self._at, time.monotonic() + wait + _WAITING_GRACE_SECONDS)
+        elif evt.event == "commit_point":
+            # 点完之后用户可能还要确认弹窗或过验证
+            self._at = time.monotonic() + max(self._base, _WAITING_GRACE_SECONDS)
+
+    def start(self) -> None:
+        if self._stopped:
+            return
+        self._timer = threading.Timer(max(0.05, self._at - time.monotonic()), self._fire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _fire(self) -> None:
+        if self._stopped:
+            return
+        if not self.expired and self._at - time.monotonic() > 0.02:
+            self.start()
+            return
+        if self.on_timeout is not None:
+            self.on_timeout()
+
+    def cancel(self) -> None:
+        self._stopped = True
+        if self._timer is not None:
+            self._timer.cancel()
+
+
 def _is_inprocess_engine_eligible(cmd: list[str]) -> bool:
     """Return True when single-process vendored execution is opted-in and safe."""
     if os.environ.get("SAU_RUNNER_INPROCESS", "").strip() != "1":
@@ -107,6 +155,7 @@ def _run_vendored_engine_in_process(
     handle_line: Callable[[str], None],
     handle_event_dict: Callable[[str, dict[str, Any]], None],
     timeout_seconds: int,
+    deadline: _Deadline | None = None,
 ) -> tuple[int, bool]:
     """Execute vendored sau_cli directly inside the current isolated runner process."""
     import importlib
@@ -163,8 +212,12 @@ def _run_vendored_engine_in_process(
             except OSError:
                 pass
 
-    watchdog = threading.Timer(max(1.0, float(timeout_seconds)), _on_timeout)
-    watchdog.daemon = True
+    if deadline is not None:
+        deadline.on_timeout = _on_timeout
+        watchdog: Any = deadline
+    else:
+        watchdog = threading.Timer(max(1.0, float(timeout_seconds)), _on_timeout)
+        watchdog.daemon = True
     watchdog.start()
     try:
         os.environ.clear()
@@ -431,19 +484,24 @@ def _stream_upstream_command(
             _emit(make_progress_event(15, "launching_engine"))
 
             is_custom_upstream_bin = bool(os.environ.get("SAU_UPSTREAM_BIN", "").strip())
-            use_fallback_commit = allow_fallback_commit and (
+            # 手动发布时只认“用户点了”这个信号，不能从日志里猜
+            use_fallback_commit = allow_fallback_commit and req.commit_mode != "manual" and (
                 is_custom_upstream_bin
                 or (req.platform.strip().lower(), req.action) not in _STRUCTURED_COMMIT_PUBLISH_TARGETS
             )
             current_pct = 15
             last_prog_msg = ""
             timed_out_by_timer = False
-            deadline = time.monotonic() + req.timeout_seconds
+            deadline = _Deadline(req)
+            engine_reported_error = False
 
             def _handle_event_obj(evt: RunnerEvent) -> None:
-                nonlocal emitted_commit, current_pct, last_prog_msg
+                nonlocal emitted_commit, current_pct, last_prog_msg, engine_reported_error
+                deadline.note_event(evt)
                 if evt.event == "commit_point":
                     emitted_commit = True
+                elif evt.event == "error":
+                    engine_reported_error = True
                 elif evt.event == "progress" and evt.percent is not None:
                     current_pct = max(current_pct, int(evt.percent))
                     if evt.message:
@@ -500,8 +558,9 @@ def _stream_upstream_command(
                     handle_line=_handle_stdout_line,
                     handle_event_dict=_handle_event_dict,
                     timeout_seconds=req.timeout_seconds,
+                    deadline=deadline,
                 )
-                if timed_out_by_timer or time.monotonic() > deadline:
+                if timed_out_by_timer or deadline.expired:
                     _emit(make_error_event("network", f"执行引擎超时（>{req.timeout_seconds}s）"))
                     return 1
             else:
@@ -541,19 +600,19 @@ def _stream_upstream_command(
                     timed_out_by_timer = True
                     _terminate_child_proc(proc)
 
-                watchdog = threading.Timer(max(1.0, float(req.timeout_seconds)), _on_timeout)
-                watchdog.daemon = True
+                deadline.on_timeout = _on_timeout
+                watchdog = deadline
                 watchdog.start()
                 try:
                     assert proc.stdout is not None
                     for raw_line in proc.stdout:
-                        if cancelled_by_signal or timed_out_by_timer or time.monotonic() > deadline:
+                        if cancelled_by_signal or timed_out_by_timer or deadline.expired:
                             break
                         _handle_stdout_line(raw_line)
                 finally:
                     watchdog.cancel()
 
-                if timed_out_by_timer or time.monotonic() > deadline:
+                if timed_out_by_timer or deadline.expired:
                     _terminate_child_proc(proc)
                     _emit(make_error_event("network", f"执行引擎超时（>{req.timeout_seconds}s）"))
                     return 1
@@ -572,7 +631,9 @@ def _stream_upstream_command(
                         level="error",
                     )
                 )
-                _emit(make_error_event(code, message, retryable=False))
+                # 引擎已经说清楚原因（例如用户关掉了窗口）时，不再用猜出来的原因盖掉它
+                if not engine_reported_error:
+                    _emit(make_error_event(code, message, retryable=False))
                 return 1
 
             if req.action == "login_account":

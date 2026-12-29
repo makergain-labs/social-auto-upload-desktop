@@ -1,3 +1,5 @@
+import { CommitModePicker } from "@/components/composer/CommitModePicker";
+import { readCommitMode, saveCommitMode, schedulesOnPlatform, type CommitMode } from "@/lib/commitMode";
 import { planStaggeredTimes } from "@/lib/stagger";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1658,6 +1660,26 @@ export function BatchPublishView({
     };
   }, [frozenRows]);
 
+  const [commitMode, setCommitMode] = useState<CommitMode>(() => readCommitMode());
+  const [limitOk, setLimitOk] = useState(false);
+  useEffect(() => setLimitOk(false), [showConfirmDialog]);
+  const liveFrozen = frozenRows.filter((r) => r.executionMode === "live");
+  const livePlatforms = Array.from(
+    new Set(
+      liveFrozen.flatMap((r) =>
+        r.accountIds.map((id) => accounts.find((a) => a.id === id)?.platform).filter((p): p is string => Boolean(p)),
+      ),
+    ),
+  );
+  const overLimitAccounts = Array.from(
+    new Map(
+      liveFrozen
+        .flatMap((r) => r.preflight?.accounts ?? [])
+        .filter((a) => a.limit_warnings?.length)
+        .map((a) => [a.account_id, a] as const),
+    ).values(),
+  );
+
   const rush = useMemo(() => rushedAccounts(confirmGroups.immediate), [confirmGroups]);
 
   const needsAccountsFirst = noAccountCount > 0 && noAccountCount === selectedRows.length;
@@ -1725,7 +1747,8 @@ export function BatchPublishView({
             throw new Error("检测到视频文件已修改，已重新检查，请再提交一次");
           }
 
-          const staggered = isDry
+          // 手动发布时用户一个一个点，本来就不会同时发出，不用再错开
+          const staggered = isDry || (commitMode === "manual" && mode !== "scheduled")
             ? {}
             : planStaggeredTimes({
                 accounts: r.accountIds.flatMap((id) => {
@@ -1777,6 +1800,7 @@ export function BatchPublishView({
                   ai_declaration: Boolean(r.aiDeclaration),
                   dry_run: isDry,
                   publish_mode: accMode,
+                  commit_mode: commitMode,
                   schedule_strategy: strat,
                   content_type: "video",
                   scheduled_at: staggeredAt ?? (mode === "scheduled" ? r.scheduledAt : null),
@@ -3146,7 +3170,9 @@ export function BatchPublishView({
         description={
           confirmGroups.dry_run.length > 0
             ? "演练只走一遍流程，不会真的发出去。"
-            : "同一条稿件里，同平台的账号会自动错开约半小时。发完之前请不要关电脑和软件。"
+            : commitMode === "manual"
+              ? "软件会一条一条填好，全部填好后提醒你来点发布。"
+              : "同一条稿件里，同平台的账号会自动错开约半小时。发完之前请不要关电脑和软件。"
         }
         maxWidthClass="max-w-2xl"
       >
@@ -3155,6 +3181,35 @@ export function BatchPublishView({
             <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
               这次发 {frozenRows.length} 条，其余{" "}
               {rows.filter((r) => r.selected).length - frozenRows.length} 条留在列表里，改好再发。
+            </div>
+          )}
+          {liveFrozen.length > 0 && (
+            <CommitModePicker
+              value={commitMode}
+              disabled={submitting}
+              onChange={(next) => {
+                setCommitMode(next);
+                saveCommitMode(next);
+              }}
+              scheduled={confirmGroups.immediate.length === 0}
+              platforms={livePlatforms}
+              localPlatforms={livePlatforms.filter(
+                (p) => !schedulesOnPlatform(policies[p], "video"),
+              )}
+            />
+          )}
+          {overLimitAccounts.length > 0 && (
+            <div className="space-y-2 rounded-lg border border-amber-300/70 bg-amber-50/70 px-3 py-2.5 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+              <div>
+                {overLimitAccounts.length} 个账号发得太密，容易被平台限制：
+                {overLimitAccounts
+                  .map((a) => `${PLATFORM_LABELS[a.platform] ?? a.platform} ${a.display_name}`)
+                  .join("、")}
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 font-medium">
+                <input type="checkbox" checked={limitOk} onChange={(e) => setLimitOk(e.target.checked)} />
+                我知道风险，还是要发
+              </label>
             </div>
           )}
           {rush.accounts > 0 && (
@@ -3274,11 +3329,19 @@ export function BatchPublishView({
             </Button>
             <Button
               variant={rush.accounts > 0 ? "outline" : "default"}
-              disabled={submitting || frozenRows.length === 0}
+              disabled={
+                submitting || frozenRows.length === 0 || (overLimitAccounts.length > 0 && !limitOk)
+              }
               onClick={() => void handleSubmitReady()}
             >
               {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-              {rush.accounts > 0 ? "不隔开，直接发" : `发布 ${frozenRows.length} 条`}
+              {rush.accounts > 0
+                ? commitMode === "manual"
+                  ? "不隔开，直接填"
+                  : "不隔开，直接发"
+                : commitMode === "manual" && liveFrozen.length > 0
+                  ? "开始填写"
+                  : `发布 ${frozenRows.length} 条`}
             </Button>
           </div>
         </div>

@@ -267,9 +267,8 @@ def test_vendored_safety_guards_present(monkeypatch: pytest.MonkeyPatch) -> None
     assert "raise RuntimeError(f\"虎扑发布后 60s 未检测到帖子页面跳转" in hupu_src
 
     ks_src = Path(ks_mod.__file__).read_text(encoding="utf-8")
-    confirm_idx = ks_src.index("即将点击快手发布确认弹窗主按钮")
-    click_idx = ks_src.index("await primary_button.click(timeout=8000)")
-    assert confirm_idx < click_idx
+    # commit_click 会先发 commit_point 再点击（见 test_manual_publish.py）
+    assert 'commit_click(page, primary_button, message="即将点击快手发布确认弹窗主按钮"' in ks_src
 
     toutiao_src = Path(toutiao_mod.__file__).read_text(encoding="utf-8")
     assert "if doc.images:" in toutiao_src

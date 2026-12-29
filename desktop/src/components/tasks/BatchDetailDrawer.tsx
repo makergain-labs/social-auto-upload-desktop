@@ -1,3 +1,4 @@
+import { ReadyToPublishBanner } from "@/components/tasks/ReadyToPublishBanner";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -54,6 +55,8 @@ import {
   isJobDismissibleAttention,
   isJobDraftSaved,
   isJobDryRun,
+  isJobRiskFailure,
+  waitingKind,
   summarizeBatch,
   type BatchSummary,
 } from "@/components/tasks/taskStatus";
@@ -135,6 +138,9 @@ export function BatchDetailDrawer({
   onReloginAndRetry,
   onRetryJob,
   onReportTelemetry,
+  onRiskFeedback,
+  onFocusWindow,
+  onConfirmPublish,
   onOpenAccountBackend,
   onConfirmPublished,
   onConfirmNotPublished,
@@ -183,6 +189,9 @@ export function BatchDetailDrawer({
   onReloginAndRetry: (job: PublishJob) => void;
   onRetryJob: (job: PublishJob, options?: { switch_to_immediate?: boolean }) => void;
   onReportTelemetry: (job: PublishJob) => void;
+  onRiskFeedback: (job: PublishJob) => void;
+  onFocusWindow: (job: PublishJob) => void;
+  onConfirmPublish: (job: PublishJob) => void;
   onOpenAccountBackend: (job: PublishJob, targetUrl?: string) => void;
   onConfirmPublished: (job: PublishJob) => void;
   onConfirmNotPublished: (job: PublishJob) => void;
@@ -439,6 +448,16 @@ export function BatchDetailDrawer({
                 </div>
               </div>
 
+              {!summary.isDry && (
+                <ReadyToPublishBanner
+                  batches={[batch]}
+                  onChanged={() => {}}
+                  onOpen={(_batchId, jobId) => {
+                    if (jobId) onSelectJobId(jobId);
+                  }}
+                />
+              )}
+
               {/* Account Filter Tabs */}
               {batch.jobs.length >= FILTER_MIN_JOBS && (
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -513,6 +532,7 @@ export function BatchDetailDrawer({
                             isJobDraftSaved(job) &&
                             !Boolean(job.payload?.draft_publish_uncertain) &&
                             !Boolean(job.payload?.draft_publishing_in_progress);
+                          const waiting = waitingKind(job);
                           const hasPrimaryBackendBtn =
                             hasAccount &&
                             (job.status === "unknown" ||
@@ -595,6 +615,28 @@ export function BatchDetailDrawer({
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <div className="flex items-center gap-1.5">
+                                  {waiting === "confirm" ? (
+                                    <Button
+                                      size="sm"
+                                      className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                      disabled={actionBusy}
+                                      onClick={() => onConfirmPublish(job)}
+                                    >
+                                      <Send className="h-3 w-3" />
+                                      确认发布
+                                    </Button>
+                                  ) : (
+                                    waiting && (
+                                      <Button
+                                        size="sm"
+                                        className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                        onClick={() => onFocusWindow(job)}
+                                      >
+                                        {waiting === "publish" && <Send className="h-3 w-3" />}
+                                        {waiting === "publish" ? "去点发布" : "去验证"}
+                                      </Button>
+                                    )
+                                  )}
                                   {isMissingFile && (
                                     <Button
                                       size="sm"
@@ -659,7 +701,7 @@ export function BatchDetailDrawer({
                                       </Button>
                                     )}
                                   {job.status === "failed" &&
-                                    job.error_code === "engine_bug" &&
+                                    (job.error_code === "engine_bug" || isJobRiskFailure(job)) &&
                                     !isJobDryRun(job) &&
                                     telemetryState &&
                                     !telemetryState.settings.share_anonymous_telemetry && (
@@ -671,7 +713,7 @@ export function BatchDetailDrawer({
                                         onClick={() => onReportTelemetry(job)}
                                       >
                                         <Sparkles className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                                        开启共建并上报
+                                        帮我们改进
                                       </Button>
                                     )}
                                   {job.status === "unknown" && (
@@ -840,6 +882,19 @@ export function BatchDetailDrawer({
                                         )}
                                     </>
                                   )}
+                                  {job.status === "success" &&
+                                    !isJobDryRun(job) &&
+                                    !isPendingDraftPublish && (
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        className="h-7 whitespace-nowrap px-2 text-[11px]"
+                                        disabled={actionBusy}
+                                        onClick={() => onRiskFeedback(job)}
+                                      >
+                                        发完有问题？
+                                      </Button>
+                                    )}
                                   {isJobDismissibleAttention(job) && onDismissJobAttention && (
                                     <Button
                                       size="sm"
@@ -868,6 +923,7 @@ export function BatchDetailDrawer({
                                   )}
                                   {job.status !== "running" &&
                                     job.status !== "validating" &&
+                                    !waiting &&
                                     hasAccount &&
                                     !hasPrimaryBackendBtn && (
                                       <OpenBackendButton

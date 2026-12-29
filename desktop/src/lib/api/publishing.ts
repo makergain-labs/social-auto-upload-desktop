@@ -211,6 +211,21 @@ export const publishingApi = {
       method: "POST",
       body: options?.switch_to_immediate ? JSON.stringify({ switch_to_immediate: true }) : undefined,
     }),
+  /** 开始检查：把最先填好的窗口放到最前面。 */
+  focusNextWaiting: () =>
+    apiRequest<{ ok: boolean; job_id: string | null; waiting: string[] }>(
+      "/api/v1/jobs/waiting/focus-next",
+      { method: "POST" },
+    ),
+  focusJobWindow: (jobId: string) =>
+    apiRequest<{ ok: boolean; job_id: string }>(`/api/v1/jobs/${jobId}/focus-window`, { method: "POST" }),
+  confirmJobPublish: (jobId: string) =>
+    apiRequest<{ ok: boolean; job_id: string }>(`/api/v1/jobs/${jobId}/confirm-publish`, { method: "POST" }),
+  sendRiskFeedback: (jobId: string, signal: string, share: "always" | "once" | "never") =>
+    apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/risk-feedback`, {
+      method: "POST",
+      body: JSON.stringify({ signal, share }),
+    }),
   cancelJob: (jobId: string, reason = "用户从桌面端取消") =>
     apiRequest<PublishJob>(`/api/v1/jobs/${jobId}/cancel`, {
       method: "POST",

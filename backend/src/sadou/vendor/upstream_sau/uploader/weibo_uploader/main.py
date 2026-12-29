@@ -790,15 +790,14 @@ class WeiBoVideo(BaseVideoUploader):
         if not await publish_btn.count():
             publish_btn = page.get_by_role("button", name="发布").first
         await publish_btn.wait_for(state="visible", timeout=15000)
-        from utils.sau_events import emit_sau_event
-        emit_sau_event("commit_point", message="即将点击微博发布按钮")
-        await publish_btn.evaluate("el => el.click()")
+        from utils.manual_publish import commit_click, confirm_seconds, is_manual_publish
+        await commit_click(page, publish_btn, message="即将点击微博发布按钮", js_click=True)
         weibo_logger.info(_msg("🏃", "已点击发布按钮(JS)"))
 
         success_layer = page.locator('div[class*="_layer1_9a8j7"]').first
         again_btn = page.locator('button:has(span:text-is("再发一条视频"))').first
         start = time.monotonic()
-        while time.monotonic() - start < 60:
+        while time.monotonic() - start < confirm_seconds(60):
             try:
                 if await again_btn.is_visible():
                     weibo_logger.success(_msg("🥳", "视频发布成功（出现「再发一条视频」）"))
@@ -814,7 +813,7 @@ class WeiBoVideo(BaseVideoUploader):
             # 处理可能的二次确认对话框
             try:
                 dialog = page.locator('.woo-dialog-main, .woo-modal-wrap, [class*="Dialog"]').first
-                if await dialog.count() and await dialog.is_visible():
+                if not is_manual_publish() and await dialog.count() and await dialog.is_visible():
                     for name in ("确定", "确认", "继续", "仍然发布", "发布"):
                         cb = dialog.locator(f'button:has(span:text-is("{name}"))').first
                         if await cb.count() and await cb.is_visible():

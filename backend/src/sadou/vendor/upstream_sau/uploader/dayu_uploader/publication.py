@@ -34,8 +34,11 @@ async def submit_dayu_publication(page: Page, result: dict, result_file: Path,
             lambda r: urlsplit(r.url).path == "/dashboard/save-draft" and r.request.method == "POST",
             timeout=45000,
         ) as draft_event:
+            from utils.manual_publish import commit_timeout_ms, is_manual_publish, wait_for_user_publish
             from utils.sau_events import emit_sau_event
-            emit_sau_event("commit_point", message="即将点击大鱼号发表按钮")
+            if not is_manual_publish():
+                emit_sau_event("commit_point", message="即将点击大鱼号发表按钮")
+            # 主表单的“发表”只生成预览，真正提交的是后面的“确认发表”。
             await page.get_by_role("button", name="发表", exact=True).click()
     finally:
         if article_html is not None:
@@ -85,9 +88,12 @@ async def submit_dayu_publication(page: Page, result: dict, result_file: Path,
     result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     async with page.expect_response(
         lambda r: urlsplit(r.url).path == "/dashboard/submit-article" and r.request.method == "POST",
-        timeout=45000,
+        timeout=commit_timeout_ms(45000),
     ) as submit_event:
-        await confirm.click()
+        if is_manual_publish():
+            await wait_for_user_publish(page, confirm)
+        else:
+            await confirm.click()
     response = await submit_event.value
     if not response.ok:
         raise RuntimeError(f"发表结果未确认: HTTP {response.status}，请核查原作品")

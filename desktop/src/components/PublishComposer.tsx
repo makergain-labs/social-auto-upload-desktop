@@ -54,6 +54,8 @@ import {
 } from "@/components/composer/CategoryCombobox";
 import { CoverToolsDialog } from "@/components/composer/CoverToolsDialog";
 import { PublishTemplatesDialog } from "@/components/composer/PublishTemplatesDialog";
+import { CommitModePicker } from "@/components/composer/CommitModePicker";
+import { readCommitMode, saveCommitMode, schedulesOnPlatform, type CommitMode } from "@/lib/commitMode";
 import { SubmitConfirmDialog } from "@/components/composer/SubmitConfirmDialog";
 import { TagQuickFillInput } from "@/components/composer/TagQuickFillInput";
 import {
@@ -240,6 +242,7 @@ export function PublishComposer({
   );
   const [executionMode, setExecutionMode] = useState<ExecutionMode>("live");
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>("immediate");
+  const [commitMode, setCommitMode] = useState<CommitMode>(() => readCommitMode());
   const publishAction: UnifiedPublishAction = deriveUnifiedAction(executionMode, deliveryMode);
   const setPublishAction = (next: UnifiedPublishAction) => {
     const { executionMode: em, deliveryMode: dm } = deriveOrthogonalModes(next);
@@ -338,6 +341,7 @@ export function PublishComposer({
     publishAction: UnifiedPublishAction;
     effectiveScheduleMode: PublishMode;
     effectiveIsDryRun: boolean;
+    commitMode: CommitMode;
     scheduledAt: string | null;
     staggeredTimes: Record<string, string>;
     selectedIds: string[];
@@ -1447,6 +1451,9 @@ export function PublishComposer({
   const articlePlatforms = contentType === "article" ? selectedPlatforms : [];
   const needsCategory = categoryPlatforms.length > 0;
   const needsDeclaration = declarationPlatforms.length > 0;
+  // B 站只有“自制 / 转载”，不接受其他声明，所以单独列出来
+  const hasBilibiliVideo = contentType === "video" && selectedPlatforms.includes("bilibili");
+  const originalityPlatforms = [...declarationPlatforms, ...(hasBilibiliVideo ? ["bilibili"] : [])];
   const paramPlatforms = Array.from(
     new Set([
       ...(hasTencent ? ["tencent"] : []),
@@ -2128,9 +2135,7 @@ export function PublishComposer({
   const effectiveScheduleMode: PublishMode =
     effectiveIsDryRun || deliveryMode === "immediate"
       ? "automatic"
-      : deliveryMode === "manual"
-        ? "manual"
-        : "scheduled";
+      : "scheduled";
 
   const parsedCommonTags = useMemo(() => parseTagsInput(tags), [tags]);
   const hasSharedCover = useMemo(
@@ -2180,8 +2185,8 @@ export function PublishComposer({
 
   const coverCount = Object.values(covers).filter((c) => Boolean(c?.path)).length;
   const coversOpen = showCovers || liveValidation.coverErrors.length > 0;
-  const noDraftPlatforms = selectedPlatforms.filter(
-    (p) => !(policies[p]?.draft_content_types ?? []).includes(contentType),
+  const localSchedulePlatforms = selectedPlatforms.filter(
+    (p) => !schedulesOnPlatform(policies[p], contentType),
   );
 
   const runPreflight = async (
@@ -2223,11 +2228,13 @@ export function PublishComposer({
     const snapPublishAction = publishAction;
     const snapScheduleMode = effectiveScheduleMode;
     const snapIsDryRun = effectiveIsDryRun;
+    const snapCommitMode = commitMode;
     const snapScheduledAt = scheduledAt;
 
     const tagList = parseTagsInput(snapDraftData.tags);
     const staggeredTimes =
-      stagger && !snapIsDryRun && snapScheduleMode !== "manual"
+      // 手动发布时用户一个一个点，本来就不会同时发出，不用再错开
+      stagger && !snapIsDryRun && (snapScheduleMode === "scheduled" || snapCommitMode === "auto")
         ? planStaggeredTimes({
             accounts: targetAccountIds.flatMap((id) => {
               const acc = accounts.find((a) => a.id === id);
@@ -2287,7 +2294,6 @@ export function PublishComposer({
         tag_overflow_policy: snapDraftData.tagOverflowPolicy ?? tagOverflowPolicy,
         cover_map: snapCoverMap,
         publish_mode: snapScheduleMode,
-        save_draft: snapScheduleMode === "manual",
         ai_declaration: snapDraftData.aiDeclaration,
         channel_name: snapDraftData.channelName.trim() || null,
         paid_promotion: snapDraftData.paidPromotion,
@@ -2308,6 +2314,7 @@ export function PublishComposer({
         publishAction: snapPublishAction,
         effectiveScheduleMode: snapScheduleMode,
         effectiveIsDryRun: snapIsDryRun,
+        commitMode: snapCommitMode,
         scheduledAt: snapScheduledAt,
         staggeredTimes,
         selectedIds: [...targetAccountIds],
@@ -2456,11 +2463,11 @@ export function PublishComposer({
             article_assets: d.contentType === "article" ? d.articleAssets.map((a) => a.path) : [],
             category: accCategory,
             originality: accOriginality,
-            repost_source: d.repostSource.trim() || null,
+            repost_source: accOriginality === "repost" ? d.repostSource.trim() || null : null,
             creation_statement: accStatement,
             channel_name: accChannel,
             paid_promotion: d.paidPromotion,
-            save_draft: accMode === "manual",
+            commit_mode: snap?.commitMode ?? commitMode,
             tags: accTags,
             ai_declaration: d.aiDeclaration,
             dry_run: sIsDry,
@@ -2624,9 +2631,9 @@ export function PublishComposer({
     if (submitting) return "正在提交...";
     if (checking) return "正在检查...";
     if (executionMode === "dry_run") return "开始演练";
-    if (deliveryMode === "manual") return "检查并填写";
+    if (commitMode === "manual") return "检查并填写";
     return "检查并发布";
-  }, [checking, deliveryMode, executionMode, submitting]);
+  }, [checking, commitMode, executionMode, submitting]);
 
   // Keyboard ArrowUp/ArrowDown switcher across common draft + selected accounts
   const filteredRailAccounts = useMemo(() => {
@@ -4187,10 +4194,10 @@ export function PublishComposer({
                             )}
                           </div>
                         )}
-                        {needsDeclaration && (
+                        {originalityPlatforms.length > 0 && (
                           <>
                             <div>
-                              {renderParamLabel("原创 / 转载", declarationPlatforms, "param-orig")}
+                              {renderParamLabel("原创 / 转载", originalityPlatforms, "param-orig")}
                               <Select
                                 id="param-orig"
                                 value={originality}
@@ -4206,6 +4213,7 @@ export function PublishComposer({
                                 ]}
                               />
                             </div>
+                            {needsDeclaration && (
                             <div>
                               {renderParamLabel("创作 / 来源声明", declarationPlatforms, "param-stmt")}
                               <Select
@@ -4226,9 +4234,10 @@ export function PublishComposer({
                                 ]}
                               />
                             </div>
+                            )}
                             {originality === "repost" && (
                               <div className="sm:col-span-2">
-                                {renderParamLabel("转载来源说明", declarationPlatforms, "param-repost")}
+                                {renderParamLabel("转载来源说明", originalityPlatforms, "param-repost")}
                                 <Input
                                   id="param-repost"
                                   value={repostSource}
@@ -4469,55 +4478,12 @@ export function PublishComposer({
                   只检查素材和文案，不会发到平台，也不检查登录和上传。
                 </p>
               )}
-              {executionMode === "live" && deliveryMode !== "scheduled" && (
-                <div className="space-y-1.5">
-                  <div className="text-xs font-medium">最后一步由谁点</div>
-                  <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-                    {(
-                      [
-                        { value: "immediate", label: "软件自动点" },
-                        { value: "manual", label: "我来点" },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        aria-pressed={deliveryMode === opt.value}
-                        onClick={() => {
-                          setDeliveryMode(opt.value);
-                          invalidatePreflight();
-                        }}
-                        className={`rounded-md px-2 py-2 text-center text-xs transition-colors ${
-                          deliveryMode === opt.value
-                            ? "bg-card font-semibold text-foreground shadow-2xs ring-1 ring-border"
-                            : "font-medium text-muted-foreground hover:text-foreground"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                  {deliveryMode === "manual" && (
-                    <p className="text-xs text-muted-foreground">
-                      软件会填好内容，存到平台的草稿箱。你在任务中心点“去检查并发布”，看过再发。
-                    </p>
-                  )}
-                  {deliveryMode === "manual" && noDraftPlatforms.length > 0 && (
-                    <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-300">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                      <span>
-                        {noDraftPlatforms.map((p) => PLATFORM_LABELS[p] ?? p).join("、")}
-                        还不能存{CONTENT_TYPE_LABELS[contentType]}草稿，这次不会提交。
-                      </span>
-                    </p>
-                  )}
-                </div>
-              )}
               {executionMode === "live" && deliveryMode === "scheduled" && (
                 <div className="pt-1">
                   <SchedulePicker
                     mode="scheduled"
                     hideModeTabs
+                    hideStrategyHint={commitMode === "manual"}
                     onModeChange={() => {}}
                     scheduledAt={scheduledAt}
                     onScheduledAtChange={(iso) => {
@@ -4528,6 +4494,20 @@ export function PublishComposer({
                     policies={policies}
                   />
                 </div>
+              )}
+
+              {executionMode === "live" && (
+                <CommitModePicker
+                  value={commitMode}
+                  onChange={(next) => {
+                    setCommitMode(next);
+                    saveCommitMode(next);
+                    invalidatePreflight();
+                  }}
+                  scheduled={deliveryMode === "scheduled"}
+                  platforms={selectedPlatforms}
+                  localPlatforms={localSchedulePlatforms}
+                />
               )}
 
               <div className="border-t border-border/60 pt-2.5">
@@ -5024,11 +5004,9 @@ export function PublishComposer({
             <span>
               {executionMode === "dry_run"
                 ? "先演练"
-                : deliveryMode === "scheduled"
-                  ? "定时发布"
-                  : deliveryMode === "manual"
-                    ? "填好，我来点发布"
-                    : "立即发布"}
+                : `${deliveryMode === "scheduled" ? "定时发布" : "立即发布"} · ${
+                    commitMode === "manual" ? "手动发布" : "自动发布"
+                  }`}
             </span>
             {liveValidation.affectedAccountCount > 0 ? (
               <>
@@ -5336,6 +5314,7 @@ export function PublishComposer({
         publishAction={validatedSnapshot?.publishAction ?? publishAction}
         executionMode={validatedSnapshot?.draftData.executionMode ?? executionMode}
         deliveryMode={validatedSnapshot?.draftData.deliveryMode ?? deliveryMode}
+        commitMode={validatedSnapshot?.commitMode ?? commitMode}
         workTitle={validatedSnapshot?.draftData.title ?? title}
         customizedAccountIds={validatedSnapshot?.customizedAccountIds ?? customizedAccountIds}
         coverPreviewByPath={validatedSnapshot?.coverPreviewByPath ?? coverPreviewByPath}
@@ -5346,7 +5325,8 @@ export function PublishComposer({
         autoStagger={autoStagger}
         canStagger={
           !(validatedSnapshot?.effectiveIsDryRun ?? true) &&
-          (validatedSnapshot?.draftData.deliveryMode ?? "manual") !== "manual" &&
+          (validatedSnapshot?.draftData.deliveryMode === "scheduled" ||
+            validatedSnapshot?.commitMode === "auto") &&
           (!autoStagger || Object.keys(validatedSnapshot?.staggeredTimes ?? {}).length > 0)
         }
         onAutoStaggerChange={(next) => {

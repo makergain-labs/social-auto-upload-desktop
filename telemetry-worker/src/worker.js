@@ -52,6 +52,20 @@ export const PLATFORMS = [
 export const PLATFORM_MAP = new Map(PLATFORMS.map((p) => [p.key, p]));
 export const VALID_CONTENT_TYPES = new Set(["video", "image_note", "article", "audio"]);
 export const VALID_OUTCOMES = new Set(["success", "failed", "unknown"]);
+export const VALID_PUBLISH_MODES = new Set(["manual", "auto"]);
+// 固定名单，和桌面端 risk_signals.py 一致；名单外的内容一律不收。
+export const VALID_RISK_SIGNALS = new Set([
+  "rate_limited",
+  "account_restricted",
+  "captcha",
+  "sms_code",
+  "content_rejected",
+  "no_views",
+  "removed",
+  "warned",
+  "account_limited",
+]);
+
 export const VALID_ERROR_CODES = new Set([
   "user_input",
   "auth_required",
@@ -424,6 +438,59 @@ function classifyHealthRate(healthRate) {
   return "outage";
 }
 
+/** 读取白名单字段；没带（旧版本桌面端）返回空串，带了但不认识返回 null。 */
+function readListedField(raw, allowed) {
+  if (raw === undefined || raw === null || raw === "") return "";
+  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return allowed.has(value) ? value : null;
+}
+
+async function recordRiskSignal(env, { now, appVersion, platform, contentType, publishMode, riskSignal }) {
+  await env.DB.prepare(
+    `INSERT INTO risk_signal_daily (
+        day_bucket, app_version, platform, content_type, publish_mode, risk_signal, occurrences
+      ) VALUES (?, ?, ?, ?, ?, ?, 1)
+      ON CONFLICT(day_bucket, app_version, platform, content_type, publish_mode, risk_signal)
+      DO UPDATE SET occurrences = occurrences + 1`
+  )
+    .bind(dayBucketUtc(now), appVersion, platform, contentType, publishMode, riskSignal || "none")
+    .run();
+}
+
+async function handleRiskEvent(request, env, now = new Date()) {
+  const parsed = await readBoundedJson(request);
+  if (!parsed.ok) {
+    return jsonResponse({ error: parsed.error }, parsed.status);
+  }
+  const body = parsed.data;
+  const platform = typeof body.platform === "string" ? body.platform.trim().toLowerCase() : "";
+  if (!PLATFORM_MAP.has(platform)) {
+    return jsonResponse({ error: "Unsupported platform" }, 400);
+  }
+  const contentType =
+    typeof body.content_type === "string" ? body.content_type.trim().toLowerCase() : "";
+  if (!VALID_CONTENT_TYPES.has(contentType)) {
+    return jsonResponse({ error: "Unsupported content_type" }, 400);
+  }
+  const publishMode = readListedField(body.publish_mode, VALID_PUBLISH_MODES);
+  if (!publishMode) {
+    return jsonResponse({ error: "Unsupported publish_mode" }, 400);
+  }
+  const riskSignal = readListedField(body.risk_signal, VALID_RISK_SIGNALS);
+  if (!riskSignal) {
+    return jsonResponse({ error: "Unsupported risk_signal" }, 400);
+  }
+  await recordRiskSignal(env, {
+    now,
+    appVersion: sanitizeVersion(body.app_version),
+    platform,
+    contentType,
+    publishMode,
+    riskSignal,
+  });
+  return jsonResponse({ accepted: true }, 202);
+}
+
 async function handlePublishEvent(request, env, now = new Date()) {
   const parsed = await readBoundedJson(request);
   if (!parsed.ok) {
@@ -457,6 +524,15 @@ async function handlePublishEvent(request, env, now = new Date()) {
       return jsonResponse({ error: "Unsupported error_code" }, 400);
     }
     errorCode = rawCode;
+  }
+
+  const publishMode = readListedField(body.publish_mode, VALID_PUBLISH_MODES);
+  if (publishMode === null) {
+    return jsonResponse({ error: "Unsupported publish_mode" }, 400);
+  }
+  const riskSignal = readListedField(body.risk_signal, VALID_RISK_SIGNALS);
+  if (riskSignal === null) {
+    return jsonResponse({ error: "Unsupported risk_signal" }, 400);
   }
 
   const appVersion = sanitizeVersion(body.app_version);
@@ -512,6 +588,14 @@ async function handlePublishEvent(request, env, now = new Date()) {
       durationMs
     )
     .run();
+
+  if (publishMode) {
+    try {
+      await recordRiskSignal(env, { now, appVersion, platform, contentType, publishMode, riskSignal });
+    } catch {
+      // risk_signal_daily 还没建好时，不影响原来的成功率统计
+    }
+  }
 
   return jsonResponse({ accepted: true }, 202);
 }
@@ -1122,6 +1206,28 @@ export async function buildStatusPayload(env, windowParam = "24h", now = new Dat
     last_seen_at: c.last_seen_at,
   }));
 
+  let riskSignals = [];
+  try {
+    const riskRows = await env.DB.prepare(
+      `SELECT platform, publish_mode, risk_signal, SUM(occurrences) AS occurrences
+         FROM risk_signal_daily
+        WHERE day_bucket >= ?
+        GROUP BY platform, publish_mode, risk_signal
+        ORDER BY occurrences DESC
+        LIMIT 200`
+    )
+      .bind(String(cutoffWindow).slice(0, 10))
+      .all();
+    riskSignals = (riskRows?.results || []).map((r) => ({
+      platform: r.platform,
+      publish_mode: r.publish_mode,
+      risk_signal: r.risk_signal,
+      occurrences: Number(r.occurrences || 0),
+    }));
+  } catch {
+    riskSignals = [];
+  }
+
   return {
     schema_version: 2,
     service: "sadou-telemetry",
@@ -1146,6 +1252,7 @@ export async function buildStatusPayload(env, windowParam = "24h", now = new Dat
     platforms,
     versions,
     recent_crashes: recentCrashes,
+    risk_signals: riskSignals,
   };
 }
 
@@ -2796,6 +2903,11 @@ export async function purgeExpiredRows(env, now = new Date()) {
     env.DB.prepare("DELETE FROM publish_hourly_stats WHERE hour_bucket < ?").bind(cutoffHour).run(),
     env.DB.prepare("DELETE FROM crash_groups WHERE day_bucket < ?").bind(cutoffDay).run(),
   ]);
+  try {
+    await env.DB.prepare("DELETE FROM risk_signal_daily WHERE day_bucket < ?").bind(cutoffDay).run();
+  } catch {
+    // 旧数据库还没有这张表
+  }
   return { cutoffHour, cutoffDay, deletedStats: res1?.meta?.changes ?? 0, deletedCrashes: res2?.meta?.changes ?? 0 };
 }
 
@@ -2818,6 +2930,12 @@ export async function handleRequest(request, env, now = new Date(), options = {}
       const limited = await checkIngestRateLimit(request, env, "pub", now);
       if (limited) return limited;
       return await handlePublishEvent(request, env, now);
+    }
+
+    if (method === "POST" && url.pathname === "/api/v1/events/risk") {
+      const limited = await checkIngestRateLimit(request, env, "risk", now);
+      if (limited) return limited;
+      return await handleRiskEvent(request, env, now);
     }
 
     if (method === "POST" && url.pathname === "/api/v1/events/crash") {

@@ -20,6 +20,7 @@
 | `GET /health` | 健康检查与 D1 连通性探测 |
 | `GET /api/v1/status?window=24h\|7d\|14d` | 公开聚合状态 JSON（`24h` 按小时、`7d`/`14d` 按天历史，最多保留 14 天；`Cache-Control: public, max-age=60`） |
 | `POST /api/v1/events/publish` | 匿名上报单次非 Dry-Run 投稿终态（上限 4 KB） |
+| `POST /api/v1/events/risk` | 匿名上报发布之后的风控情况（没有播放量、被删除、收到警告、账号被限制）。只收固定名单里的值，没有自由文字 |
 | `POST /api/v1/events/crash` | 匿名上报脱敏异常摘要（上限 4 KB，服务端二次脱敏） |
 
 ## 平台健康度计算口径
@@ -54,4 +55,5 @@ node --test telemetry-worker/test/worker.test.mjs
 1. 在 Cloudflare 创建 D1 数据库 `sadou-telemetry` 并执行 [`schema.sql`](schema.sql)。
 2. 在 [`cloudflare.config.ts`](cloudflare.config.ts) 中替换 Worker 名称、D1 数据库名与 ID、限流命名空间以及自定义域名。保留绑定名 `DB` 和 `INGEST_LIMITER`。
 3. 在 `telemetry-worker` 目录执行 `npm ci`，再执行 `npm run deploy -- --dry-run` 核对配置。确认目标账号及绑定后，用 `npm run deploy` 发布。该命令通过 cf CLI 构建，并从仓库的 `desktop/` 目录同步夜森林图标到同域静态资源。每日定时任务会清理超过 14 天的记录。
+   从旧版本升级时，先在 D1 里重新执行一次 [`schema.sql`](schema.sql)（只会新建缺少的 `risk_signal_daily` 表，不影响已有数据），再发布。没建表也不影响原来的成功率统计。
 4. 在桌面端设置或环境变量 `SAU_TELEMETRY_ENDPOINT` 中填入你的私有实例地址。

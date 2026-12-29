@@ -12,9 +12,10 @@ import {
  * Minimal in-memory mock matching Cloudflare D1 prepared-statement semantics
  * for unit testing publish_hourly_stats and crash_groups aggregation.
  */
-function createMockEnv() {
+function createMockEnv(options = {}) {
   const publishRows = new Map();
   const crashRows = new Map();
+  const riskRows = new Map();
 
   const db = {
     prepare(sql) {
@@ -76,6 +77,12 @@ function createMockEnv() {
             cur.err_network += err_network;
             cur.total_duration_ms += total_duration_ms;
             publishRows.set(key, cur);
+            return { meta: { changes: 1 } };
+          }
+          if (normalized.startsWith("INSERT INTO risk_signal_daily")) {
+            if (options.withoutRiskTable) throw new Error("no such table: risk_signal_daily");
+            const key = this._params.join("|");
+            riskRows.set(key, (riskRows.get(key) || 0) + 1);
             return { meta: { changes: 1 } };
           }
           if (normalized.startsWith("INSERT INTO crash_groups")) {
@@ -183,7 +190,7 @@ function createMockEnv() {
     },
   };
 
-  return { env: { DB: db }, publishRows, crashRows };
+  return { env: { DB: db }, publishRows, crashRows, riskRows };
 }
 
 function postJson(path, body, headers = {}) {
@@ -1024,4 +1031,50 @@ test("7d window returns 7 daily buckets and sets aria-current on 7d nav link", a
   assert.ok(html.includes('aria-current="page">近 7 天</a>'));
   assert.ok(html.includes(">近 14 天</a>"));
   assert.ok(html.includes("近 7 天健康率"));
+});
+
+test("publish mode and risk signals only accept the fixed list and stay out of older clients' way", async () => {
+  const { env, publishRows, riskRows } = createMockEnv();
+  const now = new Date("2026-12-29T12:00:00Z");
+  const base = { platform: "douyin", content_type: "video", outcome: "success", app_version: "0.1.0" };
+  const post = (path, body, target = env) => handleRequest(postJson(path, body), target, now);
+
+  // 旧版本不带新字段：照常统计，不写风控表
+  assert.equal((await post("/api/v1/events/publish", base)).status, 202);
+  assert.equal(riskRows.size, 0);
+
+  assert.equal((await post("/api/v1/events/publish", { ...base, publish_mode: "manual", risk_signal: null })).status, 202);
+  assert.equal((await post("/api/v1/events/publish", { ...base, publish_mode: "auto", risk_signal: "sms_code" })).status, 202);
+  assert.deepEqual([...riskRows.keys()], [
+    "2026-12-29|0.1.0|douyin|video|manual|none",
+    "2026-12-29|0.1.0|douyin|video|auto|sms_code",
+  ]);
+
+  assert.equal((await post("/api/v1/events/publish", { ...base, risk_signal: "我的账号被封了" })).status, 400);
+  assert.equal((await post("/api/v1/events/publish", { ...base, publish_mode: "robot" })).status, 400);
+
+  const risk = { platform: "douyin", content_type: "video", publish_mode: "manual", risk_signal: "no_views", app_version: "0.1.0" };
+  const before = [...publishRows.values()][0].total_count;
+  assert.equal((await post("/api/v1/events/risk", risk)).status, 202);
+  assert.equal([...publishRows.values()][0].total_count, before);
+  assert.equal((await post("/api/v1/events/risk", { ...risk, risk_signal: "free text" })).status, 400);
+  assert.equal((await post("/api/v1/events/risk", { ...risk, publish_mode: undefined })).status, 400);
+});
+
+test("publish events still count when the risk table has not been created yet", async () => {
+  const { env, publishRows } = createMockEnv({ withoutRiskTable: true });
+  const res = await handleRequest(
+    postJson("/api/v1/events/publish", {
+      platform: "douyin",
+      content_type: "video",
+      outcome: "failed",
+      error_code: "platform_risk",
+      publish_mode: "auto",
+      risk_signal: "rate_limited",
+    }),
+    env,
+    new Date("2026-12-29T12:00:00Z")
+  );
+  assert.equal(res.status, 202);
+  assert.equal(publishRows.size, 1);
 });

@@ -578,8 +578,9 @@ class XiaoyuzhouAudio:
                         result_file=self.result_file,
                     )
 
-                emit_sau_event("commit_point", message="即将点击小宇宙发布单集按钮")
-                await publish_btn.click()
+                from utils.manual_publish import commit_click
+
+                await commit_click(page, publish_btn, message="即将点击小宇宙发布单集按钮")
                 await page.wait_for_timeout(4000)
 
                 work_url = page.url if not re.search(r"create|edit|new", page.url, re.IGNORECASE) else None

@@ -137,6 +137,7 @@ from sadou.schemas import (
 )
 from sadou.security import LocalSecurityMiddleware
 from sadou.service import ControlPlaneService
+from sadou.services.common import resolve_commit_mode
 from sadou.telemetry import TelemetryManager
 from sadou.updater import UpdateBusyError, UpdateManager
 from sadou.state_machine import (
@@ -358,14 +359,19 @@ async def post_telemetry_report_job(
         stage="manual_report",
         duration_ms=0,
         dry_run=False,
+        publish_mode=resolve_commit_mode(job["platform"], payload_dict),
+        risk_signal=payload_dict.get("risk_signal"),
+        once=not body.enable_telemetry,
     )
     crash_payload = None
-    if err_code == "engine_bug" or outcome == "failed":
+    # 风控情况只报固定名单里的信号；带文字摘要的只用于软件故障
+    if err_code == "engine_bug" or (outcome == "failed" and not payload_dict.get("risk_signal")):
         crash_payload = telemetry.report_crash(
             source="runner",
             platform=job["platform"],
             error_code=str(err_code or "engine_bug"),
             summary=str(job.get("error_detail") or "Publish failure"),
+            once=not body.enable_telemetry,
         )
     return {
         "reported": bool(pub_payload or crash_payload),

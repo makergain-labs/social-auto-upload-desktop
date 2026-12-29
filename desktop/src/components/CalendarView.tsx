@@ -79,7 +79,7 @@ function calendarJobBadge(j: AnalyticsCalendarItemJob): {
   }
   if (j.status === "success") return { label: "已发布", variant: "success" };
   if (j.status === "running") return { label: "执行中", variant: "info" };
-  if (j.status === "waiting_human") return { label: "待扫码验证", variant: "warning" };
+  if (j.status === "waiting_human") return { label: "等你处理", variant: "warning" };
   if (j.status === "unknown") {
     return j.attention_dismissed
       ? { label: "待确认（已忽略）", variant: "secondary" }

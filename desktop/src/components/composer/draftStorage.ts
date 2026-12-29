@@ -3,13 +3,12 @@ import type { ArticleTheme } from "@/components/MarkdownPreview";
 
 export type CoverRatioKey = "16:9" | "4:3" | "3:4" | "1:1";
 export type ExecutionMode = "dry_run" | "live";
-/** "manual": fill everything in, save it to the platform's drafts, the user clicks publish. */
-export type DeliveryMode = "immediate" | "scheduled" | "manual";
+export type DeliveryMode = "immediate" | "scheduled";
 export type UnifiedPublishAction = "dry_run" | DeliveryMode;
 export type TagOverflowPolicy = "strict" | "auto_fit";
 
 export function normalizeDeliveryMode(mode?: string): DeliveryMode {
-  return mode === "scheduled" || mode === "manual" ? mode : "immediate";
+  return mode === "scheduled" ? "scheduled" : "immediate";
 }
 
 export function deriveOrthogonalModes(action?: UnifiedPublishAction | string): {

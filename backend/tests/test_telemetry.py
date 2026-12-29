@@ -78,6 +78,8 @@ def test_payload_whitelists_have_no_pii_fields() -> None:
         "error_code",
         "stage",
         "duration_ms",
+        "publish_mode",
+        "risk_signal",
     }
 
     crash = build_crash_telemetry_payload(

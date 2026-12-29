@@ -217,6 +217,13 @@ class ResolveUnknownRequest(BaseModel):
     note: str = ""
 
 
+class RiskFeedbackRequest(BaseModel):
+    """发布之后用户发现的情况，只能从固定选项里选，没有文字输入。"""
+
+    signal: Literal["no_views", "removed", "warned", "account_limited"]
+    share: Literal["always", "once", "never"] = "never"
+
+
 class CancelJobRequest(BaseModel):
     reason: str = "Cancelled by user"
 

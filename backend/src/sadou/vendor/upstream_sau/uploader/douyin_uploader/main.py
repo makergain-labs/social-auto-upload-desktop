@@ -23,6 +23,15 @@ from utils.login_qrcode import print_terminal_qrcode
 from utils.login_qrcode import remove_qrcode_file
 from utils.login_qrcode import save_data_url_image
 from utils.log import douyin_logger
+from utils.manual_publish import (
+    ManualPublishAborted,
+    confirm_seconds,
+    is_manual_publish,
+    is_window_visible,
+    wait_for_user_check,
+    wait_for_user_publish,
+)
+from utils.sau_events import emit_sau_event
 
 DOUYIN_PUBLISH_STRATEGY_IMMEDIATE = "immediate"
 DOUYIN_PUBLISH_STRATEGY_SCHEDULED = "scheduled"
@@ -48,6 +57,19 @@ async def _read_verify_code(code_file: str) -> str:
 
 def _msg(emoji: str, text: str) -> str:
     return f"{emoji} {text}"
+
+
+async def wait_for_user_sms(page) -> bool:
+    """短信验证框出现时等用户在窗口里输入验证码；没有出现则返回 False。"""
+    box = page.locator(
+        'input[placeholder*="验证码"], [class*="uc-ui-verify_sms"] input, [class*="uc-ui-verify_sms-verify_button"]'
+    ).first
+    return await wait_for_user_check(
+        page,
+        box,
+        reason="sms_code",
+        message="抖音要短信验证码。请在打开的抖音窗口里输入手机收到的验证码",
+    )
 
 
 async def _native_click(page, locator) -> bool:
@@ -954,6 +976,10 @@ class DouYinVideo(DouYinBaseUploader):
             except Exception:
                 pass
 
+    async def _wait_for_sms_by_user(self, page: Page) -> bool:
+        """抖音弹出短信验证时，提醒用户在窗口里自己输入；没弹出则直接返回 False。"""
+        return await wait_for_user_sms(page)
+
     async def _submit_sms_verify_code(self, page: Page, sms_input, code: str, code_file: str) -> bool:
         douyin_logger.info(_msg("✍️", f"已获取验证码，准备填入: {code}"))
         await sms_input.click()
@@ -1285,6 +1311,9 @@ class DouYinVideo(DouYinBaseUploader):
 
         async def _check_and_handle_sms() -> None:
             nonlocal sms_prompt_logged
+            if is_window_visible():
+                await wait_for_user_sms(page)
+                return
             sms_input = page.locator(
                 'input[placeholder*="验证码"], input[type="tel"], input[placeholder*="短信"], input[placeholder*="手机号"]'
             ).first
@@ -1352,11 +1381,15 @@ class DouYinVideo(DouYinBaseUploader):
                             checks={"title": self.title},
                         )
                         return
-                    from utils.sau_events import emit_sau_event
-                    emit_sau_event("commit_point", message="即将点击抖音视频发布按钮")
-                    clicked_publish = True
-                    confirm_deadline = asyncio.get_running_loop().time() + 45.0
-                    await publish_button.click(force=True)
+                    if is_manual_publish():
+                        await wait_for_user_publish(page, publish_button)
+                        clicked_publish = True
+                        confirm_deadline = asyncio.get_running_loop().time() + confirm_seconds(45.0)
+                    else:
+                        emit_sau_event("commit_point", message="即将点击抖音视频发布按钮")
+                        clicked_publish = True
+                        confirm_deadline = asyncio.get_running_loop().time() + 45.0
+                        await publish_button.click(force=True)
                 await page.wait_for_url(
                     "https://creator.douyin.com/creator-micro/content/manage**",
                     timeout=3000,
@@ -1367,8 +1400,16 @@ class DouYinVideo(DouYinBaseUploader):
                 raise
             except Exception as exc:
                 if clicked_publish:
+                    if page.is_closed():
+                        raise
                     try:
-                        await _check_and_handle_sms()
+                        if is_window_visible():
+                            if await wait_for_user_sms(page):
+                                confirm_deadline = asyncio.get_running_loop().time() + 45.0
+                        else:
+                            await _check_and_handle_sms()
+                    except ManualPublishAborted:
+                        raise
                     except Exception:
                         pass
                     if confirm_deadline is not None and asyncio.get_running_loop().time() >= confirm_deadline:
@@ -1493,19 +1534,29 @@ class DouYinNote(DouYinBaseUploader):
                 if not clicked_publish:
                     publish_button = page.get_by_role("button", name="发布", exact=True)
                     if await publish_button.count():
-                        from utils.sau_events import emit_sau_event
-                        emit_sau_event("commit_point", message="即将点击抖音图文发布按钮")
-                        clicked_publish = True
-                        confirm_deadline = asyncio.get_running_loop().time() + 45.0
-                        await publish_button.click()
+                        if is_manual_publish():
+                            await wait_for_user_publish(page, publish_button)
+                            clicked_publish = True
+                            confirm_deadline = asyncio.get_running_loop().time() + confirm_seconds(45.0)
+                        else:
+                            emit_sau_event("commit_point", message="即将点击抖音图文发布按钮")
+                            clicked_publish = True
+                            confirm_deadline = asyncio.get_running_loop().time() + 45.0
+                            await publish_button.click()
                 await page.wait_for_url(
                     "**/creator-micro/content/manage?enter_from=publish**",
                     timeout=3000,
                 )
                 douyin_logger.success(_msg("🥳", "图文发布成功，小人开心收工"))
                 break
+            except ManualPublishAborted:
+                raise
             except Exception as exc:
                 if clicked_publish:
+                    if page.is_closed():
+                        raise
+                    if await self._wait_for_sms_by_user(page):
+                        confirm_deadline = asyncio.get_running_loop().time() + 45.0
                     if confirm_deadline is not None and asyncio.get_running_loop().time() >= confirm_deadline:
                         raise RuntimeError(
                             "抖音图文发布按钮已点击，但跳转确认超时；为防止重复投稿已停止重试，请前往创作者后台核实结果"

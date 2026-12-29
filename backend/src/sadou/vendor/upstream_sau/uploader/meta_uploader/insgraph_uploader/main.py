@@ -302,10 +302,9 @@ class InstagramUploader:
                 responses.put_nowait(response)
         page.on('response', on_response)
         try:
-            from utils.sau_events import emit_sau_event
-            emit_sau_event("commit_point", message="即将点击 Instagram 分享按钮")
-            await action.click()
-            deadline = asyncio.get_running_loop().time() + 180
+            from utils.manual_publish import commit_click, confirm_seconds
+            await commit_click(page, action, message="即将点击 Instagram 分享按钮")
+            deadline = asyncio.get_running_loop().time() + confirm_seconds(180)
             while True:
                 remaining = deadline - asyncio.get_running_loop().time()
                 if remaining <= 0:

@@ -62,6 +62,11 @@ class RunnerRequest(BaseModel):
     save_draft: bool = False
     publish_mode: Literal["automatic", "scheduled", "manual"] = "automatic"
     schedule_strategy: Literal["platform", "local"] | None = None
+    # 最后那一下发布由谁点："manual" 只填好等用户点，"auto" 由软件点。
+    commit_mode: Literal["manual", "auto"] = "auto"
+    control_path: str | None = None  # 桌面端写入“窗口放到最前面 / 确认发布”的控制文件
+    manual_wait_seconds: int = Field(default=7200, ge=1, le=24 * 3600)
+    human_input: bool = False  # 填写放慢：打字停顿、鼠标移动过程
     scheduled_at: str | None = None
     work_id: str | None = None
     work_url: str | None = None

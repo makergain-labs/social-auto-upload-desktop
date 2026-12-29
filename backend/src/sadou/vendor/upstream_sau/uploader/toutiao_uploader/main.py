@@ -15,6 +15,7 @@ from patchright.async_api import Playwright, async_playwright
 
 from conf import LOCAL_CHROME_PATH, YT_PROXY
 from utils.article_render import load_article
+from utils.manual_publish import commit_click, confirm_seconds, is_manual_publish
 from utils.sau_events import emit_sau_event
 
 TOUTIAO_LOGIN_URL = "https://mp.toutiao.com/"
@@ -467,14 +468,13 @@ class ToutiaoUploader:
                 ).first
             await choice.click(timeout=5_000)
 
-        emit_sau_event("commit_point", message="即将点击今日头条定时发布按钮")
         confirm_btn = page.locator("button, [role='button']").filter(
             has_text=re.compile(r"^\s*定时发布\s*$")
         ).last
-        await confirm_btn.click(timeout=10_000)
+        await commit_click(page, confirm_btn, message="即将点击今日头条定时发布按钮", timeout=10_000)
 
     async def _wait_for_success(self, page: Any, timeout_seconds: int = 45) -> bool:
-        deadline = asyncio.get_running_loop().time() + timeout_seconds
+        deadline = asyncio.get_running_loop().time() + confirm_seconds(timeout_seconds)
         while asyncio.get_running_loop().time() < deadline:
             text = await page.evaluate("() => document.body?.innerText || ''")
             if any(marker in text for marker in _SUCCESS_TEXTS):
@@ -543,8 +543,7 @@ class ToutiaoUploader:
                         checks={"title": self.title},
                         result_file=self.result_file,
                     )
-                emit_sau_event("commit_point", message="即将点击今日头条发布按钮")
-                await submit_btn.click(timeout=10_000)
+                await commit_click(page, submit_btn, message="即将点击今日头条发布按钮", timeout=10_000)
 
             if not await self._wait_for_success(page):
                 raise RuntimeError("Toutiao publish confirmation timeout; verify creator studio before retrying")
@@ -595,8 +594,7 @@ class ToutiaoUploader:
 
             pub_btn = page.get_by_role("button", name=re.compile(r"^(发布|发表)$")).first
             await pub_btn.wait_for(state="visible", timeout=15_000)
-            emit_sau_event("commit_point", message="即将点击今日头条微头条发布按钮")
-            await pub_btn.click(timeout=10_000)
+            await commit_click(page, pub_btn, message="即将点击今日头条微头条发布按钮", timeout=10_000)
             if not await self._wait_for_success(page):
                 raise RuntimeError("Toutiao note publish confirmation timeout")
 
@@ -664,11 +662,14 @@ class ToutiaoUploader:
 
             pub_btn = page.get_by_role("button", name=re.compile(r"^(预览并发布|发布|发表)$")).first
             await pub_btn.wait_for(state="visible", timeout=15_000)
-            emit_sau_event("commit_point", message="即将点击今日头条文章发布按钮")
-            await pub_btn.click(timeout=10_000)
+            await commit_click(page, pub_btn, message="即将点击今日头条文章发布按钮", timeout=10_000)
             await page.wait_for_timeout(1200)
             confirm_btn = page.get_by_role("button", name=re.compile(r"^(确认发布|发布)$")).last
-            if await confirm_btn.count() > 0 and await confirm_btn.is_visible():
+            if (
+                not is_manual_publish()
+                and await confirm_btn.count() > 0
+                and await confirm_btn.is_visible()
+            ):
                 await confirm_btn.click(timeout=10_000)
             if not await self._wait_for_success(page):
                 raise RuntimeError("Toutiao article publish confirmation timeout")

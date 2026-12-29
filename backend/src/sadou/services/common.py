@@ -388,6 +388,21 @@ def _is_draft_payload(payload: dict[str, Any]) -> bool:
     return str(payload.get("publish_mode") or "").strip().lower() == "manual"
 
 
+VALID_COMMIT_MODES = ("manual", "auto")
+# 平台明确禁止用工具代替人工点击，只能手动发布
+MANUAL_ONLY_PLATFORMS = frozenset({"wechat"})
+
+
+def resolve_commit_mode(platform: str, payload: dict[str, Any]) -> str:
+    """最后那一下发布由谁点。没有指定时一律手动，只有明确选了自动才由软件点。"""
+    if bool(payload.get("dry_run", False)) or _is_draft_payload(payload):
+        # 模拟演练和“存到平台草稿箱”都不会公开发布
+        return "auto"
+    if str(platform or "").strip().lower() in MANUAL_ONLY_PLATFORMS:
+        return "manual"
+    return "auto" if str(payload.get("commit_mode") or "").strip().lower() == "auto" else "manual"
+
+
 def resolve_job_scheduled_at(
     payload: dict[str, Any],
     batch_scheduled_at: str | None = None,
@@ -444,6 +459,10 @@ _INTERNAL_IDEMPOTENCY_KEYS = frozenset(
         "draft_published_at",
         "origin_save_draft",
         "published_at",
+        "commit_mode",
+        "waiting",
+        "risk_signal",
+        "risk_feedback",
         "schedule_cleared",
     }
 )

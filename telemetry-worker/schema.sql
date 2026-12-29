@@ -43,3 +43,16 @@ CREATE TABLE IF NOT EXISTS crash_groups (
 
 CREATE INDEX IF NOT EXISTS idx_crash_groups_day
     ON crash_groups(day_bucket DESC, occurrences DESC);
+
+-- 风控情况按天汇总：只有平台、内容类型、发布方式和固定名单里的信号。
+-- risk_signal = 'none' 表示正常发布，用来比较手动和自动两种方式遇到风控的比例。
+CREATE TABLE IF NOT EXISTS risk_signal_daily (
+    day_bucket TEXT NOT NULL,
+    app_version TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    publish_mode TEXT NOT NULL,
+    risk_signal TEXT NOT NULL,
+    occurrences INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (day_bucket, app_version, platform, content_type, publish_mode, risk_signal)
+);

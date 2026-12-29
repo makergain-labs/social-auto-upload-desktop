@@ -12,13 +12,17 @@ import {
   type PreflightResult,
 } from "@/lib/api";
 import { formatBeijingDisplay } from "@/lib/beijingTime";
+import type { CommitMode } from "@/lib/commitMode";
 import { normalizeDeliveryMode, type DeliveryMode, type ExecutionMode, type UnifiedPublishAction } from "@/components/composer/draftStorage";
 
-function describeMode(executionMode: ExecutionMode, deliveryMode: DeliveryMode): string {
+function describeMode(
+  executionMode: ExecutionMode,
+  deliveryMode: DeliveryMode,
+  commitMode: CommitMode,
+): string {
   if (executionMode === "dry_run") return "先演练：不会发到平台";
-  if (deliveryMode === "scheduled") return "定时发布，下面都是北京时间";
-  if (deliveryMode === "manual") return "软件填好并存到平台草稿箱，你检查后自己点发布";
-  return "立即发布";
+  const last = commitMode === "manual" ? "软件填好后，由你点发布" : "软件会自己点发布";
+  return deliveryMode === "scheduled" ? `定时发布，下面都是北京时间。${last}` : last;
 }
 
 /** A missing or cropped cover never stops a post, so it is mentioned once instead of on every account. */
@@ -30,7 +34,7 @@ export function groupNotes(items: PreflightAccountResult[]): Array<{ text: strin
   for (const item of items) {
     const label = PLATFORM_LABELS[item.platform] ?? item.platform;
     for (const w of item.warnings) {
-      if (isCoverHint(w)) continue;
+      if (isCoverHint(w) || item.limit_warnings?.includes(w)) continue;
       const text = w.startsWith(label) ? w.slice(label.length).trim() : w;
       if (!byText.has(text)) byText.set(text, new Set());
       byText.get(text)!.add(label);
@@ -46,6 +50,7 @@ export function SubmitConfirmDialog({
   publishAction,
   executionMode,
   deliveryMode,
+  commitMode,
   workTitle,
   customizedAccountIds,
   coverPreviewByPath,
@@ -66,6 +71,7 @@ export function SubmitConfirmDialog({
   publishAction: UnifiedPublishAction;
   executionMode?: ExecutionMode;
   deliveryMode?: DeliveryMode;
+  commitMode: CommitMode;
   workTitle?: string;
   customizedAccountIds: Set<string>;
   coverPreviewByPath: Record<string, string>;
@@ -88,6 +94,8 @@ export function SubmitConfirmDialog({
     deliveryMode ?? (publishAction === "dry_run" ? "immediate" : publishAction),
   );
   const [showAll, setShowAll] = useState(false);
+  const [limitOk, setLimitOk] = useState(false);
+  useEffect(() => setLimitOk(false), [open, preflight]);
   const [loggingInId, setLoggingInId] = useState<string | null>(null);
   const [fetchedThumbs, setFetchedThumbs] = useState<Record<string, string>>({});
 
@@ -136,7 +144,7 @@ export function SubmitConfirmDialog({
   const readyAccounts = preflight.accounts.filter((a) => a.errors.length === 0);
   const blockedAccounts = preflight.accounts.filter((a) => a.errors.length > 0);
   const isPartial = blockedAccounts.length > 0 && readyAccounts.length > 0;
-  const verb = effExec === "dry_run" ? "演练" : effDelivery === "manual" ? "填写" : "发布";
+  const verb = effExec === "dry_run" ? "演练" : commitMode === "manual" ? "填写" : "发布";
   const readyPlatforms = Array.from(new Set(readyAccounts.map((a) => a.platform)));
   const notes = groupNotes(readyAccounts);
   const noCover = readyAccounts.some((a) => a.warnings.some((w) => /建议(补充|为文章补充)/.test(w)));
@@ -148,7 +156,7 @@ export function SubmitConfirmDialog({
   const times = Array.from(
     new Set(readyAccounts.map(timeOf).filter((t): t is string => Boolean(t))),
   ).sort();
-  const startsNow = effDelivery !== "manual" && readyAccounts.some((a) => !timeOf(a));
+  const startsNow = readyAccounts.some((a) => !timeOf(a));
   const timeText =
     times.length === 0
       ? ""
@@ -166,10 +174,15 @@ export function SubmitConfirmDialog({
         : isPartial
           ? `先${verb === "填写" ? "填" : "发"}这 ${readyAccounts.length} 个`
           : effDelivery === "scheduled"
-            ? "确认定时发布"
-            : effDelivery === "manual"
+            ? commitMode === "manual"
+              ? "开始填写"
+              : "确认定时发布"
+            : commitMode === "manual"
               ? "开始填写"
               : "确认发布";
+
+  const overLimit = effExec === "dry_run" ? [] : readyAccounts.filter((a) => a.limit_warnings?.length);
+  const needsLimitOk = overLimit.length > 0 && !limitOk;
 
   const login = async (accountId: string) => {
     setLoggingInId(accountId);
@@ -188,7 +201,7 @@ export function SubmitConfirmDialog({
       }}
       hideCloseButton={submitting}
       title={`${verb}到 ${preflight.accounts.length} 个账号`}
-      description={[workTitle, describeMode(effExec, effDelivery)].filter(Boolean).join(" · ")}
+      description={[workTitle, describeMode(effExec, effDelivery, commitMode)].filter(Boolean).join(" · ")}
       maxWidthClass="max-w-xl"
     >
       <div className="flex max-h-[min(72vh,calc(90vh-140px))] flex-col gap-3">
@@ -323,6 +336,27 @@ export function SubmitConfirmDialog({
             </section>
           )}
 
+          {overLimit.length > 0 && (
+            <section
+              aria-label="发得太密"
+              className="space-y-2 rounded-xl border border-amber-300/70 bg-amber-50/70 px-3 py-3 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100"
+            >
+              <h3 className="text-[13px] font-semibold">{overLimit.length} 个账号发得太密，容易被平台限制</h3>
+              <ul className="space-y-1">
+                {overLimit.map((item) => (
+                  <li key={item.account_id}>
+                    {PLATFORM_LABELS[item.platform] ?? item.platform} · {item.display_name}：
+                    {item.limit_warnings!.join("；")}
+                  </li>
+                ))}
+              </ul>
+              <label className="flex cursor-pointer items-center gap-2 font-medium">
+                <input type="checkbox" checked={limitOk} onChange={(e) => setLimitOk(e.target.checked)} />
+                我知道风险，还是要发
+              </label>
+            </section>
+          )}
+
           {(notes.length > 0 || noCover) && (
             <ul className="space-y-1 px-1 text-muted-foreground">
               {notes.map((n) => (
@@ -368,7 +402,7 @@ export function SubmitConfirmDialog({
           </Button>
           <Button
             type="button"
-            disabled={submitting || readyAccounts.length === 0}
+            disabled={submitting || readyAccounts.length === 0 || needsLimitOk}
             onClick={() => onConfirmSubmit(readyAccounts.map((a) => a.account_id))}
           >
             {submitting ? (

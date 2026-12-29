@@ -663,6 +663,14 @@ def _build_env(
             env["SAU_BROWSER_CACHE_DIR"] = str(cache_dir)
     env["SAU_LOGIN_TIMEOUT_SECONDS"] = str(req.timeout_seconds)
     env["SAU_HEADLESS"] = "1" if headless else "0"
+    is_publish = req.action in {"publish_video", "publish_note", "publish_article", "publish_audio"}
+    env["SAU_COMMIT_MODE"] = "manual" if is_publish and req.commit_mode == "manual" else "auto"
+    env["SAU_MANUAL_WAIT_SECONDS"] = str(req.manual_wait_seconds)
+    env["SAU_HUMAN_INPUT"] = "1" if is_publish and req.human_input else "0"
+    if req.control_path:
+        env["SAU_CONTROL_FILE"] = req.control_path
+    else:
+        env.pop("SAU_CONTROL_FILE", None)
     env["SAU_ENABLE_STEALTH_JS"] = "1" if req.enable_stealth_js else "0"
     wants_ai_decl = bool(
         req.ai_declaration

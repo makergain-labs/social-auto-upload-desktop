@@ -140,6 +140,7 @@ export function SchedulePicker({
   selectedPlatforms,
   policies,
   hideModeTabs = false,
+  hideStrategyHint = false,
 }: {
   mode: PublishMode;
   onModeChange: (mode: PublishMode) => void;
@@ -148,6 +149,8 @@ export function SchedulePicker({
   selectedPlatforms: string[];
   policies: Record<string, PlatformPolicyItem>;
   hideModeTabs?: boolean;
+  /** 外面已经说明了到点由谁发，这里就不重复 */
+  hideStrategyHint?: boolean;
 }) {
   const presets = useMemo(() => buildQuickPresets(), []);
   const needStep5 = selectedPlatforms.some((p) => policies[p]?.schedule_minute_step === 5);
@@ -236,7 +239,7 @@ export function SchedulePicker({
             })}
           </div>
 
-          <div className="text-xs text-muted-foreground">
+          {!hideStrategyHint && <div className="text-xs text-muted-foreground">
             {(() => {
               const platformList = selectedPlatforms.filter((p) => policies[p]?.supports_platform_schedule);
               const localList = selectedPlatforms.filter((p) => !policies[p]?.supports_platform_schedule);
@@ -251,7 +254,7 @@ export function SchedulePicker({
               }
               return "选择目标账号后，会自动显示每个账号采用「平台提前排期」还是「本机到点上传」。";
             })()}
-          </div>
+          </div>}
 
           {issues.length > 0 && (
             <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">

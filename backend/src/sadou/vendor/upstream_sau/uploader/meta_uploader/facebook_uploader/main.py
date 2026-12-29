@@ -253,10 +253,9 @@ class FacebookPost:
         for index in range(await success_text.count()):
             if await success_text.nth(index).is_visible():
                 raise RuntimeError("提交前已存在发布成功提示，无法区分本次结果；未提交")
-        from utils.sau_events import emit_sau_event
-        emit_sau_event("commit_point", message="即将点击 Facebook 发布按钮")
-        await publish_button.click()
-        deadline = asyncio.get_running_loop().time() + 90
+        from utils.manual_publish import commit_click, confirm_seconds
+        await commit_click(page, publish_button, message="即将点击 Facebook 发布按钮")
+        deadline = asyncio.get_running_loop().time() + confirm_seconds(90)
         while asyncio.get_running_loop().time() < deadline:
             # 只接受状态提示或成功文案；弹窗消失本身不足以证明服务端已受理。
             success_text = page.get_by_text(success_pattern)

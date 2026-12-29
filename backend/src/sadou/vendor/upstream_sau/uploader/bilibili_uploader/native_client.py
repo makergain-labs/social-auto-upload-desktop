@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import os
+import platform
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -34,8 +35,12 @@ BILIBILI_COVER_UP_URL = "https://member.bilibili.com/x/vu/web/cover/up"
 BILIBILI_WEB_ADD_V3_URL = "https://member.bilibili.com/x/vu/web/add/v3"
 
 _DEFAULT_CHUNK_SIZE = 10 * 1024 * 1024
+_OS_TOKEN = {
+    "Darwin": "Macintosh; Intel Mac OS X 10_15_7",
+    "Windows": "Windows NT 10.0; Win64; x64",
+}.get(platform.system(), "X11; Linux x86_64")
 _DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    f"Mozilla/5.0 ({_OS_TOKEN}) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 )
 
@@ -515,13 +520,18 @@ def build_submit_payload(
     tags: list[str] | None = None,
     cover_url: str = "",
     publish_date: datetime | int | None = None,
+    repost_source: str | None = None,
 ) -> dict[str, Any]:
-    """Build the `/x/vu/web/add/v3` submission payload."""
+    """Build the `/x/vu/web/add/v3` submission payload.
+
+    ``repost_source`` 有值时按“转载”提交（B 站要求写明出处），否则按“自制”。
+    """
+    clean_source = (repost_source or "").strip()[:200]
     clean_title = (title or "").strip()[:80]
     clean_tags = [str(t).strip().lstrip("#") for t in (tags or []) if str(t).strip()][:10]
     tag_csv = ",".join(clean_tags) if clean_tags else "日常"
     payload: dict[str, Any] = {
-        "copyright": 1,
+        "copyright": 2 if clean_source else 1,
         "videos": [
             {
                 "filename": upos_filename,
@@ -529,7 +539,7 @@ def build_submit_payload(
                 "desc": "",
             }
         ],
-        "source": "",
+        "source": clean_source,
         "tid": int(tid),
         "cover": cover_url or "",
         "title": clean_title,
@@ -563,6 +573,7 @@ def bilibili_publish_video(
     tags: list[str] | None = None,
     thumbnail_file: str | Path | None = None,
     publish_date: datetime | int | None = None,
+    repost_source: str | None = None,
     proxy: str | None = None,
     result_file: str | Path | None = None,
     on_progress: Callable[[int, str, str], None] | None = None,
@@ -618,6 +629,7 @@ def bilibili_publish_video(
         tags=tags,
         cover_url=cover_url,
         publish_date=publish_date,
+        repost_source=repost_source,
     )
 
     if is_stop_before_commit():

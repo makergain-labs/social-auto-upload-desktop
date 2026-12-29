@@ -814,22 +814,27 @@ class YouTubeVideo(BaseVideoUploader):
                     checks=checks,
                 )
                 return
+            from utils.manual_publish import confirm_seconds, is_manual_publish, wait_for_user_publish
             from utils.sau_events import emit_sau_event
-            emit_sau_event(
-                "commit_point",
-                message=(
-                    f"即将点击 YouTube 定时发布按钮（{target_schedule.strftime('%Y-%m-%d %H:%M')}）"
-                    if target_schedule is not None
-                    else "即将点击 YouTube 发布按钮"
-                ),
-            )
-            if not await _click_if_present(page, "#done-button", 15000):
+            manual = is_manual_publish()
+            if manual:
+                await wait_for_user_publish(page, page.locator("#done-button").first)
+            else:
+                emit_sau_event(
+                    "commit_point",
+                    message=(
+                        f"即将点击 YouTube 定时发布按钮（{target_schedule.strftime('%Y-%m-%d %H:%M')}）"
+                        if target_schedule is not None
+                        else "即将点击 YouTube 发布按钮"
+                    ),
+                )
+            if not manual and not await _click_if_present(page, "#done-button", 15000):
                 raise RuntimeError("未找到或无法点击 YouTube 发布按钮（#done-button），未完成提交")
 
             confirmed = False
             video_url = ""
-            confirm_deadline = asyncio.get_running_loop().time() + 30.0
-            while asyncio.get_running_loop().time() < confirm_deadline:
+            confirm_deadline = asyncio.get_running_loop().time() + confirm_seconds(30.0)
+            while asyncio.get_running_loop().time() < confirm_deadline and not page.is_closed():
                 try:
                     link = page.locator("a[href*='youtu.be'], a[href*='watch?v=']").first
                     if await link.count():
@@ -868,7 +873,7 @@ class YouTubeVideo(BaseVideoUploader):
                     pass
                 await asyncio.sleep(1.5)
             if not confirmed:
-                raise RuntimeError("YouTube 发布后 30s 未检测到确认信号，请前往 YouTube Studio 核实")
+                raise RuntimeError("YouTube 发布后没有检测到确认信号，请前往 YouTube Studio 核实")
             await _click_if_present(page, "ytcp-button:has-text('Close'), ytcp-button:has-text('关闭'), #close-button", 8000)
             youtube_logger.success(_msg("🥳", f"发布完成（{self.visibility}）{(' ' + video_url) if video_url else ''}"))
 

@@ -1,3 +1,4 @@
+import { ReadyToPublishBanner } from "@/components/tasks/ReadyToPublishBanner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertCircle, Download, Loader2, ShieldCheck } from "lucide-react";
@@ -405,6 +406,10 @@ export default function App() {
               </motion.div>
             )}
           </AnimatePresence>
+
+          <div className="[&>*]:mb-5">
+            <ReadyToPublishBanner batches={batches} onChanged={() => void refreshAll()} onOpen={openLogs} />
+          </div>
 
           <BrowserBanner
             info={browsers}

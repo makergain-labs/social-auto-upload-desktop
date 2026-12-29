@@ -255,6 +255,8 @@ export interface PreflightAccountResult {
   effective_tags?: string[];
   skipped_tags?: Array<{ tag: string; reason: string; detail?: string }>;
   effective_save_draft?: boolean;
+  /** 超出平台建议的发布频率：要用户确认才继续。 */
+  limit_warnings?: string[];
   ai_declaration_requested?: boolean;
   ai_declaration_status?: "off" | "auto" | "unsupported";
   effective_channel_name?: string | null;

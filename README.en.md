@@ -22,13 +22,13 @@ Sadou posts your videos, image posts, articles and audio to your own accounts on
 - **Four steps to post.** Add the file, pick accounts, write the text, choose a time.
 - **Batch posting, drafts, schedules and templates.** All times are shown in Beijing time.
 - **No double posting.** If the connection drops after the publish click, Sadou asks you to check instead of posting again.
-- **You can click publish yourself.** On some platforms Sadou can fill everything in and save it to the platform's drafts for you to review.
+- **You click publish.** By default Sadou opens each platform's own page, fills everything in and reminds you once when all accounts are ready. You check it and click publish. You can switch to automatic publishing, which saves more time but carries a higher risk: some platforms do not allow it. WeChat official accounts are always manual.
 - **Private by default.** Logins, files and history stay on your computer. Anonymous statistics are off unless you turn them on.
 - **Works with AI assistants.** Includes a CLI (`sadou --json`) and an MCP server (`sadou-mcp`). See [`SKILL.md`](SKILL.md).
 
 ## Account safety
 
-Sadou uses your own browser and each platform's own publishing page, prefers the platform's own scheduling, and spreads out posts from several accounts on the same platform. This lowers the risk, **but it cannot guarantee that an account will not be restricted**. Post at a reasonable pace and follow each platform's rules.
+Sadou uses your own browser and each platform's own publishing page, prefers the platform's own scheduling, asks before you post too often, and pauses an account's queue when the platform says it is posting too frequently. You complete every SMS code and security check yourself. This lowers the risk, **but it cannot guarantee that an account will not be restricted**. Post at a reasonable pace and follow each platform's rules.
 
 ## Platforms
 

@@ -351,12 +351,13 @@ class ThreadsUploader:
             except Exception:
                 own_handle = ""
 
-            emit_sau_event("commit_point", message="即将点击 Threads 发布按钮")
+            from utils.manual_publish import commit_click, confirm_seconds
+
             await _verify_expected_threads_uid(context, page)
-            await post_btn.click(timeout=10_000)
+            await commit_click(page, post_btn, message="即将点击 Threads 发布按钮", timeout=10_000)
 
             work_url = None
-            end = asyncio.get_running_loop().time() + 60
+            end = asyncio.get_running_loop().time() + confirm_seconds(60)
             confirmed = False
             while asyncio.get_running_loop().time() < end:
                 body_text = await page.evaluate("() => document.body?.innerText || ''")

@@ -216,11 +216,11 @@ class ZhihuArticle:
                 submitted = True
                 result["status"] = "submission_unknown"
                 result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-                from utils.sau_events import emit_sau_event
-                emit_sau_event("commit_point", message="即将点击知乎文章发布按钮")
-                await publish.click()
+                from utils.manual_publish import commit_click, confirm_seconds
+                await commit_click(page, publish, message="即将点击知乎文章发布按钮")
                 # 草稿也有 /p/<id>/edit 地址；必须到正式详情页并读到作品标题才算发表。
-                await page.wait_for_url(re.compile(r"^https://zhuanlan\.zhihu\.com/p/\d+/?(?:\?.*)?$"), timeout=60000)
+                await page.wait_for_url(re.compile(r"^https://zhuanlan\.zhihu\.com/p/\d+/?(?:\?.*)?$"),
+                                        timeout=confirm_seconds(60) * 1000)
                 await expect(page.get_by_role("article").get_by_role("heading", name=self.title, exact=True)).to_be_visible()
                 result.update(success=True, status="published", url=page.url)
                 return result

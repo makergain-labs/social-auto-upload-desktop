@@ -244,10 +244,10 @@ class ZhihuVideo:
                 submitted = True
                 result["status"] = "submission_unknown"
                 result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-                from utils.sau_events import emit_sau_event
-                emit_sau_event("commit_point", message="即将点击知乎视频发布按钮")
-                await publish.click()
-                await expect(page.get_by_text("发布成功", exact=True)).to_be_visible(timeout=60000)
+                from utils.manual_publish import commit_click, confirm_seconds
+                await commit_click(page, publish, message="即将点击知乎视频发布按钮")
+                await expect(page.get_by_text("发布成功", exact=True)).to_be_visible(
+                    timeout=confirm_seconds(60) * 1000)
                 result.update(success=True, status="published")
                 result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
                 async with page.expect_popup() as detail_info:

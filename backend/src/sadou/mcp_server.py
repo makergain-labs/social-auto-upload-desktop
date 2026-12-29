@@ -18,6 +18,7 @@ from sadou.client import (
     DaemonClient,
     DaemonClientError,
     build_cover_map,
+    ensure_within_limits,
     resolve_publish_targets,
 )
 from sadou.config import configure_utf8_stdio
@@ -109,6 +110,15 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "ai_declaration": {"type": "boolean"},
                 "save_draft": {"type": "boolean"},
+                "commit_mode": {
+                    "type": "string",
+                    "enum": ["manual", "auto"],
+                    "description": "manual (default): the app fills in the platform's page and the user clicks publish. auto: the app clicks publish by itself, some platforms forbid this and the risk of account limits is higher; only use it when the user asked for it. WeChat official accounts are always manual.",
+                },
+                "repost_source": {
+                    "type": "string",
+                    "description": "Bilibili only: mark the video as a repost and give its original source.",
+                },
                 "scheduled_at": {"type": "string"},
                 "dry_run": {"type": "boolean"},
             },
@@ -117,7 +127,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "sau_publish_video",
-        "description": "Submit a video publish batch across one or more target accounts or an account group. Requires either account_ids or group.",
+        "description": "Submit a video publish batch across one or more target accounts or an account group. Requires either account_ids or group. By default nothing is published until the user clicks publish in the browser window the app opens (jobs wait in waiting_human), so tell the user to do that.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -141,6 +151,19 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "ai_declaration": {"type": "boolean"},
                 "save_draft": {"type": "boolean"},
+                "commit_mode": {
+                    "type": "string",
+                    "enum": ["manual", "auto"],
+                    "description": "manual (default): the app fills in the platform's page and the user clicks publish. auto: the app clicks publish by itself, some platforms forbid this and the risk of account limits is higher; only use it when the user asked for it. WeChat official accounts are always manual.",
+                },
+                "repost_source": {
+                    "type": "string",
+                    "description": "Bilibili only: mark the video as a repost and give its original source.",
+                },
+                "confirm_over_limit": {
+                    "type": "boolean",
+                    "description": "Set true only after the user agreed to post although an account is over the suggested posting frequency.",
+                },
                 "scheduled_at": {"type": "string"},
                 "dry_run": {"type": "boolean"},
             },
@@ -297,6 +320,27 @@ def _dispatch_tool(client: DaemonClient, name: str, args: dict[str, Any]) -> Any
         ai_decl = bool(args.get("ai_declaration", False))
         save_draft = bool(args.get("save_draft", False))
         dry_run = bool(args.get("dry_run", False))
+        commit_mode = str(args.get("commit_mode") or "manual")
+        if commit_mode not in {"manual", "auto"}:
+            raise DaemonClientError("commit_mode 只能是 manual 或 auto")
+        repost_source = str(args.get("repost_source") or "").strip()
+        ensure_within_limits(
+            client,
+            {
+                "content_type": "video",
+                "video_path": str(video_path),
+                "title": title,
+                "description": desc,
+                "tags": resolved_tags,
+                "cover_map": cover_map,
+                "publish_mode": "scheduled" if args.get("scheduled_at") else "automatic",
+                "save_draft": save_draft,
+                "scheduled_at": args.get("scheduled_at"),
+                "dry_run": dry_run,
+                "account_ids": target_account_ids,
+            },
+            confirmed=args.get("confirm_over_limit") is True,
+        )
         jobs = [
             {
                 "account_id": aid,
@@ -306,6 +350,8 @@ def _dispatch_tool(client: DaemonClient, name: str, args: dict[str, Any]) -> Any
                     "tags": resolved_tags,
                     "ai_declaration": ai_decl,
                     "save_draft": save_draft,
+                    "commit_mode": commit_mode,
+                    **({"repost_source": repost_source} if repost_source else {}),
                     "dry_run": dry_run,
                 },
             }

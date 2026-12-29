@@ -126,9 +126,13 @@ class SauAdapter(EngineAdapter):
         try:
             assert proc.stdin is not None
             payload_line = (request.model_dump_json() + "\n").encode("utf-8")
-            proc.stdin.write(payload_line)
-            await proc.stdin.drain()
-            proc.stdin.close()
+            try:
+                proc.stdin.write(payload_line)
+                await proc.stdin.drain()
+                proc.stdin.close()
+            except (BrokenPipeError, ConnectionResetError):
+                # 引擎一启动就退出了：继续往下读它留下的报错，不让写入失败盖住真正的原因
+                pass
 
             assert proc.stdout is not None
             stderr_chunks: list[bytes] = []

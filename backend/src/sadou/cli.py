@@ -13,6 +13,7 @@ from sadou.client import (
     DaemonClient,
     DaemonClientError,
     build_cover_map,
+    ensure_within_limits,
     resolve_publish_targets,
 )
 from sadou.config import configure_utf8_stdio
@@ -107,6 +108,18 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     plan_p.add_argument("--ai-declaration", action="store_true")
     plan_p.add_argument("--save-draft", action="store_true", dest="save_draft", help="Plan as platform draft (only supported platforms)")
+    plan_p.add_argument(
+        "--auto-publish",
+        action="store_true",
+        dest="auto_publish",
+        help="Let the app click publish by itself (higher risk of account limits). Default: the app fills everything in and you click publish",
+    )
+    plan_p.add_argument(
+        "--repost-source",
+        default=None,
+        dest="repost_source",
+        help="Bilibili only: mark as repost and give the original source",
+    )
     plan_p.add_argument("--scheduled-at", default=None, help="ISO-8601 UTC scheduled publish time")
     plan_p.add_argument("--dry-run", action="store_true")
 
@@ -133,6 +146,24 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     pub_p.add_argument("--ai-declaration", action="store_true")
     pub_p.add_argument("--save-draft", action="store_true", dest="save_draft", help="Save to platform draft box (only supported platforms)")
+    pub_p.add_argument(
+        "--auto-publish",
+        action="store_true",
+        dest="auto_publish",
+        help="Let the app click publish by itself (higher risk of account limits). Default: the app fills everything in and you click publish",
+    )
+    pub_p.add_argument(
+        "--repost-source",
+        default=None,
+        dest="repost_source",
+        help="Bilibili only: mark as repost and give the original source",
+    )
+    pub_p.add_argument(
+        "--confirm-over-limit",
+        action="store_true",
+        dest="confirm_over_limit",
+        help="Submit even if an account is over the suggested posting frequency",
+    )
     pub_p.add_argument("--scheduled-at", default=None, help="ISO-8601 UTC scheduled publish time")
     pub_p.add_argument("--dry-run", action="store_true")
 
@@ -556,6 +587,24 @@ def main(argv: list[str] | None = None) -> None:
                 group=args.group,
                 tags=_split_tags(args.tags),
             )
+            ensure_within_limits(
+                client,
+                {
+                    "content_type": "video",
+                    "video_path": str(video_path),
+                    "title": args.title,
+                    "description": args.desc,
+                    "tags": tags,
+                    "cover_map": cover_map,
+                    "publish_mode": "scheduled" if args.scheduled_at else "automatic",
+                    "save_draft": bool(args.save_draft),
+                    "scheduled_at": args.scheduled_at,
+                    "dry_run": bool(args.dry_run),
+                    "account_ids": target_account_ids,
+                },
+                confirmed=bool(args.confirm_over_limit),
+            )
+            commit_mode = "auto" if args.auto_publish else "manual"
             jobs = [
                 {
                     "account_id": acc_id,
@@ -565,6 +614,8 @@ def main(argv: list[str] | None = None) -> None:
                         "tags": tags,
                         "ai_declaration": bool(args.ai_declaration),
                         "save_draft": bool(args.save_draft),
+                        "commit_mode": commit_mode,
+                        **({"repost_source": args.repost_source} if args.repost_source else {}),
                         "dry_run": bool(args.dry_run),
                     },
                 }

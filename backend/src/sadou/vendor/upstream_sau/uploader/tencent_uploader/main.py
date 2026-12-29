@@ -1043,6 +1043,19 @@ class TencentBaseUploader(BaseVideoUploader):
             except Exception:
                 await asyncio.sleep(2)
 
+    @staticmethod
+    async def _wait_after_manual_publish(page: Page, publish_btn, timeout_seconds: float) -> None:
+        """用户点了发表之后等页面跳走；弹出的确认或验证由用户自己处理。"""
+        deadline = asyncio.get_running_loop().time() + timeout_seconds
+        while asyncio.get_running_loop().time() < deadline:
+            if "/post/create" not in page.url:
+                tencent_logger.success(_msg("🥳", "视频发布成功"))
+                return
+            if page.is_closed():
+                break
+            await asyncio.sleep(1)
+        raise RuntimeError("点了发表，但页面一直没有跳转，请到视频号后台核对这条有没有发出去")
+
     async def submit_publish(self, page: Page) -> None:
         is_draft = getattr(self, "is_draft", False)
         # 先等待并清理遮罩/弹窗,再等发表按钮出现
@@ -1111,6 +1124,12 @@ class TencentBaseUploader(BaseVideoUploader):
                 if not clicked_publish:
                     if not await publish_btn.count():
                         raise RuntimeError("视频号发表/草稿按钮在点击前已消失，已中止以免误报成功")
+                    from utils.manual_publish import confirm_seconds, is_manual_publish, wait_for_user_publish
+                    if is_manual_publish() and not is_draft:
+                        await wait_for_user_publish(page, publish_btn)
+                        clicked_publish = True
+                        await self._wait_after_manual_publish(page, publish_btn, confirm_seconds(200))
+                        return
                     from utils.sau_events import emit_sau_event
                     emit_sau_event("commit_point", message="即将点击视频号保存草稿按钮" if is_draft else "即将点击视频号发表按钮")
                     clicked_publish = True

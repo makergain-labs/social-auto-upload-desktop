@@ -457,12 +457,11 @@ class MetaBusinessUploader(BaseVideoUploader):
         self.result['status'] = 'submission_unknown'
         self.result_file.parent.mkdir(parents=True, exist_ok=True)
         self.result_file.write_text(json.dumps(self.result, ensure_ascii=False, indent=2), encoding='utf-8')
+        from utils.manual_publish import commit_click, commit_timeout_ms
         # 只捕获本次点击触发的创建作品响应；上传素材 ID 和广告建议中的 story ID 都不能代替内容编号。
         async with page.expect_response(lambda response: '/api/graphql' in response.url and
-                parse_qs(response.request.post_data or '').get('fb_api_req_friendly_name') == ['BusinessComposerStoryCreationMutation'], timeout=90000) as response_info:
-            from utils.sau_events import emit_sau_event
-            emit_sau_event("commit_point", message="即将点击 Facebook 专页发布按钮")
-            await button.click()
+                parse_qs(response.request.post_data or '').get('fb_api_req_friendly_name') == ['BusinessComposerStoryCreationMutation'], timeout=commit_timeout_ms(90000)) as response_info:
+            await commit_click(page, button, message="即将点击 Facebook 专页发布按钮")
         payload = await (await response_info.value).json()
         if payload.get('errors'):
             raise RuntimeError('平台创建作品响应包含错误；请查原记录，勿重复提交')

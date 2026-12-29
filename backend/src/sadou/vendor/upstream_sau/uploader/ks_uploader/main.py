@@ -24,6 +24,14 @@ from utils.login_qrcode import print_terminal_qrcode
 from utils.login_qrcode import remove_qrcode_file
 from utils.login_qrcode import save_data_url_image
 from utils.log import kuaishou_logger
+from utils.manual_publish import (
+    ManualPublishAborted,
+    commit_click,
+    confirm_seconds,
+    is_manual_publish,
+    wait_for_user_publish,
+)
+from utils.sau_events import emit_sau_event
 
 KUAISHOU_UPLOAD_URL = "https://cp.kuaishou.com/article/publish/video"
 KUAISHOU_MANAGE_URL = "https://cp.kuaishou.com/article/manage/video?status=2&from=publish"
@@ -108,9 +116,7 @@ async def _click_visible_publish_confirm(page: Page) -> bool:
     if not await primary_button.count():
         raise RuntimeError("快手发布确认弹窗已显示，但未找到可点击的主按钮")
 
-    from utils.sau_events import emit_sau_event
-    emit_sau_event("commit_point", message="即将点击快手发布确认弹窗主按钮")
-    await primary_button.click(timeout=8000)
+    await commit_click(page, primary_button, message="即将点击快手发布确认弹窗主按钮", timeout=8000)
     return True
 
 
@@ -969,7 +975,10 @@ class KSVideo(KSBaseUploader):
             last_publish_error = None
             clicked_publish = False
             confirm_deadline: float | None = None
-            for attempt in range(1, KUAISHOU_PUBLISH_ATTEMPTS + 1):
+            publish_attempts = KUAISHOU_PUBLISH_ATTEMPTS
+            if is_manual_publish():
+                publish_attempts = max(publish_attempts, int(confirm_seconds(45.0) / 5) + 5)
+            for attempt in range(1, publish_attempts + 1):
                 try:
                     if not clicked_publish:
                         from utils.publish_helpers import (
@@ -992,36 +1001,45 @@ class KSVideo(KSBaseUploader):
                             publish_button = page.get_by_text("发布", exact=True)
                             if await publish_button.count() == 0:
                                 raise RuntimeError("未找到快手发布按钮")
-                            from utils.sau_events import emit_sau_event
-                            emit_sau_event("commit_point", message="即将点击快手视频发布按钮")
-                            clicked_publish = True
-                            confirm_deadline = asyncio.get_running_loop().time() + 45.0
-                            await publish_button.click()
+                            if is_manual_publish():
+                                await wait_for_user_publish(page, publish_button)
+                                clicked_publish = True
+                                confirm_deadline = asyncio.get_running_loop().time() + confirm_seconds(45.0)
+                            else:
+                                emit_sau_event("commit_point", message="即将点击快手视频发布按钮")
+                                clicked_publish = True
+                                confirm_deadline = asyncio.get_running_loop().time() + 45.0
+                                await publish_button.click()
                         else:
                             clicked_publish = True
-                            confirm_deadline = asyncio.get_running_loop().time() + 45.0
+                            confirm_deadline = asyncio.get_running_loop().time() + confirm_seconds(45.0)
 
                         await asyncio.sleep(1)
-                        await _click_visible_publish_confirm(page)
+                        if not is_manual_publish():
+                            await _click_visible_publish_confirm(page)
 
                     await page.wait_for_url(KUAISHOU_MANAGE_URL_PATTERN, timeout=5000)
                     kuaishou_logger.success(_msg("🥳", "视频发布成功，小人开心收工"))
                     break
+                except ManualPublishAborted:
+                    raise
                 except Exception as exc:
+                    if clicked_publish and page.is_closed():
+                        raise
                     last_publish_error = exc
                     if clicked_publish and confirm_deadline is not None and asyncio.get_running_loop().time() >= confirm_deadline:
                         raise RuntimeError(
                             f"快手发布按钮已点击，但跳转确认超时；为防止重复投稿已停止重试: {exc}"
                         ) from exc
                     kuaishou_logger.info(_msg(
-                        "🏃", f"小人正在冲刺发布视频（{attempt}/{KUAISHOU_PUBLISH_ATTEMPTS}）: {exc}"
+                        "🏃", f"小人正在冲刺发布视频（{attempt}/{publish_attempts}）: {exc}"
                     ))
                     if self.debug:
                         await page.screenshot(full_page=True)
                     await asyncio.sleep(1)
             else:
                 raise RuntimeError(
-                    f"快手发布连续失败 {KUAISHOU_PUBLISH_ATTEMPTS} 次，已停止重试: {last_publish_error}"
+                    f"快手发布连续失败 {publish_attempts} 次，已停止重试: {last_publish_error}"
                 )
 
             upload_success = True
@@ -1154,21 +1172,29 @@ class KSNote(KSBaseUploader):
                 if not clicked_publish:
                     publish_button = page.get_by_text("发布", exact=True)
                     if await publish_button.count() > 0:
-                        from utils.sau_events import emit_sau_event
-                        emit_sau_event("commit_point", message="即将点击快手图文发布按钮")
-                        clicked_publish = True
-                        confirm_deadline = asyncio.get_running_loop().time() + 45.0
-                        await publish_button.click()
+                        if is_manual_publish():
+                            await wait_for_user_publish(page, publish_button)
+                            clicked_publish = True
+                            confirm_deadline = asyncio.get_running_loop().time() + confirm_seconds(45.0)
+                        else:
+                            emit_sau_event("commit_point", message="即将点击快手图文发布按钮")
+                            clicked_publish = True
+                            confirm_deadline = asyncio.get_running_loop().time() + 45.0
+                            await publish_button.click()
 
                     await asyncio.sleep(1)
                     confirm_button = page.get_by_text("确认发布")
-                    if await confirm_button.count() > 0:
+                    if not is_manual_publish() and await confirm_button.count() > 0:
                         await confirm_button.click()
 
                 await page.wait_for_url(KUAISHOU_MANAGE_URL_PATTERN, timeout=5000)
                 kuaishou_logger.success(_msg("🥳", "图文发布成功，小人开心收工"))
                 break
+            except ManualPublishAborted:
+                raise
             except Exception as exc:
+                if clicked_publish and page.is_closed():
+                    raise
                 if clicked_publish and confirm_deadline is not None and asyncio.get_running_loop().time() >= confirm_deadline:
                     raise RuntimeError(
                         f"快手图文发布按钮已点击，但跳转确认超时；为防止重复投稿已停止重试: {exc}"

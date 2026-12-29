@@ -1,3 +1,4 @@
+import { RiskReportDialog, type RiskReportTarget } from "@/components/tasks/RiskReportDialog";
 import { MissedPostsBanner } from "@/components/tasks/MissedPostsBanner";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -225,6 +226,7 @@ export function LogsView({
   const [loadingLogs, setLoadingLogs] = useState(false);
   const lastLoadedJobIdRef = useRef<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [reportTarget, setReportTarget] = useState<RiskReportTarget | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [openingBrowserJobId, setOpeningBrowserJobId] = useState<string | null>(null);
 
@@ -937,7 +939,7 @@ export function LogsView({
       setNotice(
         `已忽略 ${res.dismissed_job_ids.length} 个异常提醒` +
           (res.skipped_waiting_human > 0
-            ? `（已保留 ${res.skipped_waiting_human} 个待扫码验证任务）`
+            ? `（已保留 ${res.skipped_waiting_human} 个等你处理的任务）`
             : ""),
       );
       setSelectedBatchIds(new Set());
@@ -959,7 +961,7 @@ export function LogsView({
       setNotice(
         `已忽略 ${res.dismissed_job_ids.length} 个异常提醒` +
           (res.skipped_waiting_human > 0
-            ? `（已保留 ${res.skipped_waiting_human} 个待扫码验证任务）`
+            ? `（已保留 ${res.skipped_waiting_human} 个等你处理的任务）`
             : ""),
       );
       onRefresh?.();
@@ -1795,6 +1797,18 @@ export function LogsView({
       )}
 
       {/* Wide ~2/3 Right Slide-Over Detail Drawer */}
+      <RiskReportDialog
+        target={reportTarget}
+        sharing={telemetryState?.settings.share_anonymous_telemetry ?? false}
+        onClose={() => setReportTarget(null)}
+        onDone={(message, state) => {
+          setReportTarget(null);
+          setNotice(message);
+          if (state) onTelemetryStateChange?.(state);
+          onRefresh?.();
+        }}
+      />
+
       <BatchDetailDrawer
         batch={drawerBatch}
         currentIndex={drawerIndex}
@@ -1890,17 +1904,29 @@ export function LogsView({
             }
           })();
         }}
-        onReportTelemetry={(job) => {
+        onReportTelemetry={(job) => setReportTarget({ job, kind: "failure" })}
+        onRiskFeedback={(job) => setReportTarget({ job, kind: "feedback" })}
+        onFocusWindow={(job) => {
+          void (async () => {
+            try {
+              await sauApi.focusJobWindow(job.id);
+            } catch (err) {
+              setNotice(err instanceof Error ? err.message : String(err));
+              onRefresh?.();
+            }
+          })();
+        }}
+        onConfirmPublish={(job) => {
           void (async () => {
             setActionBusy(true);
             try {
-              const res = await sauApi.reportJobTelemetry(job.id, true);
-              onTelemetryStateChange?.(res.state);
-              setNotice("已上报本次异常，感谢反馈！");
+              await sauApi.confirmJobPublish(job.id);
+              setNotice("好的，正在发布");
             } catch (err) {
               setNotice(err instanceof Error ? err.message : String(err));
             } finally {
               setActionBusy(false);
+              onRefresh?.();
             }
           })();
         }}
@@ -2003,7 +2029,7 @@ export function LogsView({
               setNotice(
                 `已忽略这条任务的 ${res.dismissed_job_ids.length} 个异常提醒` +
                   (res.skipped_waiting_human > 0
-                    ? `（已保留 ${res.skipped_waiting_human} 个待扫码验证任务）`
+                    ? `（已保留 ${res.skipped_waiting_human} 个等你处理的任务）`
                     : ""),
               );
               onRefresh?.();
@@ -2224,7 +2250,7 @@ export function LogsView({
             </div>
             {liveCounts.waitingHuman > 0 && (
               <div className="text-[11px] text-amber-700 dark:text-amber-300">
-                当前有 {liveCounts.waitingHuman} 个待扫码验证任务将被自动保留，不会被忽略。
+                当前有 {liveCounts.waitingHuman} 个等你处理的任务将被自动保留，不会被忽略。
               </div>
             )}
           </div>

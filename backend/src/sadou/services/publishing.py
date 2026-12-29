@@ -78,6 +78,9 @@ from sadou.services.common import (
     _effective_publish_mode,
     _find_duplicate_active_job,
     _is_draft_payload,
+    MANUAL_ONLY_PLATFORMS,
+    VALID_COMMIT_MODES,
+    resolve_commit_mode,
     _is_job_attention,
     _is_job_attention_dismissed,
     _is_job_dismissible_attention,
@@ -121,6 +124,17 @@ from sadou.state_machine import (
     compute_idempotency_key,
     validate_transition,
 )
+
+
+def _waiting_failure_code(payload_json: str | None) -> str:
+    """等用户操作时中断，失败原因取决于当时在等什么。"""
+    waiting = json.loads(payload_json or "{}").get("waiting")
+    reason = str(waiting.get("reason") or "") if isinstance(waiting, dict) else ""
+    if reason in {"confirm_publish", "confirm_publish_app"}:
+        return ErrorCode.USER_INPUT.value
+    if reason in {"sms_code", "security_check"}:
+        return ErrorCode.PLATFORM_RISK.value
+    return ErrorCode.AUTH_REQUIRED.value
 
 
 class PublishingServiceMixin:
@@ -191,7 +205,7 @@ class PublishingServiceMixin:
                 running_to_unknown += 1
 
             waiting_rows = conn.execute(
-                "SELECT id, clicked_publish FROM publish_jobs WHERE status = ?",
+                "SELECT id, clicked_publish, payload_json FROM publish_jobs WHERE status = ?",
                 (JobStatus.WAITING_HUMAN.value,),
             ).fetchall()
             for row in waiting_rows:
@@ -234,8 +248,12 @@ class PublishingServiceMixin:
                         """,
                         (
                             JobStatus.FAILED.value,
-                            ErrorCode.AUTH_REQUIRED.value,
-                            "Daemon restarted while waiting for human verification",
+                            _waiting_failure_code(row["payload_json"]),
+                            (
+                                "撒豆重启过，发布窗口已经关闭，这条没有发出去。想发的话点「重试」"
+                                if _waiting_failure_code(row["payload_json"]) == ErrorCode.USER_INPUT.value
+                                else "Daemon restarted while waiting for human verification"
+                            ),
                             now,
                             job_id,
                         ),
@@ -508,6 +526,11 @@ class PublishingServiceMixin:
                     payload.pop("publish_mode", None)
                 if eff_mode == "manual":
                     payload["save_draft"] = True
+                if payload.get("commit_mode") is not None:
+                    raw_commit = str(payload["commit_mode"]).strip().lower()
+                    if raw_commit not in VALID_COMMIT_MODES:
+                        raise ValueError("commit_mode 只能是 manual（手动发布）或 auto（自动发布）")
+                    payload["commit_mode"] = "manual" if platform in MANUAL_ONLY_PLATFORMS else raw_commit
                 raw_assets = payload.get("article_assets")
                 if raw_assets is not None:
                     if not isinstance(raw_assets, list) or any(
@@ -863,12 +886,54 @@ class PublishingServiceMixin:
         return _row_to_job(updated)
 
 
+    def _merge_job_payload(self, job_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        with self.db.transaction() as conn:
+            row = self._fetch_job_row(conn, job_id)
+            payload = json.loads(row["payload_json"] or "{}")
+            payload.update(fields)
+            conn.execute(
+                "UPDATE publish_jobs SET payload_json = ? WHERE id = ?",
+                (json.dumps(payload, sort_keys=True, ensure_ascii=False), job_id),
+            )
+            return _row_to_job(self._fetch_job_row(conn, job_id))
+
+
+    def record_risk_signal(self, job_id: str, signal: str) -> dict[str, Any]:
+        """记下平台给出的风控信号，任务中心据此说明原因。"""
+        return self._merge_job_payload(job_id, {"risk_signal": signal})
+
+
+    def record_risk_feedback(self, job_id: str, signal: str) -> dict[str, Any]:
+        """记下用户在发布之后发现的情况。"""
+        updated = self._merge_job_payload(job_id, {"risk_feedback": signal})
+        self.append_job_log(job_id, "info", f"用户反馈发布后的情况：{signal}")
+        return updated
+
+
+    def pause_account_queue(self, account_id: str, *, reason: str) -> list[dict[str, Any]]:
+        """把这个账号还在排队的投稿先停下来，等用户自己继续。"""
+        paused: list[dict[str, Any]] = []
+        for job in self.list_jobs(status=JobStatus.QUEUED):
+            if job["account_id"] != account_id or job.get("paused"):
+                continue
+            if bool((job.get("payload") or {}).get("dry_run")):
+                continue
+            try:
+                paused.append(self.pause_job(job["id"], reason=reason))
+            except (InvalidTransitionError, NotFoundError, ValueError):
+                continue
+        return paused
+
+
     def enter_waiting_human(
         self,
         job_id: str,
         reason: str,
         message: str,
     ) -> dict[str, Any]:
+        self._merge_job_payload(
+            job_id, {"waiting": {"reason": reason, "message": message, "since": _utc_now()}}
+        )
         return self.transition_job(
             job_id,
             JobStatus.WAITING_HUMAN,
@@ -924,8 +989,8 @@ class PublishingServiceMixin:
                 msg = f"waiting_human timed out after commit point -> unknown: {detail}"
             else:
                 target = JobStatus.FAILED
-                err_code = ErrorCode.AUTH_REQUIRED.value
-                msg = f"waiting_human timed out -> failed:auth_required: {detail}"
+                err_code = _waiting_failure_code(row["payload_json"])
+                msg = f"waiting_human timed out -> failed:{err_code}: {detail}"
             validate_transition(current, target, clicked_publish=bool(row["clicked_publish"]))
             conn.execute(
                 """
@@ -2100,15 +2165,18 @@ class PublishingServiceMixin:
                 if now - timedelta(hours=24) <= pub_dt <= now:
                     real_recent_dts.append(pub_dt)
             real_recent_dts.sort(reverse=True)
+            # limit_warnings 单独列出：界面、命令行和 AI 助手提交前要先让人确认
+            limit_warnings: list[str] = []
             if len(real_recent_dts) >= policy.max_per_24h:
-                check["warnings"].append(
+                limit_warnings.append(
                     f"该账号 24 小时内已成功发布 {len(real_recent_dts)} 条（建议上限 {policy.max_per_24h} 条）"
                 )
             if real_recent_dts:
                 gap = (now - real_recent_dts[0]).total_seconds()
                 if 0 <= gap < policy.min_interval_seconds:
                     mins = max(1, int(policy.min_interval_seconds // 60))
-                    check["warnings"].append(f"距上次发布不足建议间隔 {mins} 分钟，注意平台风控")
+                    limit_warnings.append(f"距上次发布不足建议间隔 {mins} 分钟，注意平台风控")
+            check["warnings"].extend(limit_warnings)
 
             if content_type == "image_note":
                 first_img = next((str(m).strip() for m in (media_paths or []) if str(m).strip()), None)
@@ -2171,6 +2239,7 @@ class PublishingServiceMixin:
                     "effective_scheduled_at": eff_schedule,
                     "errors": check["errors"],
                     "warnings": check["warnings"],
+                    "limit_warnings": limit_warnings,
                 }
             )
         return {"ok": not has_errors, "accounts": results}

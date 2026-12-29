@@ -115,6 +115,7 @@ from sadou.schemas import (
     RelinkMediaRequest,
     RescheduleJobRequest,
     ResolveUnknownRequest,
+    RiskFeedbackRequest,
     RetryFailedBatchResponse,
     SystemLogResponse,
     AppKvPutRequest,
@@ -137,6 +138,7 @@ from sadou.schemas import (
 )
 from sadou.security import LocalSecurityMiddleware
 from sadou.service import ControlPlaneService
+from sadou.services.common import resolve_commit_mode
 from sadou.telemetry import TelemetryManager
 from sadou.updater import UpdateBusyError, UpdateManager
 from sadou.state_machine import (
@@ -421,6 +423,57 @@ def cancel_job(
     request.app.state.scheduler.cancel_active(job_id)
     request.app.state.event_bus.publish("job_updated", cancelled)
     return JobResponse(**cancelled)
+
+
+@router.post("/api/v1/jobs/waiting/focus-next")
+def focus_next_waiting(request: Request) -> dict[str, Any]:
+    """开始检查：把最先填好的窗口放到最前面。"""
+    scheduler = request.app.state.scheduler
+    job_id = scheduler.focus_next_waiting()
+    return {"ok": job_id is not None, "job_id": job_id, "waiting": scheduler.waiting_job_ids()}
+
+
+@router.post("/api/v1/jobs/{job_id}/focus-window")
+def focus_job_window(request: Request, job_id: str) -> dict[str, Any]:
+    _get_service(request).get_job(job_id)
+    if not request.app.state.scheduler.focus_window(job_id):
+        raise HTTPException(status_code=409, detail="这条投稿的窗口已经关闭")
+    return {"ok": True, "job_id": job_id}
+
+
+@router.post("/api/v1/jobs/{job_id}/confirm-publish")
+def confirm_job_publish(request: Request, job_id: str) -> dict[str, Any]:
+    """官方接口的平台没有网页窗口，由用户在撒豆里点“确认发布”。"""
+    _get_service(request).get_job(job_id)
+    if not request.app.state.scheduler.confirm_publish(job_id):
+        raise HTTPException(status_code=409, detail="这条投稿现在不需要确认")
+    return {"ok": True, "job_id": job_id}
+
+
+@router.post("/api/v1/jobs/{job_id}/risk-feedback", response_model=JobResponse)
+def report_job_risk_feedback(request: Request, job_id: str, body: RiskFeedbackRequest) -> JobResponse:
+    svc = _get_service(request)
+    job = svc.get_job(job_id)
+    payload = job.get("payload") or {}
+    if payload.get("dry_run"):
+        raise ValueError("模拟演练没有真的发布，不需要反馈")
+    if job["status"] != JobStatus.SUCCESS.value:
+        raise ValueError("只有已经发布的投稿才能反馈发布后的情况")
+    updated = svc.record_risk_feedback(job_id, body.signal)
+    telemetry: TelemetryManager = request.app.state.telemetry
+    if body.share == "always":
+        svc.update_telemetry_settings(share_anonymous_telemetry=True)
+        request.app.state.event_bus.publish("telemetry_settings_updated", telemetry.get_state())
+    if body.share != "never":
+        telemetry.report_risk_signal(
+            platform=job["platform"],
+            content_type=str(svc.get_batch(job["batch_id"]).get("content_type") or "video"),
+            publish_mode=resolve_commit_mode(job["platform"], payload),
+            risk_signal=body.signal,
+            once=body.share == "once",
+        )
+    request.app.state.event_bus.publish("job_updated", updated)
+    return JobResponse(**updated)
 
 
 @router.post("/api/v1/jobs/{job_id}/dismiss-attention", response_model=JobResponse)

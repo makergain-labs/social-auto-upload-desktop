@@ -439,6 +439,17 @@ def _merge_lean_chrome_args(args: Any, cache_dir: str | None) -> list[str]:
     return merged
 
 
+def _use_real_window_size(kwargs: dict[str, Any]) -> None:
+    """窗口看得见的投稿用真实窗口大小，否则用户看到的页面会被固定尺寸裁掉，点不到发布按钮。"""
+    if kwargs.get("headless", True):
+        return
+    if not os.environ.get("SAU_LOG_ACTION", "").startswith("publish_"):
+        return
+    kwargs.pop("viewport", None)
+    kwargs.pop("screen", None)
+    kwargs["no_viewport"] = True
+
+
 def _merge_persistent_kwargs(
     launch_kwargs: dict[str, Any],
     ctx_kwargs: dict[str, Any],
@@ -450,6 +461,7 @@ def _merge_persistent_kwargs(
     seed_state = ctx_copy.pop("storage_state", None)
     merged.update(ctx_copy)
     merged.setdefault("locale", "zh-CN")
+    _use_real_window_size(merged)
     if merged.get("headless", True) and not merged.get("user_agent"):
         merged["user_agent"] = _build_desktop_chrome_user_agent(merged.get("executable_path"))
     merged["args"] = _merge_lean_chrome_args(merged.get("args"), cache_dir)
@@ -1088,6 +1100,9 @@ def install_browser_executable_override() -> None:
     _patch_browser_type_module("patchright.sync_api", is_async=False)
     _patch_browser_type_module("playwright.async_api", is_async=True)
     _patch_browser_type_module("playwright.sync_api", is_async=False)
+    from utils.human_input import install_human_input
+
+    install_human_input()
 
 
 def get_browser_options():

@@ -530,14 +530,13 @@ class HuPuVideo(BaseVideoUploader):
         # 录制脚本：page.get_by_label("发视频").get_by_text("确定发布").click()
         publish_btn = page.get_by_label("发视频").get_by_text("确定发布")
         await publish_btn.wait_for(state="visible", timeout=15000)
-        from utils.sau_events import emit_sau_event
-        emit_sau_event("commit_point", message="即将点击虎扑确定发布按钮")
-        await publish_btn.click()
+        from utils.manual_publish import commit_click, confirm_seconds
+        await commit_click(page, publish_btn, message="即将点击虎扑确定发布按钮")
         hupu_logger.info(_msg("🏃", "已点击「确定发布」"))
 
         # 等待跳转到帖子详情页（URL 匹配 bbs.hupu.com/{数字}.html）
         start = time.monotonic()
-        while time.monotonic() - start < 60:
+        while time.monotonic() - start < confirm_seconds(60):
             current_url = page.url
             if HUPU_POST_URL_PATTERN.search(current_url):
                 hupu_logger.success(_msg("🥳", f"视频发布成功: {current_url}"))

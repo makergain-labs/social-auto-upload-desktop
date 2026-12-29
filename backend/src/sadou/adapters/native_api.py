@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,9 @@ from sadou.protocol import (
     make_log_event,
     make_progress_event,
     make_receipt_event,
+    make_waiting_human_event,
 )
+from sadou.risk_signals import detect_risk_signal
 from sadou.runner.events import _chmod_private
 from sadou.upstream_bridge import parse_result_json
 
@@ -33,6 +36,8 @@ _NATIVE_SUPPORTED_ACTIONS: dict[str, frozenset[str]] = {
 def _classify_api_error(exc: Exception) -> tuple[str, str]:
     msg = str(exc).strip() or f"{type(exc).__name__}"
     low = msg.lower()
+    if detect_risk_signal(msg) is not None:
+        return "platform_risk", msg
     if any(k in low for k in ("401", "403", "unauthorized", "forbidden", "token", "oauth", "授权", "凭据", "expired", "invalid_grant")):
         return "auth_required", msg
     if any(k in low for k in ("429", "rate limit", "too many requests", "quota", "限流", "配额")):
@@ -42,6 +47,31 @@ def _classify_api_error(exc: Exception) -> tuple[str, str]:
     if any(k in low for k in ("timeout", "timed out", "connection", "network", "dns", "ssl", "eof", "502", "503", "504", "网络", "超时")):
         return "network", msg
     return "engine_bug", msg
+
+
+class _ConfirmAborted(RuntimeError):
+    """用户没有点“确认发布”，内容没有发出去。"""
+
+    def __init__(self, message: str, *, cancelled: bool = False) -> None:
+        super().__init__(message)
+        self.cancelled = cancelled
+
+
+def _wait_for_app_confirm(request: RunnerRequest, cancel_event: asyncio.Event | None) -> None:
+    deadline = time.monotonic() + request.manual_wait_seconds
+    path = Path(request.control_path) if request.control_path else None
+    while time.monotonic() < deadline:
+        if cancel_event is not None and cancel_event.is_set():
+            raise _ConfirmAborted("任务已取消", cancelled=True)
+        if path is not None:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = None
+            if isinstance(data, dict) and data.get("confirm") is True:
+                return
+        time.sleep(0.2)
+    raise _ConfirmAborted("等了很久没有点「确认发布」，这条没有发出去。想发的话点「重试」")
 
 
 def _write_result_json(result_path: Path | None, payload: dict[str, Any]) -> None:
@@ -118,6 +148,15 @@ class NativeApiAdapter(EngineAdapter):
         event_queue: asyncio.Queue[RunnerEvent | None] = asyncio.Queue()
 
         def emit_sync(evt: RunnerEvent) -> None:
+            if evt.event == "commit_point" and request.commit_mode == "manual":
+                # 没有网页可点的平台：素材先传好，停在提交前，等用户在撒豆里点“确认发布”
+                emit_sync(
+                    make_waiting_human_event(
+                        "confirm_publish_app",
+                        "内容准备好了。请在撒豆里看一遍，再点「确认发布」",
+                    )
+                )
+                _wait_for_app_confirm(request, cancel_event)
             loop.call_soon_threadsafe(event_queue.put_nowait, evt)
 
         saw_receipt = False
@@ -161,6 +200,10 @@ class NativeApiAdapter(EngineAdapter):
                     return self._run_bilibili(request, emit_sync, cancel_event)
                 emit_sync(make_error_event("engine_bug", f"Unsupported native API platform: {plat}", retryable=False))
                 return 1
+            except _ConfirmAborted as exc:
+                cancelled = exc.cancelled
+                emit_sync(make_error_event("user_input", str(exc), retryable=False))
+                return 130 if exc.cancelled else 1
             except Exception as exc:
                 code, msg = _classify_api_error(exc)
                 emit_sync(make_log_event(f"[NativeApiAdapter] API 调用异常 ({code}): {msg}", level="error"))
@@ -440,6 +483,7 @@ class NativeApiAdapter(EngineAdapter):
             tags=list(req.tags or []),
             thumbnail_file=thumb,
             publish_date=publish_date,
+            repost_source=(req.repost_source or "").strip() or None,
             proxy=proxy,
             result_file=result_path,
             on_progress=lambda pct, phase, msg="": emit(make_progress_event(pct, phase, msg)),

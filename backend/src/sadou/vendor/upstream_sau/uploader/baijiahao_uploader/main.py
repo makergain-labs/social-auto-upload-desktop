@@ -1254,15 +1254,26 @@ class BaiJiaHaoVideo(BaseVideoUploader):
 
     async def _wait_for_publish_outcome(self, page: Page, *, is_scheduled: bool) -> None:
         """Wait up to 30s for Baijiahao redirect, success toast, security check, or error tip."""
+        from utils.manual_publish import confirm_seconds, is_window_visible, wait_for_user_check
+
         last_platform_tip: str | None = None
         start = time.monotonic()
-        while time.monotonic() - start < 30:
+        while time.monotonic() - start < confirm_seconds(30):
             url = page.url
             if BAIJIAHAO_SUCCESS_URL_PREFIX in url or "/rc/content" in url or "/rc/home" in url:
                 baijiahao_logger.success(_msg("🥳", "视频定时发布已提交" if is_scheduled else "视频发布成功"))
                 return
-            if await page.locator('text="百度安全验证"').count():
-                raise RuntimeError("出现百度安全验证，需人工处理")
+            security_check = page.locator('text="百度安全验证"')
+            if await security_check.count():
+                if not is_window_visible():
+                    raise RuntimeError("出现百度安全验证，需人工处理")
+                await wait_for_user_check(
+                    page,
+                    security_check.first,
+                    reason="security_check",
+                    message="百家号要做安全验证。请在打开的窗口里完成验证",
+                )
+                start = time.monotonic()
             if is_scheduled:
                 try:
                     ok_toast = page.locator(".cheetah-message-success").first
@@ -1305,7 +1316,7 @@ class BaiJiaHaoVideo(BaseVideoUploader):
             finalize_stop_before_commit,
             is_stop_before_commit,
         )
-        from utils.sau_events import emit_sau_event
+        from utils.manual_publish import commit_click
         from utils.selector_registry import get_selectors
 
         await dismiss_platform_interstitials(page, "baijiahao")
@@ -1330,8 +1341,9 @@ class BaiJiaHaoVideo(BaseVideoUploader):
                 )
                 return
 
-            emit_sau_event("commit_point", message=f"即将点击百家号定时发布确认按钮（{sched_str}）")
-            await confirm_btn.click(force=True)
+            await commit_click(
+                page, confirm_btn, message=f"即将点击百家号定时发布确认按钮（{sched_str}）", force=True
+            )
             baijiahao_logger.info(_msg("🏃", f"已点击百家号定时发布确认按钮（{sched_str}）"))
             await self._wait_for_publish_outcome(page, is_scheduled=True)
             return
@@ -1363,8 +1375,7 @@ class BaiJiaHaoVideo(BaseVideoUploader):
             )
             return
 
-        emit_sau_event("commit_point", message="即将点击百家号发布按钮")
-        await publish_btn.click(force=True)
+        await commit_click(page, publish_btn, message="即将点击百家号发布按钮", force=True)
         baijiahao_logger.info(_msg("🏃", "已点击发布按钮"))
         await self._wait_for_publish_outcome(page, is_scheduled=False)
 

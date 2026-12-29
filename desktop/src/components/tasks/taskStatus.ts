@@ -173,11 +173,14 @@ export function explainJobError(job: PublishJob): string {
   if (code === "auth_required") {
     return "登录态已过期或无效，请点击「重新登录并继续」。";
   }
+  // 用户自己没点发布或关了窗口时，原话已经说清楚了
+  const risk = code === "user_input" ? undefined : RISK_SIGNAL_TEXT[String(job.payload?.risk_signal ?? "")];
+  if (risk) return risk;
   if (/not found|不存在|找不到/i.test(raw)) {
     return "本地素材文件已移动或被删除，请重新选择文件后重试。";
   }
   if (code === "platform_risk") {
-    return "触发平台风控或验证码拦截，建议稍后重试或改用手动发布。";
+    return raw ? `平台没有让这条发出去：${raw}` : "平台没有让这条发出去，过一会儿再试。";
   }
   if (code === "network") {
     return "网络或代理连接异常，请检查网络设置后重试。";
@@ -186,6 +189,33 @@ export function explainJobError(job: PublishJob): string {
     return raw || "投稿参数不符合平台要求，请修改后重试。";
   }
   return raw || "执行未完成，请展开「查看技术详情」排查。";
+}
+
+export type WaitingKind = "publish" | "confirm" | "check";
+
+/** 等用户做什么：publish = 去窗口点发布，confirm = 在撒豆里确认发布，check = 处理平台的验证。 */
+export function waitingKind(job: PublishJob): WaitingKind | null {
+  if (job.status !== "waiting_human") return null;
+  const reason = (job.payload?.waiting as { reason?: string } | null | undefined)?.reason;
+  if (reason === "confirm_publish") return "publish";
+  if (reason === "confirm_publish_app") return "confirm";
+  return "check";
+}
+
+/** 平台风控的情况和用户该怎么做。名单和后台 risk_signals.py 一致。 */
+const RISK_SIGNAL_TEXT: Record<string, string> = {
+  rate_limited: "平台提示操作太频繁。过几个小时再发，这个账号后面的投稿已经先停下。",
+  account_restricted: "平台提示账号受限。先去平台看看通知，这个账号后面的投稿已经先停下。",
+  captcha: "平台要求安全验证，还没通过。点「重新发」，在打开的窗口里完成验证。",
+  sms_code: "平台要短信验证码，还没填。点「重新发」，在打开的窗口里填上手机收到的验证码。",
+};
+
+export function isJobRiskFailure(job: PublishJob): boolean {
+  return (
+    job.status === "failed" &&
+    !isJobDryRun(job) &&
+    (job.error_code === "platform_risk" || Boolean(job.payload?.risk_signal))
+  );
 }
 
 export function isJobDryRun(job: PublishJob): boolean {
@@ -343,7 +373,9 @@ export function humanStatusBadge(
     case "validating":
       return { label: "执行中", variant: "info" };
     case "waiting_human":
-      return { label: "待验证", variant: "warning" };
+      return waitingKind(job) === "check"
+        ? { label: "等你验证", variant: "warning" }
+        : { label: "等你发布", variant: "warning" };
     case "unknown":
       return isJobAttentionDismissed(job)
         ? { label: "不确定（已忽略）", variant: "secondary" }
@@ -387,6 +419,12 @@ export function describeJobDetailText(
   if (job.status === "unknown") {
     return `先去${PLATFORM_LABELS[job.platform] ?? "平台"}看一眼，这条发出去了吗？`;
   }
+  if (waitingKind(job) === "publish") {
+    return "内容填好了。去窗口看一遍，没问题就点发布。";
+  }
+  if (waitingKind(job) === "confirm") {
+    return "视频已准备好。这个平台没有网页窗口，在这里确认发布。";
+  }
   if (job.status === "waiting_human") {
     return stripAnsi(job.error_detail || "等待扫码或人工安全验证完成...");
   }
@@ -408,6 +446,9 @@ export function describeJobDetailText(
       return dueText ? `计划 ${dueText}` : "等待上传排期";
     }
     if (strategy === "local") {
+      if (job.payload?.commit_mode !== "auto") {
+        return dueText ? `${dueText} 填好后提醒你点发布` : "到点填好后提醒你点发布";
+      }
       return dueText ? `${dueText} 自动发布` : "等待到点发布";
     }
     return dueText ? `计划 ${dueText}` : "等待定时发布";
@@ -468,7 +509,7 @@ export interface BatchSummary {
   platforms: string[];
   platformStates: Record<string, PlatformAggregateState>;
   activeJob: PublishJob | null;
-  primaryCta: "去验证" | "去确认" | "重新登录" | "重选文件" | "处理失败" | null;
+  primaryCta: "去发布" | "去验证" | "去确认" | "重新登录" | "重选文件" | "处理失败" | null;
   isDry: boolean;
   isActive: boolean;
   isAttention: boolean;
@@ -627,7 +668,7 @@ export function summarizeBatch(
   let primaryCta: BatchSummary["primaryCta"] = null;
   if (!isDry) {
     if (waitingHuman > 0) {
-      primaryCta = "去验证";
+      primaryCta = jobs.some((j) => waitingKind(j) === "check") ? "去验证" : "去发布";
     } else if (unknown > 0) {
       primaryCta = "去确认";
     } else if (failed > 0) {
@@ -710,7 +751,9 @@ export function describeAttention(batch: Pick<PublishBatch, "jobs">): string {
   const jobs = batch.jobs.filter(isJobAttention);
   const need = (job: PublishJob) =>
     job.status === "waiting_human"
-      ? "要验证"
+      ? waitingKind(job) === "check"
+        ? "要验证"
+        : "等你点发布"
       : job.status === "failed"
         ? job.error_code === "auth_required"
           ? "要重新登录"

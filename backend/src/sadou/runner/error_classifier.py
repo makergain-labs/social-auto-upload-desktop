@@ -41,6 +41,7 @@ from sadou.browser import (
 from sadou.config import configure_utf8_stdio
 from sadou.logging_store import parse_upstream_log_line, redact_secrets, strip_ansi
 from sadou.platforms import list_platform_specs
+from sadou.risk_signals import detect_risk_signal
 from sadou.protocol import (
     RunnerEvent,
     RunnerRequest,
@@ -191,10 +192,7 @@ def _classify_upstream_error(lines: list[str], exit_code: int) -> tuple[str, str
     )
     if any(k in tail_lower for k in user_input_markers) or any(k in lower for k in user_input_markers):
         return "user_input", tail_msg
-    if any(
-        k in lower
-        for k in ("captcha", "滑块", "验证码", "风控", "频率", "restricted", "challenge")
-    ):
+    if detect_risk_signal(lower) is not None:
         return "platform_risk", tail_msg
     if any(
         k in lower

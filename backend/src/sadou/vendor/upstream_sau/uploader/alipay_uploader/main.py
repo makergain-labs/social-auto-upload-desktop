@@ -597,16 +597,18 @@ class AlipayVideo(BaseVideoUploader):
             return False
 
         await _collect_click_diag("点击前")
-        from utils.sau_events import emit_sau_event
-        emit_sau_event("commit_point", message="即将点击支付宝生活号确认发布按钮")
-        await publish_btn.click()
+        from utils.manual_publish import commit_click, confirm_seconds, is_manual_publish
+        await commit_click(page, publish_btn, message="即将点击支付宝生活号确认发布按钮")
         await page.wait_for_timeout(600)
         await _collect_click_diag("首次点击后")
+        # 手动发布时，后续的弹窗和重试都交给用户，软件只看结果
+        manual = is_manual_publish()
         # 首次点击后可能立即弹出优化项拦截弹窗，先放行一次
-        await _dismiss_quality_modal()
+        if not manual:
+            await _dismiss_quality_modal()
 
         start = time.monotonic()
-        timeout = 90
+        timeout = confirm_seconds(90)
         success_toast = page.locator('.antd5-message-notice-content:has-text("发布成功"), .antd5-message-notice-content:has-text("提交成功"), .antd5-message-notice-content:has-text("提交审核"), .antd5-message-notice-content:has-text("审核中")').first
         fail_toast = page.locator('.antd5-message-notice-content:has-text("发布失败"), .antd5-message-notice-content:has-text("提交失败"), .antd5-message-notice-content:has-text("请稍后重试")').first
 
@@ -620,7 +622,8 @@ class AlipayVideo(BaseVideoUploader):
                     return
 
                 # 优化项弹窗可能延迟出现，随时拦截提交，随见随点「继续发布」放行
-                await _dismiss_quality_modal()
+                if not manual:
+                    await _dismiss_quality_modal()
 
                 # 核心判据：同时检查 req_events（已发出但尚在等待响应）与 net_events（已收到响应），
                 # 一旦任意提交/验证码请求已发出，绝不再重复点击发布按钮。
@@ -636,7 +639,7 @@ class AlipayVideo(BaseVideoUploader):
                         ("querylooptask" in u.lower() and '"done":true' in (b or "").lower())
                         for _, u, _, b in net_events
                     )
-                    if saw_aigc_done and not retried_after_aigc and not saw_publish_req and not saw_publish_submit:
+                    if not manual and saw_aigc_done and not retried_after_aigc and not saw_publish_req and not saw_publish_submit:
                         if await publish_btn.count() and not await publish_btn.is_disabled():
                             await publish_btn.click()
                             retried_after_aigc = True
@@ -646,7 +649,7 @@ class AlipayVideo(BaseVideoUploader):
                 except Exception:
                     pass
 
-                if not any_submit_dispatched and submit_click_retries < 3 and (time.monotonic() - last_click_ts) >= 8:
+                if not manual and not any_submit_dispatched and submit_click_retries < 3 and (time.monotonic() - last_click_ts) >= 8:
                     try:
                         if await publish_btn.count() and not await publish_btn.is_disabled():
                             await publish_btn.click()
@@ -666,6 +669,10 @@ class AlipayVideo(BaseVideoUploader):
                     pass
                 try:
                     if await fail_toast.count() and await fail_toast.is_visible():
+                        if manual:
+                            # 用户还在窗口里，可以照提示改完再点一次
+                            await page.wait_for_timeout(1000)
+                            continue
                         raise RuntimeError("发布失败（页面返回失败提示）")
                 except RuntimeError:
                     raise

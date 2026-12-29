@@ -15,6 +15,7 @@ from patchright.async_api import Playwright, async_playwright
 
 from conf import LOCAL_CHROME_PATH, YT_PROXY
 from utils.log import tiktok_logger
+from utils.manual_publish import commit_click, confirm_seconds, is_manual_publish
 from utils.sau_events import emit_sau_event
 
 TIKTOK_LOGIN_URL = "https://www.tiktok.com/login?lang=en"
@@ -1644,7 +1645,11 @@ class TikTokStudioUploader:
                 except Exception:
                     pass
 
-            modal, confirm_btn, confirm_sel = await self._find_confirm_modal(page)
+            if is_manual_publish():
+                # 手动发布时，二次确认弹窗也由用户自己点。
+                modal, confirm_btn, confirm_sel = None, None, None
+            else:
+                modal, confirm_btn, confirm_sel = await self._find_confirm_modal(page)
             if modal is not None and confirm_btn is not None:
                 if isinstance(self.publish_date, datetime):
                     raise RuntimeError(
@@ -1794,10 +1799,9 @@ class TikTokStudioUploader:
                     result_file=self.result_file,
                 )
 
-            emit_sau_event("commit_point", message="即将点击 TikTok 发布按钮")
-            await post_btn.click()
+            await commit_click(page, post_btn, message="即将点击 TikTok 发布按钮")
 
-            await self._await_publish_confirmation(page, post_btn, timeout_seconds=30.0)
+            await self._await_publish_confirmation(page, post_btn, timeout_seconds=confirm_seconds(30.0))
 
             work_id, work_url = await self._extract_latest_video()
             await _save_state_atomic(context, self.account_file)

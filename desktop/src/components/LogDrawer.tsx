@@ -148,7 +148,7 @@ export function LogDrawer({
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3 py-2 font-sans text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-100">
                     <span className="flex items-center gap-1.5">
                       <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                      遇到平台发布异常？上报此问题帮助我们更快修复。
+                      匿名上报这个问题，帮我们更快修好。不含账号和稿件内容。
                     </span>
                     <Button
                       size="sm"
@@ -156,7 +156,7 @@ export function LogDrawer({
                       onClick={async () => {
                         setReporting(true);
                         try {
-                          const res = await sauApi.reportJobTelemetry(job.id, true);
+                          const res = await sauApi.reportJobTelemetry(job.id, false);
                           onTelemetryStateChange?.(res.state);
                           setReportMsg("已上报本次异常，感谢反馈！");
                         } catch (err) {
@@ -167,7 +167,7 @@ export function LogDrawer({
                       }}
                     >
                       {reporting && <Loader2 className="h-3 w-3 animate-spin" />}
-                      开启共建并上报此异常
+                      只上报这一次
                     </Button>
                   </div>
                 )}

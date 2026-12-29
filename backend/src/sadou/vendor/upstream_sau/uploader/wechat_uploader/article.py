@@ -268,38 +268,19 @@ class WechatArticle:
                 await expect(publish).to_be_enabled(timeout=30000)
                 result["status"] = "submission_unknown"
                 result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+                from utils.manual_publish import wait_for_user_publish
                 from utils.sau_events import emit_sau_event
-                emit_sau_event("commit_point", message="即将点击公众号发表按钮")
-                await publish.click()
 
-                # 创作来源声明：按用户选择处理，不擅自替作者声明原创。
-                try:
-                    declare = page.get_by_role("button", name=re.compile("声明|原创|不声明|无需声明"))
-                    if await declare.count() and await declare.first.is_visible(timeout=5000):
-                        if self.originality == "original":
-                            await page.get_by_role("button", name=re.compile("声明原创")).first.click()
-                        else:
-                            await page.get_by_role("button", name=re.compile("无需声明|不声明")).first.click()
-                except Exception:
-                    pass
-
-                # 发表方式弹窗：群发通知开关按 --broadcast 决定。
-                try:
-                    if await page.get_by_text("发表方式", exact=False).count():
-                        if self.broadcast:
-                            toggle = page.locator('.weui-desktop-switch, [role="switch"]').first
-                            if await toggle.count() and "on" not in (await toggle.get_attribute("class") or ""):
-                                await toggle.click()
-                        await page.get_by_role("button", name="发表", exact=True).last.click()
-                        # 已开启群发通知的二次确认。
-                        continue_btn = page.get_by_role("button", name=re.compile("继续发表"))
-                        if await continue_btn.count() and await continue_btn.last.is_visible(timeout=5000):
-                            await continue_btn.last.click()
-                except Exception:
-                    pass
+                # 微信公众平台禁止用工具代替人工点击群发，所以这里永远由用户自己点“发表”，
+                # 原创声明、群发通知和最后的确认也都由用户在窗口里选。没有自动点击的开关。
+                await wait_for_user_publish(
+                    page,
+                    publish,
+                    message="公众号文章填好了。请在打开的窗口里看一遍，再点「发表」",
+                )
 
                 submitted = True
-                # 轮询最多 15 秒等待异步管理员扫码提示或明确发布成功信号；
+                # 最多等 10 分钟：用户还要在弹窗里选择并确认，之后才会出现管理员扫码或成功信号；
                 # 若未观测到明确受理证据，保持 submission_unknown 避免误报成功。
                 admin_qr_timed_out = False
                 confirmed = False
@@ -314,8 +295,8 @@ class WechatArticle:
                         and any(tok in u for tok in _SUCCESS_URL_TOKENS)
                     )
 
-                poll_deadline = asyncio.get_running_loop().time() + 15.0
-                while asyncio.get_running_loop().time() < poll_deadline:
+                poll_deadline = asyncio.get_running_loop().time() + 600.0
+                while asyncio.get_running_loop().time() < poll_deadline and not page.is_closed():
                     if _url_is_confirmed(page.url or ""):
                         confirmed = True
                         break

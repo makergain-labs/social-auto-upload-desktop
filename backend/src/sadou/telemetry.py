@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from sadou import __version__
 from sadou.logging_store import redact_text
+from sadou.risk_signals import clean_risk_signal
 
 if TYPE_CHECKING:
     from sadou.events import EventBus
@@ -137,6 +138,8 @@ def build_publish_telemetry_payload(
     duration_ms: int = 0,
     app_version: str = __version__,
     os_arch: str | None = None,
+    publish_mode: str | None = None,
+    risk_signal: str | None = None,
 ) -> dict[str, Any]:
     """Build a strict-whitelist anonymous publish outcome payload."""
     clean_ct = content_type if content_type in _VALID_CONTENT_TYPES else "video"
@@ -153,6 +156,32 @@ def build_publish_telemetry_payload(
         "error_code": clean_err,
         "stage": str(stage or "receipt").strip()[:32],
         "duration_ms": clean_dur,
+        "publish_mode": publish_mode if publish_mode in ("manual", "auto") else None,
+        "risk_signal": clean_risk_signal(risk_signal),
+    }
+
+
+def build_risk_telemetry_payload(
+    *,
+    platform: str,
+    content_type: str,
+    publish_mode: str,
+    risk_signal: str,
+    app_version: str = __version__,
+    os_arch: str | None = None,
+) -> dict[str, Any] | None:
+    """只含平台、内容类型、发布方式和固定名单里的信号；信号不在名单里就不生成。"""
+    signal = clean_risk_signal(risk_signal)
+    if signal is None:
+        return None
+    return {
+        "schema_version": 1,
+        "app_version": str(app_version).lstrip("vV")[:32] or "unknown",
+        "os_arch": os_arch or detect_os_arch(),
+        "platform": str(platform).strip().lower(),
+        "content_type": content_type if content_type in _VALID_CONTENT_TYPES else "video",
+        "publish_mode": publish_mode if publish_mode in ("manual", "auto") else "manual",
+        "risk_signal": signal,
     }
 
 
@@ -493,6 +522,15 @@ class TelemetryManager:
             logger.debug("Optional anonymous publish telemetry failed silently", exc_info=True)
             return False
 
+    async def _send_risk_event(self, payload: dict[str, Any]) -> bool:
+        # 状态服务还没更新到支持这个地址时会返回 404，这里安静地放弃
+        url = f"{self.effective_endpoint()}/api/v1/events/risk"
+        try:
+            return bool(await asyncio.to_thread(self._http_post, url, payload, HTTP_POST_TIMEOUT_SECONDS))
+        except Exception as exc:
+            self._last_error = str(exc)[:200]
+            return False
+
     async def _send_crash_event(self, payload: dict[str, Any]) -> bool:
         url = f"{self.effective_endpoint()}/api/v1/events/crash"
         try:
@@ -524,12 +562,18 @@ class TelemetryManager:
         stage: str = "receipt",
         duration_ms: int = 0,
         dry_run: bool = False,
+        publish_mode: str | None = None,
+        risk_signal: str | None = None,
+        once: bool = False,
     ) -> dict[str, Any] | None:
-        """Schedule an anonymous publish outcome upload ONLY when user explicitly opted in."""
+        """Schedule an anonymous publish outcome upload ONLY when user explicitly opted in.
+
+        ``once`` 表示用户刚刚亲手选了“只报这一次”，不改变设置里的开关。
+        """
         if dry_run or outcome not in _VALID_OUTCOMES:
             return None
         settings = self.service.get_telemetry_settings()
-        if not settings.get("share_anonymous_telemetry"):
+        if not once and not settings.get("share_anonymous_telemetry"):
             return None
         if not self._consume_budget(self._publish_timestamps, MAX_PUBLISH_REPORTS_PER_HOUR):
             logger.debug("Client hourly publish telemetry budget exhausted; skipping upload")
@@ -542,8 +586,37 @@ class TelemetryManager:
             stage=stage,
             duration_ms=duration_ms,
             app_version=_effective_app_version(),
+            publish_mode=publish_mode,
+            risk_signal=risk_signal,
         )
         self._track_task(self._send_publish_event(payload))
+        return payload
+
+    def report_risk_signal(
+        self,
+        *,
+        platform: str,
+        content_type: str,
+        publish_mode: str,
+        risk_signal: str,
+        once: bool = False,
+    ) -> dict[str, Any] | None:
+        """上报用户在发布之后发现的情况（没有播放量、被删除等）。只发固定名单里的选项。"""
+        settings = self.service.get_telemetry_settings()
+        if not once and not settings.get("share_anonymous_telemetry"):
+            return None
+        payload = build_risk_telemetry_payload(
+            platform=platform,
+            content_type=content_type,
+            publish_mode=publish_mode,
+            risk_signal=risk_signal,
+            app_version=_effective_app_version(),
+        )
+        if payload is None:
+            return None
+        if not self._consume_budget(self._publish_timestamps, MAX_PUBLISH_REPORTS_PER_HOUR):
+            return None
+        self._track_task(self._send_risk_event(payload))
         return payload
 
     def report_crash(
@@ -553,10 +626,11 @@ class TelemetryManager:
         summary: str,
         platform: str | None = None,
         error_code: str | None = None,
+        once: bool = False,
     ) -> dict[str, Any] | None:
         """Schedule a redacted, deduplicated crash upload ONLY when user explicitly opted in."""
         settings = self.service.get_telemetry_settings()
-        if not settings.get("share_anonymous_telemetry"):
+        if not once and not settings.get("share_anonymous_telemetry"):
             return None
         payload = build_crash_telemetry_payload(
             source=source,

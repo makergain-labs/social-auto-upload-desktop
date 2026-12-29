@@ -591,6 +591,11 @@ export interface OpenApiRetryFailedBatchResponse {
   skipped: Array<OpenApiSkippedJobResponse>;
 }
 
+export interface OpenApiRiskFeedbackRequest {
+  share?: "always" | "once" | "never";
+  signal: "no_views" | "removed" | "warned" | "account_limited";
+}
+
 export interface OpenApiSkippedJobResponse {
   job_id: string;
   reason: string;
@@ -862,8 +867,10 @@ export const API_ROUTES = [
   { method: "GET", path: "/api/v1/events" },
   { method: "GET", path: "/api/v1/jobs" },
   { method: "POST", path: "/api/v1/jobs/dismiss-attention" },
+  { method: "POST", path: "/api/v1/jobs/waiting/focus-next" },
   { method: "GET", path: "/api/v1/jobs/{job_id}" },
   { method: "POST", path: "/api/v1/jobs/{job_id}/cancel" },
+  { method: "POST", path: "/api/v1/jobs/{job_id}/confirm-publish" },
   { method: "POST", path: "/api/v1/jobs/{job_id}/delete-work" },
   { method: "POST", path: "/api/v1/jobs/{job_id}/diagnostic-bundle" },
   { method: "POST", path: "/api/v1/jobs/{job_id}/dismiss-attention" },
@@ -871,6 +878,7 @@ export const API_ROUTES = [
   { method: "POST", path: "/api/v1/jobs/{job_id}/evidence" },
   { method: "GET", path: "/api/v1/jobs/{job_id}/failure-snapshots" },
   { method: "GET", path: "/api/v1/jobs/{job_id}/failure-snapshots/{filename}" },
+  { method: "POST", path: "/api/v1/jobs/{job_id}/focus-window" },
   { method: "GET", path: "/api/v1/jobs/{job_id}/logs" },
   { method: "POST", path: "/api/v1/jobs/{job_id}/mark-draft-published" },
   { method: "POST", path: "/api/v1/jobs/{job_id}/pause" },
@@ -880,6 +888,7 @@ export const API_ROUTES = [
   { method: "POST", path: "/api/v1/jobs/{job_id}/restore-attention" },
   { method: "POST", path: "/api/v1/jobs/{job_id}/resume" },
   { method: "POST", path: "/api/v1/jobs/{job_id}/retry" },
+  { method: "POST", path: "/api/v1/jobs/{job_id}/risk-feedback" },
   { method: "POST", path: "/api/v1/jobs/{job_id}/verify" },
   { method: "DELETE", path: "/api/v1/kv/{key}" },
   { method: "GET", path: "/api/v1/kv/{key}" },

@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
+import os
 import random
 import re
+import tempfile
 import time
 import traceback
 from collections.abc import Callable
@@ -27,12 +30,14 @@ from sadou.policies import (
     validate_publish_payload,
 )
 from sadou.protocol import RunnerEvent, RunnerRequest
+from sadou.risk_signals import PAUSE_SIGNALS, detect_risk_signal
 from sadou.sau_runner import has_syncable_local_cookies, is_account_mismatch_error
 from sadou.service import ControlPlaneService
 from sadou.services.common import (
     _is_job_dry_run,
     effective_publish_mode,
     find_missing_batch_media,
+    resolve_commit_mode,
     resolve_job_scheduled_at,
 )
 from sadou.state_machine import ErrorCode, InvalidTransitionError, JobStatus, NotFoundError
@@ -40,6 +45,12 @@ from sadou.state_machine import ErrorCode, InvalidTransitionError, JobStatus, No
 logger = logging.getLogger("sadou.scheduler")
 _VALID_ERROR_CODES = {code.value for code in ErrorCode}
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+# 内容已经填好，只等用户点发布
+CONFIRM_REASONS = frozenset({"confirm_publish", "confirm_publish_app"})
+# 平台弹出验证，用户在窗口里处理完会自动继续
+_CHECK_REASON_SIGNALS = {"sms_code": "sms_code", "security_check": "captcha"}
+_WAITING_TITLES = {"sms_code": "要输入短信验证码"}
 
 _SAFE_PRE_COMMIT_RETRY_PHASES: frozenset[str] = frozenset(
     {
@@ -123,6 +134,7 @@ class JobScheduler:
         check_media_exists: bool = False,
         media_check_interval_seconds: float = 30.0,
         max_concurrency: int = 2,
+        max_waiting_windows: int = 6,
         poll_interval: float = 0.25,
         lease_seconds: int = 300,
         missed_schedule_grace_seconds: int = 900,
@@ -143,6 +155,7 @@ class JobScheduler:
         self.check_media_exists = bool(check_media_exists)
         self.media_check_interval_seconds = max(1.0, float(media_check_interval_seconds))
         self.max_concurrency = max(1, max_concurrency)
+        self.max_waiting_windows = max(1, max_waiting_windows)
         self.poll_interval = poll_interval
         self.lease_seconds = lease_seconds
         self.missed_schedule_grace_seconds = max(0, missed_schedule_grace_seconds)
@@ -159,7 +172,13 @@ class JobScheduler:
         self._loop_task: asyncio.Task[None] | None = None
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, asyncio.Event] = {}
-        self._active_platforms: set[str] = set()
+        # 平台 -> 正在操作它的任务。等用户点发布的任务会让出位置，下一个账号才能接着填。
+        self._active_platforms: dict[str, str] = {}
+        # 已经填好、等用户点发布的任务，按填好的先后排列
+        self._awaiting_user: dict[str, str] = {}
+        self._control_files: dict[str, Path] = {}
+        self._filled_notified: set[str] = set()
+        self._review_started = False
         self._last_prune_at: datetime = self._now()
         self._last_media_check_at: datetime | None = None
 
@@ -218,6 +237,103 @@ class JobScheduler:
             return True
         return False
 
+    def _busy_count(self) -> int:
+        """正在上传和填写的任务数；等用户点发布的窗口不占名额。"""
+        return sum(1 for jid in self._active_tasks if jid not in self._awaiting_user)
+
+    def _write_control(self, job_id: str, **fields: Any) -> bool:
+        path = self._control_files.get(job_id)
+        if path is None:
+            return False
+        try:
+            data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, ValueError):
+            data = {}
+        data.update(fields)
+        tmp = path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError:
+            logger.exception("Failed to write control file for job %s", job_id)
+            return False
+        return True
+
+    def focus_window(self, job_id: str) -> bool:
+        """请求把这条投稿的浏览器窗口放到最前面。"""
+        if job_id not in self._active_tasks:
+            return False
+        self._review_started = True
+        return self._write_control(job_id, focus=time.time_ns())
+
+    def waiting_job_ids(self) -> list[str]:
+        return list(self._awaiting_user)
+
+    def focus_next_waiting(self) -> str | None:
+        """把最先填好的窗口放到最前面，返回对应的任务。"""
+        for job_id, reason in list(self._awaiting_user.items()):
+            if reason == "confirm_publish" and self.focus_window(job_id):
+                return job_id
+        return None
+
+    def confirm_publish(self, job_id: str) -> bool:
+        """没有网页的平台（官方接口）：用户在撒豆里点了“确认发布”。"""
+        if self._awaiting_user.get(job_id) != "confirm_publish_app":
+            return False
+        return self._write_control(job_id, confirm=True)
+
+    def _mark_awaiting_user(self, job_id: str, platform: str, reason: str) -> None:
+        self._awaiting_user[job_id] = reason
+        if self._active_platforms.get(platform) == job_id:
+            self._active_platforms.pop(platform, None)
+        self.notify()
+
+    def _clear_awaiting_user(self, job_id: str, *, clicked: bool) -> None:
+        if self._awaiting_user.pop(job_id, None) is None:
+            return
+        self._filled_notified.discard(job_id)
+        if clicked and self._review_started:
+            # 点完一个，下一个窗口自动到前面
+            self.focus_next_waiting()
+        if not self._awaiting_user:
+            self._review_started = False
+
+    def _maybe_notify_filled(self) -> None:
+        """能填的都填好之后，只提醒一次。"""
+        if not self._awaiting_user or self._busy_count() > 0:
+            return
+        fresh = [jid for jid in self._awaiting_user if jid not in self._filled_notified]
+        if not fresh:
+            return
+        self._filled_notified.update(fresh)
+        jobs = []
+        for jid in self._awaiting_user:
+            try:
+                jobs.append(self.service.get_job(jid))
+            except NotFoundError:
+                continue
+        if not jobs:
+            return
+        self.event_bus.publish(
+            "publish_ready",
+            {"job_ids": [j["id"] for j in jobs], "batch_ids": sorted({j["batch_id"] for j in jobs})},
+        )
+        if self.notifier is None:
+            return
+        count = len(jobs)
+        self.notifier.notify(
+            "waiting_human",
+            title="填好了，等你点发布" if count == 1 else f"{count} 个账号都填好了",
+            tag="ready",
+            subtitle=get_platform_policy(jobs[0]["platform"]).label if count == 1 else "",
+            message=(
+                "看一遍内容，没问题就点发布。"
+                if count == 1
+                else "从第一个开始，看一遍再点发布。点完一个，下一个窗口会自动到前面。"
+            ),
+            extra={"job_id": jobs[0]["id"], "batch_id": jobs[0]["batch_id"], "ready": count},
+        )
+
     def active_job_ids(self) -> list[str]:
         return list(self._active_tasks.keys())
 
@@ -255,6 +371,7 @@ class JobScheduler:
                 self._maybe_prune_logs()
                 self._maybe_check_queued_media()
                 self._dispatch_due_jobs()
+                self._maybe_notify_filled()
             except Exception as exc:
                 logger.exception("Scheduler loop error: %s", exc)
                 self._log_system_event(
@@ -379,6 +496,16 @@ class JobScheduler:
                 flagged += 1
         return flagged
 
+    def _resume_after_check(self, job_id: str) -> None:
+        """用户处理完验证后，引擎会继续报进度，这时把任务切回“发布中”。"""
+        try:
+            job = self.service.get_job(job_id)
+            waiting = (job.get("payload") or {}).get("waiting") or {}
+            if job["status"] == JobStatus.WAITING_HUMAN.value and waiting.get("reason") in _CHECK_REASON_SIGNALS:
+                self.event_bus.publish("job_updated", self.service.resume_from_waiting_human(job_id))
+        except (InvalidTransitionError, NotFoundError):
+            pass
+
     def _maybe_notify_batch_complete(self, batch_id: str) -> None:
         if self.notifier is None:
             return
@@ -477,8 +604,10 @@ class JobScheduler:
             pass
 
     def _dispatch_due_jobs(self) -> None:
-        if len(self._active_tasks) >= self.max_concurrency:
+        if self._busy_count() >= self.max_concurrency:
             return
+        if len(self._awaiting_user) >= self.max_waiting_windows:
+            return  # 开着的窗口够多了，等用户点掉一些再继续填
         now = self._now()
         queued_jobs = self.service.list_jobs(status=JobStatus.QUEUED)
         batches_cache: dict[str, dict[str, Any]] = {}
@@ -617,7 +746,7 @@ class JobScheduler:
                 )
                 continue
 
-            if len(self._active_tasks) >= self.max_concurrency:
+            if self._busy_count() >= self.max_concurrency:
                 continue
             # Strictly serialize active jobs targeting the same platform.
             if platform in self._active_platforms:
@@ -645,7 +774,7 @@ class JobScheduler:
                     continue
 
             cancel_event = asyncio.Event()
-            self._active_platforms.add(platform)
+            self._active_platforms[platform] = job_id
             self._cancel_events[job_id] = cancel_event
             task = asyncio.create_task(
                 self._execute_job(
@@ -669,7 +798,15 @@ class JobScheduler:
     def _cleanup_task(self, job_id: str, platform: str) -> None:
         self._active_tasks.pop(job_id, None)
         self._cancel_events.pop(job_id, None)
-        self._active_platforms.discard(platform)
+        if self._active_platforms.get(platform) == job_id:
+            self._active_platforms.pop(platform, None)
+        self._clear_awaiting_user(job_id, clicked=False)
+        control = self._control_files.pop(job_id, None)
+        if control is not None:
+            try:
+                control.unlink(missing_ok=True)
+            except OSError:
+                pass
         self.notify()
         if self._on_job_settled is not None:
             try:
@@ -893,6 +1030,16 @@ class JobScheduler:
                 except OSError:
                     persistent_result_path = None
             chrome_exe = preferred_browser.executable_path if preferred_browser else None
+            commit_mode = resolve_commit_mode(platform, payload)
+            if not is_dry_run:
+                fd, control_name = tempfile.mkstemp(prefix="sadou_control_", suffix=".json")
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write("{}")
+                self._control_files[job_id] = Path(control_name)
+            # 投稿窗口默认看得见：用户能随时看到软件在做什么，验证码也能直接处理。
+            hidden_window = is_dry_run or (
+                commit_mode == "auto" and os.environ.get("SAU_HIDE_PUBLISH_WINDOW", "").strip() == "1"
+            )
             request = RunnerRequest(
                 action=action,  # type: ignore[arg-type]
                 job_id=job_id,
@@ -931,6 +1078,10 @@ class JobScheduler:
                 save_draft=bool(payload.get("save_draft", False)),
                 publish_mode=effective_mode,  # type: ignore[arg-type]
                 schedule_strategy=effective_strategy,
+                commit_mode=commit_mode,  # type: ignore[arg-type]
+                control_path=str(self._control_files[job_id]) if job_id in self._control_files else None,
+                human_input=not is_dry_run,
+                headless=hidden_window,
                 scheduled_at=effective_scheduled_at,
                 dry_run=bool(payload.get("dry_run", False)),
                 expected_platform_uid=account.get("platform_uid"),
@@ -1015,6 +1166,24 @@ class JobScheduler:
         last_phase = "starting"
         recovery_attempted = False
         transient_retries_used = 0
+        risk_signal: str | None = None
+
+        def _note_risk(text: str | None = None, *, signal: str | None = None) -> None:
+            """记下风控信号；太频繁或账号受限时，先停下这个账号后面排队的投稿。"""
+            nonlocal risk_signal
+            found = signal or detect_risk_signal(text)
+            if found is None or request.dry_run:
+                return
+            risk_signal = found
+            try:
+                self.event_bus.publish("job_updated", self.service.record_risk_signal(job_id, found))
+                if found in PAUSE_SIGNALS:
+                    for paused in self.service.pause_account_queue(
+                        account_id, reason="平台提示操作太频繁或账号受限，先停下这个账号后面的投稿"
+                    ):
+                        self.event_bus.publish("job_updated", paused)
+            except (InvalidTransitionError, NotFoundError):
+                pass
 
         def _report_telemetry_outcome(
             outcome: str,
@@ -1035,6 +1204,8 @@ class JobScheduler:
                     stage=stage or last_phase,
                     duration_ms=duration_ms,
                     dry_run=request.dry_run,
+                    publish_mode=request.commit_mode,
+                    risk_signal=risk_signal,
                 )
                 if crash_summary:
                     self.telemetry.report_crash(
@@ -1065,6 +1236,7 @@ class JobScheduler:
             elif event.event == "progress":
                 if event.phase:
                     last_phase = str(event.phase)[:32]
+                self._resume_after_check(job_id)
                 pct = event.percent if event.percent is not None else 0
                 prog_msg = event.message or event.phase or "running"
                 self.service.append_job_log(
@@ -1083,17 +1255,25 @@ class JobScheduler:
                 )
             elif event.event == "waiting_human":
                 last_phase = "waiting_human"
+                reason = event.reason or "manual_action"
                 try:
+                    if self.service.get_job(job_id)["status"] == JobStatus.WAITING_HUMAN.value:
+                        self.service.resume_from_waiting_human(job_id)
                     updated = self.service.enter_waiting_human(
                         job_id,
-                        event.reason or "manual_action",
+                        reason,
                         event.message or "请在浏览器窗口完成人工操作",
                     )
                     self.event_bus.publish("job_updated", updated)
-                    if self.notifier is not None:
+                    if reason in _CHECK_REASON_SIGNALS:
+                        _note_risk(signal=_CHECK_REASON_SIGNALS[reason])
+                    if reason in CONFIRM_REASONS:
+                        # 不逐条打扰：能填的都填好之后统一提醒一次
+                        self._mark_awaiting_user(job_id, platform, reason)
+                    elif self.notifier is not None:
                         self.notifier.notify(
                             "waiting_human",
-                            title="平台要你验证一下",
+                            title=_WAITING_TITLES.get(reason, "平台要你验证一下"),
                             tag=f"h{job_id[-14:]}",
                             subtitle=platform,
                             message=event.message or "请在打开的浏览器完成扫码或验证",
@@ -1104,6 +1284,8 @@ class JobScheduler:
             elif event.event == "commit_point":
                 last_phase = "commit_point"
                 try:
+                    if self.service.get_job(job_id)["status"] == JobStatus.WAITING_HUMAN.value:
+                        self.service.resume_from_waiting_human(job_id)
                     updated = self.service.mark_commit_point(
                         job_id,
                         event.message or "即将点击发布按钮",
@@ -1111,6 +1293,7 @@ class JobScheduler:
                     self.event_bus.publish("job_updated", updated)
                 except (InvalidTransitionError, NotFoundError):
                     pass
+                self._clear_awaiting_user(job_id, clicked=True)
             elif event.event == "receipt":
                 pending_receipt = event
                 self.service.append_job_log(
@@ -1121,6 +1304,8 @@ class JobScheduler:
             elif event.event == "error":
                 last_error_code = _coerce_error_code(event.code)
                 last_error_msg = event.message or "Runner reported error"
+                if last_error_code is not ErrorCode.USER_INPUT:
+                    _note_risk(last_error_msg)
                 self.service.append_job_log(
                     job_id,
                     "error",
