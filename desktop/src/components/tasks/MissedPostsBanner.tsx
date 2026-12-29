@@ -1,5 +1,8 @@
 import { useMemo, useState } from "react";
-import { CalendarClock } from "lucide-react";
+import {
+  CalendarClock,
+  Send,
+} from "lucide-react";
 import { PlatformIcon } from "@/components/PlatformIcon";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -102,6 +105,7 @@ export function MissedPostsBanner({ batches, onDone }: { batches: PublishBatch[]
                   返回
                 </Button>
                 <Button disabled={busy} onClick={() => void send("now")}>
+                  <Send className="h-4 w-4" />
                   确定，马上发
                 </Button>
               </div>
@@ -109,9 +113,11 @@ export function MissedPostsBanner({ batches, onDone }: { batches: PublishBatch[]
           ) : (
             <div className="flex justify-end gap-2">
               <Button variant="outline" disabled={busy} onClick={() => setAskNow(true)}>
+                <Send className="h-4 w-4" />
                 现在就发
               </Button>
               <Button disabled={busy} onClick={() => void send("later")}>
+                <CalendarClock className="h-4 w-4" />
                 {busy ? "正在改…" : "按新时间发"}
               </Button>
             </div>

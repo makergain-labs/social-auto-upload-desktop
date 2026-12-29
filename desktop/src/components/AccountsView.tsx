@@ -2296,6 +2296,7 @@ export function AccountsView({
                                 className="h-7 text-[11px]"
                                 onClick={() => openManageGroupMembers(group)}
                               >
+                                <UserPlus className="h-3 w-3" />
                                 现在添加
                               </Button>
                             </div>

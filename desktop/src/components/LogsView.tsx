@@ -11,8 +11,8 @@ import {
   Film,
   Headphones,
   Images,
-  RefreshCw,
   Search,
+  Send,
   SlidersHorizontal,
   Trash2,
   X,
@@ -1346,7 +1346,7 @@ export function LogsView({
                   disabled={actionBusy || selectionStats.retryableFailedJobs.length === 0}
                   onClick={() => void handleBulkRetryFailed()}
                 >
-                  <RefreshCw className="h-3.5 w-3.5" />
+                  <Send className="h-3.5 w-3.5" />
                   失败的都重新发 ({selectionStats.retryableFailedJobs.length})
                 </Button>
                 {selectionStats.dismissibleAttentionJobCount > 0 && (
@@ -2035,6 +2035,7 @@ export function LogsView({
             disabled={actionBusy}
             onClick={() => resolveTarget && void handleConfirmResult(resolveTarget, false)}
           >
+            <Send className="h-4 w-4" />
             确认没有，重新发
           </Button>
         </div>
@@ -2388,6 +2389,7 @@ export function LogsView({
                 }
               }}
             >
+              <Send className="h-4 w-4" />
               确认更换并重投
             </Button>
           </div>

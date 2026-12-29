@@ -1,4 +1,8 @@
-import { KeyRound, Loader2 } from "lucide-react";
+import {
+  KeyRound,
+  Loader2,
+  Trash2,
+} from "lucide-react";
 import { OfficialApiGuideBody, OfficialApiGuideTrigger } from "@/components/OfficialApiGuide";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -134,6 +138,7 @@ export function XOAuthCredentialsDialog({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           {status?.configured ? (
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onDelete}>
+              <Trash2 className="h-3.5 w-3.5" />
               清除凭证
             </Button>
           ) : (
@@ -333,6 +338,7 @@ export function YouTubeCredentialsDialog({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           {status?.configured ? (
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onDelete}>
+              <Trash2 className="h-3.5 w-3.5" />
               清除 API 凭据
             </Button>
           ) : (
@@ -490,6 +496,7 @@ export function ThreadsCredentialsDialog({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           {status?.configured ? (
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onDelete}>
+              <Trash2 className="h-3.5 w-3.5" />
               清除 API 凭据
             </Button>
           ) : (

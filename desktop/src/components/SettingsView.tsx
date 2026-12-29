@@ -3,9 +3,10 @@ import { TEXT_SIZES, THEME_CHOICES, type Appearance } from "@/lib/appearance";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  AlertTriangle,
   Activity,
+  AlertTriangle,
   Bell,
+  BellRing,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -17,7 +18,6 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Send,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -821,6 +821,7 @@ export function SettingsView({
                     disabled={browserBusy}
                     onClick={() => void handleSaveCustomBrowserPath(null)}
                   >
+                    <RotateCcw className="h-3.5 w-3.5" />
                     恢复自动检测
                   </Button>
                 )}
@@ -865,7 +866,7 @@ export function SettingsView({
                   );
                 }}
               >
-                <Send className="h-3.5 w-3.5" />
+                <BellRing className="h-3.5 w-3.5" />
                 测试提醒
               </Button>
             </CardHeader>
@@ -977,6 +978,7 @@ export function SettingsView({
                                     );
                                   }}
                                 >
+                                  <BellRing className="h-3 w-3" />
                                   测试
                                 </Button>
                                 <Switch
@@ -1481,6 +1483,7 @@ export function SettingsView({
                       disabled={updateBusy}
                       onClick={() => void handleCheckUpdates()}
                     >
+                      <RefreshCw className="h-3.5 w-3.5" />
                       重试
                     </Button>
                   </div>

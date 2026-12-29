@@ -11,6 +11,7 @@ import {
   Film,
   Headphones,
   Images,
+  PenLine,
   Plus,
   RefreshCw,
   Sparkles,
@@ -564,6 +565,7 @@ export function DashboardView({
                   </div>
                   {onOpenDraft && (
                     <Button variant="outline" size="sm" onClick={() => onOpenDraft(draft)}>
+                      <PenLine className="h-3.5 w-3.5" />
                       继续编辑
                     </Button>
                   )}

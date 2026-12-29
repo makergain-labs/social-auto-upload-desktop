@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  Ban,
   ArrowDown,
   ArrowUp,
   Bell,
@@ -18,7 +19,6 @@ import {
   Pause,
   Play,
   QrCode,
-  RefreshCw,
   Send,
   Sparkles,
   Trash2,
@@ -401,7 +401,7 @@ export function BatchDetailDrawer({
                       disabled={actionBusy}
                       onClick={() => onRetryFailedBatch(batch)}
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
+                      <Send className="h-3.5 w-3.5" />
                       失败的都重新发
                     </Button>
                   )}
@@ -640,7 +640,7 @@ export function BatchDetailDrawer({
                                           onRetryJob(job, { switch_to_immediate: true })
                                         }
                                       >
-                                        <RefreshCw className="h-3.5 w-3.5" />
+                                        <Send className="h-3.5 w-3.5" />
                                         改为立即发布并重投
                                       </Button>
                                     )}
@@ -654,7 +654,7 @@ export function BatchDetailDrawer({
                                         disabled={actionBusy}
                                         onClick={() => onRetryJob(job)}
                                       >
-                                        <RefreshCw className="h-3.5 w-3.5" />
+                                        <Send className="h-3.5 w-3.5" />
                                         重新发
                                       </Button>
                                     )}
@@ -702,6 +702,7 @@ export function BatchDetailDrawer({
                                         disabled={actionBusy}
                                         onClick={() => onConfirmPublished(job)}
                                       >
+                                        <Check className="h-3 w-3" />
                                         已经发出去了
                                       </Button>
                                       <Button
@@ -711,6 +712,7 @@ export function BatchDetailDrawer({
                                         disabled={actionBusy}
                                         onClick={() => onConfirmNotPublished(job)}
                                       >
+                                        <Send className="h-3 w-3" />
                                         没有，重新发
                                       </Button>
                                     </>
@@ -749,6 +751,7 @@ export function BatchDetailDrawer({
                                         disabled={actionBusy}
                                         onClick={() => onCancelJob(job)}
                                       >
+                                        <Ban className="h-3 w-3" />
                                         取消
                                       </Button>
                                     )}
@@ -818,6 +821,7 @@ export function BatchDetailDrawer({
                                             disabled={actionBusy}
                                             onClick={() => onOpenMarkDraft(job)}
                                           >
+                                            <Check className="h-3 w-3" />
                                             我已发布
                                           </Button>
                                         </>

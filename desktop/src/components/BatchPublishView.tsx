@@ -10,17 +10,20 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
+  FileVideo,
   Film,
   FolderOpen,
   ImagePlus,
   Layers,
   Loader2,
+  PenLine,
+  Save,
   Send,
   SlidersHorizontal,
   Tag,
-  Users,
   Trash2,
   UploadCloud,
+  Users,
   X,
 } from "lucide-react";
 import { AccountIdentity, PlatformIcon, getGroupColor } from "@/components/PlatformIcon";
@@ -1933,7 +1936,7 @@ export function BatchPublishView({
                   )
                 }
               >
-                <UploadCloud className="h-3.5 w-3.5" />
+                <FileVideo className="h-3.5 w-3.5" />
                 选择多个文件
               </Button>
             </>
@@ -2100,6 +2103,7 @@ export function BatchPublishView({
             </span>
           </div>
           <Button type="button" size="sm" variant="outline" onClick={handleResolveScheduleConflicts}>
+            <CalendarClock className="h-3.5 w-3.5" />
             一键错峰重排（+30 分钟）
           </Button>
         </div>
@@ -2135,7 +2139,7 @@ export function BatchPublishView({
                     )
                   }
                 >
-                  <UploadCloud className="h-3.5 w-3.5" />
+                  <FileVideo className="h-3.5 w-3.5" />
                   选择多个文件
                 </Button>
                 <Button
@@ -2452,6 +2456,7 @@ export function BatchPublishView({
                           );
                         }}
                       >
+                        <FileVideo className="h-3.5 w-3.5" />
                         重定位视频
                       </Button>
                     )}
@@ -3092,6 +3097,7 @@ export function BatchPublishView({
                 disabled={selectedRows.length === 0}
                 onClick={() => void handleSaveRemainingAsDrafts()}
               >
+                <Save className="h-3.5 w-3.5" />
                 存为本地草稿
               </Button>
               <Button
@@ -3112,7 +3118,7 @@ export function BatchPublishView({
                   setShowConfirmDialog(true);
                 }}
               >
-                <Send className="h-3.5 w-3.5" />
+                {needsAccountsFirst ? <Users className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
                 {readyRows.length === 0
                   ? needsAccountsFirst
                     ? "先选账号"
@@ -3365,6 +3371,7 @@ export function BatchPublishView({
                 setShowBulkCopyModal(true);
               }}
             >
+              <PenLine className="h-3.5 w-3.5" />
               批量改文案
             </Button>
           </div>
@@ -3380,6 +3387,7 @@ export function BatchPublishView({
                   void handleGenerateBulkCovers();
                 }}
               >
+                <Film className="h-3.5 w-3.5" />
                 从视频里截
               </Button>
               <Button
@@ -3399,6 +3407,7 @@ export function BatchPublishView({
                   );
                 }}
               >
+                <ImagePlus className="h-3.5 w-3.5" />
                 选图片，按文件名配
               </Button>
             </span>
@@ -3470,6 +3479,7 @@ export function BatchPublishView({
                   setShowTemplateManager(true);
                 }}
               >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
                 管理模板
               </Button>
             </span>
@@ -3528,6 +3538,7 @@ export function BatchPublishView({
           <div className="flex justify-end gap-2 pt-2">
             {selectedRows.some((r) => r.timingMode === "scheduled") && (
               <Button variant="outline" onClick={publishSelectedNow}>
+                <Send className="h-4 w-4" />
                 改成马上发
               </Button>
             )}

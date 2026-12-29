@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  Check,
   Copy,
   ExternalLink,
   FileEdit,
@@ -10,7 +11,8 @@ import {
   History,
   Images,
   Loader2,
-  Play,
+  PenLine,
+  Plus,
   RotateCcw,
   Search,
   Trash2,
@@ -229,6 +231,7 @@ export function DraftsView({
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" onClick={onNewPublish}>
+            <Plus className="h-3.5 w-3.5" />
             新建投稿
           </Button>
         </div>
@@ -402,6 +405,7 @@ export function DraftsView({
                             setMarkDraftTarget(job);
                           }}
                         >
+                          <Check className="h-3.5 w-3.5" />
                           我已发布
                         </Button>
                       </>
@@ -458,6 +462,7 @@ export function DraftsView({
               在「新建投稿」中输入内容后会自动保存到这里，切换页面也不会丢失。
             </p>
             <Button size="sm" className="mt-4" onClick={onNewPublish}>
+              <Plus className="h-3.5 w-3.5" />
               去写第一篇稿件
             </Button>
           </Card>
@@ -497,7 +502,7 @@ export function DraftsView({
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Button size="sm" onClick={() => onOpenDraft(draft)}>
-                        <Play className="h-3.5 w-3.5" />
+                        <PenLine className="h-3.5 w-3.5" />
                         继续编辑
                       </Button>
                       <Button

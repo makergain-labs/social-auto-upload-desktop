@@ -5,6 +5,7 @@ import {
   ArrowRight,
   CalendarClock,
   CalendarDays,
+  CalendarX,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -615,6 +616,7 @@ export function CalendarView({
                                   onClick={() => setCancelTarget(j)}
                                   className="text-muted-foreground hover:text-rose-600"
                                 >
+                                  <CalendarX className="h-3 w-3" />
                                   取消排期
                                 </button>
                               )}

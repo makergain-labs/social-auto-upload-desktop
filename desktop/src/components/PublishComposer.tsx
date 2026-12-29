@@ -5,16 +5,21 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Bold,
   BookmarkPlus,
   CheckCircle2,
   ChevronDown,
   Clock,
+  Code,
   Crop,
   ExternalLink,
+  FileAudio,
   FileText,
+  FileVideo,
   Film,
   FolderOpen,
   GripVertical,
+  Heading2,
   Headphones,
   History,
   ImagePlus,
@@ -24,12 +29,15 @@ import {
   Maximize2,
   Minimize2,
   Plus,
+  Quote,
+  RotateCcw,
   Save,
   Search,
   Send,
   SlidersHorizontal,
   Sparkles,
   UploadCloud,
+  Users,
   X,
 } from "lucide-react";
 import { AddAccountDialog } from "@/components/AddAccountDialog";
@@ -2747,6 +2755,7 @@ export function PublishComposer({
                 onClick={handleUndoTemplate}
                 className="rounded border border-emerald-300 bg-card px-2 py-0.5 font-medium text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:text-emerald-200"
               >
+                <RotateCcw className="h-3.5 w-3.5" />
                 撤销套用模板
               </button>
             )}
@@ -2756,6 +2765,7 @@ export function PublishComposer({
                 onClick={handleUndoAiOptimize}
                 className="rounded border border-emerald-300 bg-card px-2 py-0.5 font-medium text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:text-emerald-200"
               >
+                <RotateCcw className="h-3.5 w-3.5" />
                 撤销智能优化
               </button>
             )}
@@ -2961,6 +2971,7 @@ export function PublishComposer({
                               )
                             }
                           >
+                            <FileVideo className="h-3.5 w-3.5" />
                             {videoMissing ? "重新定位文件" : "更换视频"}
                           </Button>
                           <Button
@@ -3038,6 +3049,7 @@ export function PublishComposer({
                               )
                             }
                           >
+                            <FileVideo className="h-3.5 w-3.5" />
                             选择视频或封面文件
                           </Button>
                           <Button
@@ -3372,6 +3384,7 @@ export function PublishComposer({
                               )
                             }
                           >
+                            <FileAudio className="h-3.5 w-3.5" />
                             更换音频
                           </Button>
                           <Button
@@ -3418,6 +3431,7 @@ export function PublishComposer({
                             )
                           }
                         >
+                          <FileAudio className="h-3.5 w-3.5" />
                           选择音频文件
                         </Button>
                       </div>
@@ -3461,6 +3475,7 @@ export function PublishComposer({
                         )
                       }
                     >
+                      <ImagePlus className="h-3.5 w-3.5" />
                       {covers["1:1"] ? "更换封面" : "选择封面"}
                     </Button>
                   </div>
@@ -4341,6 +4356,7 @@ export function PublishComposer({
               添加账号
             </Button>
             <Button type="button" size="sm" onClick={() => setShowAccountPicker(true)}>
+              <Users className="h-3.5 w-3.5" />
               选择账号
             </Button>
           </div>
@@ -5169,15 +5185,19 @@ export function PublishComposer({
 
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/70 bg-surface-subtle/50 px-5 py-2 text-xs">
             <Button type="button" variant="ghost" size="sm" onClick={() => insertFocusMarkdown("\n## ", "\n", "小节标题")}>
-              H2
+              <Heading2 className="h-3.5 w-3.5" />
+              小标题
             </Button>
             <Button type="button" variant="ghost" size="sm" onClick={() => insertFocusMarkdown("**", "**", "加粗文字")}>
+              <Bold className="h-3.5 w-3.5" />
               加粗
             </Button>
             <Button type="button" variant="ghost" size="sm" onClick={() => insertFocusMarkdown("\n> ", "\n", "引用内容")}>
+              <Quote className="h-3.5 w-3.5" />
               引用
             </Button>
             <Button type="button" variant="ghost" size="sm" onClick={() => insertFocusMarkdown("\n```\n", "\n```\n", "代码块")}>
+              <Code className="h-3.5 w-3.5" />
               代码
             </Button>
             <Button

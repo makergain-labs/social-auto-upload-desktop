@@ -263,6 +263,7 @@ export function AccountConfigPanel({
           )}
           {sameGroupCount > 0 && (
             <Button type="button" variant="outline" size="sm" onClick={() => onSyncScope("group")}>
+              <Copy className="h-3.5 w-3.5" />
               同步到同分组 ({sameGroupCount})
             </Button>
           )}
