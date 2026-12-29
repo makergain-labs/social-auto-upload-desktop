@@ -28,7 +28,7 @@ import { AiConnectSection } from "@/components/AiConnectSection";
 import { AiProviderConfigCard } from "@/components/composer/AiProviderConfigCard";
 import { BrandLogo } from "@/components/BrandLogo";
 import { DISCLAIMER_ITEMS } from "@/components/DisclaimerDialog";
-import { MarkdownPreview } from "@/components/MarkdownPreview";
+import { ReleaseNotes } from "@/components/ReleaseNotes";
 import { PlatformList } from "@/components/PlatformList";
 import { PlatformHealthOverview } from "@/components/PlatformHealthOverview";
 import { SystemLogsSection } from "@/components/SystemLogsSection";
@@ -1356,14 +1356,14 @@ export function SettingsView({
             {updateState && updateState.status !== "idle" && updateState.status !== "checking" && (
               <div className="border-t border-border px-5 py-3.5">
                 {updateState.status === "up_to_date" && (
-                  <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                  <div className="flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-300">
                     <CheckCircle2 className="h-4 w-4 shrink-0" />
                     <span>当前已是最新版本（v{updateState.build.version}）。</span>
                   </div>
                 )}
 
                 {updateState.status === "available" && updateState.available_update && (
-                  <div className="space-y-3 rounded-lg border border-sky-200 bg-sky-50/50 p-3.5 dark:border-sky-900/60 dark:bg-sky-950/30">
+                  <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-semibold">
@@ -1384,9 +1384,7 @@ export function SettingsView({
                       )}
                     </div>
                     {updateState.available_update.notes && (
-                      <div className="max-h-44 overflow-y-auto rounded-md border border-border bg-background/80 p-3 text-xs">
-                        <MarkdownPreview content={updateState.available_update.notes} />
-                      </div>
+                      <ReleaseNotes notes={updateState.available_update.notes} />
                     )}
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
@@ -1417,7 +1415,7 @@ export function SettingsView({
                 )}
 
                 {updateState.status === "downloading" && (
-                  <div className="space-y-2 rounded-lg border border-border bg-surface-subtle/60 p-3.5">
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="flex items-center gap-2 font-medium">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1437,7 +1435,7 @@ export function SettingsView({
                 )}
 
                 {updateState.status === "downloaded" && updateState.available_update && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5 dark:border-emerald-900/60 dark:bg-emerald-950/40">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 text-sm font-medium text-emerald-900 dark:text-emerald-200">
                         <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -1456,7 +1454,7 @@ export function SettingsView({
                 )}
 
                 {updateState.status === "waiting_idle" && (
-                  <div className="flex items-center gap-2.5 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                  <div className="flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
                     <AlertTriangle className="h-4 w-4 shrink-0" />
                     <span>
                       当前有 {updateState.active_blocking_jobs.length} 个投稿进行中，完成后将自动安装。
@@ -1465,14 +1463,14 @@ export function SettingsView({
                 )}
 
                 {updateState.status === "installing" && (
-                  <div className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-200">
+                  <div className="flex items-center gap-2 text-xs text-foreground">
                     <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
                     <span>正在启动安装器，软件即将重启…</span>
                   </div>
                 )}
 
                 {updateState.status === "error" && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50/70 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                  <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-rose-800 dark:text-rose-200">
                     <div className="flex items-center gap-2">
                       <AlertTriangle className="h-4 w-4 shrink-0" />
                       <span>{friendlyUpdateError(updateState.last_error)}</span>

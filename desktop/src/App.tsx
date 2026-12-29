@@ -10,7 +10,7 @@ import { DISCLAIMER_STORAGE_KEY, DisclaimerDialog, LEGACY_DISCLAIMER_STORAGE_KEY
 import { DraftsView } from "@/components/DraftsView";
 import { LogsView } from "@/components/LogsView";
 import { isJobAttention, isJobDraftSaved, isJobDryRun } from "@/components/tasks/taskStatus";
-import { MarkdownPreview } from "@/components/MarkdownPreview";
+import { ReleaseNotes } from "@/components/ReleaseNotes";
 import { PublishComposer, type ComposerLaunch } from "@/components/PublishComposer";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -596,9 +596,7 @@ export default function App() {
       >
         <div className="space-y-3 text-xs">
           {updateState?.available_update?.notes && (
-            <div className="max-h-40 overflow-y-auto rounded-lg border border-border bg-surface-subtle/60 p-3">
-              <MarkdownPreview content={updateState.available_update.notes} />
-            </div>
+            <ReleaseNotes notes={updateState.available_update.notes} className="max-h-60 overflow-y-auto" />
           )}
           <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
             <Button

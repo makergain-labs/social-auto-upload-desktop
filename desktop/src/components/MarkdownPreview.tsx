@@ -84,10 +84,12 @@ export function MarkdownPreview({
   content,
   theme = "modern",
   title,
+  className,
 }: {
   content: string;
   theme?: ArticleTheme;
   title?: string;
+  className?: string;
 }) {
   const isHtml = /^\s*<!doctype|^\s*<html|^\s*<div|^\s*<p|^\s*<article/i.test(content);
   const rawLines = content.replace(/\r\n/g, "\n").split("\n");
@@ -100,6 +102,7 @@ export function MarkdownPreview({
     theme === "editorial" && "font-serif tracking-[0.015em] leading-8 border-t-2 border-t-rose-900/80 dark:border-t-rose-400/70",
     theme === "finance" && "tabular-nums leading-7 border-t-2 border-t-blue-900 dark:border-t-blue-400",
     theme === "jade" && "leading-7 border-t-2 border-t-emerald-600 dark:border-t-emerald-400",
+    className,
   );
 
   const headingAccent =
