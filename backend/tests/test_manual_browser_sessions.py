@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import struct
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -522,6 +523,7 @@ def test_youtube_and_dbsc_accounts_bypass_shared_hub_and_skip_overwrite(
     hub_called = False
     seed_called = False
     spawned_args: list[list[str]] = []
+    spawned: list[Any] = []
 
     async def _fail_hub(*_a, **_kw):
         nonlocal hub_called
@@ -549,7 +551,8 @@ def test_youtube_and_dbsc_accounts_bypass_shared_hub_and_skip_overwrite(
 
     def _fake_spawn(args):
         spawned_args.append(list(args))
-        return _FakeProc()
+        spawned.append(_FakeProc())
+        return spawned[-1]
 
     monkeypatch.setattr(mgr, "_ensure_hub", _fail_hub)
     monkeypatch.setattr(mgr, "_seed_profile_cookies", _fail_seed)
@@ -562,5 +565,14 @@ def test_youtube_and_dbsc_accounts_bypass_shared_hub_and_skip_overwrite(
     assert seed_called is False
     assert len(spawned_args) == 1
     assert any(str(bp) in a for a in spawned_args[0])
+
+    # The process is made up, so no real taskkill may run. A slow one must not stop the close.
+    def _slow_taskkill(cmd, **_kw):
+        raise subprocess.TimeoutExpired(cmd, 5)
+
+    if os.name == "nt":
+        monkeypatch.setattr("sadou.browser_sessions.subprocess.run", _slow_taskkill)
     asyncio.run(mgr.close_all())
+    if os.name == "nt":
+        assert spawned[0].poll() == -9
     db.close()

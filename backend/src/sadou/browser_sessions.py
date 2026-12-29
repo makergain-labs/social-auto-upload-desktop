@@ -319,6 +319,22 @@ def _domains_overlap(d1: tuple[str, ...], d2: tuple[str, ...]) -> bool:
     return False
 
 
+def _taskkill_tree(pid: int, *, force: bool = False) -> None:
+    """Best effort: on a busy PC taskkill can time out, and the caller still has to carry on and kill the browser."""
+    try:
+        subprocess.run(
+            ["taskkill", *(["/F"] if force else []), "/T", "/PID", str(pid)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+            creationflags=windows_no_window_flags(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 class ManualBrowserSessionManager:
     """Launch and track per-account visible browsers under AccountLockManager mutual exclusion."""
 
@@ -416,32 +432,14 @@ class ManualBrowserSessionManager:
         raw_pid = getattr(proc, "pid", None)
         if os.name == "nt":
             if isinstance(raw_pid, int) and raw_pid > 0 and proc.poll() is None:
-                await asyncio.to_thread(
-                    subprocess.run,
-                    ["taskkill", "/T", "/PID", str(raw_pid)],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=5,
-                    check=False,
-                    creationflags=windows_no_window_flags(),
-                )
+                await asyncio.to_thread(_taskkill_tree, raw_pid)
             deadline = time.monotonic() + 3.0
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
                     return
                 await asyncio.sleep(0.1)
             if isinstance(raw_pid, int) and raw_pid > 0 and proc.poll() is None:
-                await asyncio.to_thread(
-                    subprocess.run,
-                    ["taskkill", "/F", "/T", "/PID", str(raw_pid)],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=5,
-                    check=False,
-                    creationflags=windows_no_window_flags(),
-                )
+                await asyncio.to_thread(_taskkill_tree, raw_pid, force=True)
             if proc.poll() is None:
                 try:
                     proc.kill()
