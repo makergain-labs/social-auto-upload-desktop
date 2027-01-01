@@ -176,6 +176,8 @@ async def run(args):
             return 0
         is_valid = await check_youtube_account(args.account, mode="browser")
         print("valid" if is_valid else "invalid")
+        if not is_valid:
+            print("YouTube 登录态失效，请重新登录")
         return 0 if is_valid else 1
 
     if args.action == "upload-video":

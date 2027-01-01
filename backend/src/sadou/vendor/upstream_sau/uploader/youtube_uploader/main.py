@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from patchright.async_api import Error as PlaywrightError
 from patchright.async_api import Page, Playwright, async_playwright
 
 from conf import DEBUG_MODE
@@ -283,6 +284,59 @@ def _resolve_youtube_persistent_profile(account_file: str | Path) -> Path | None
     return None
 
 
+_LOGIN_PAGE_GRACE_SECONDS = 6.0
+_STUDIO_LOAD_SECONDS = 15.0
+_UPLOAD_INPUT_SECONDS = 30.0
+_UPLOAD_PAGE_ATTEMPTS = 3
+
+
+class YouTubePageNotLoaded(RuntimeError):
+    """页面没加载出来，不代表登录失效。"""
+
+
+def _is_google_login_url(url: str) -> bool:
+    parts = urlsplit(url or "")
+    return (parts.hostname or "").lower() == "accounts.google.com" or "/signin" in parts.path.lower()
+
+
+async def _stays_on_login_page(page: Page) -> bool:
+    """Google 续期登录时会短暂经过登录页再跳回来，停住不走才算没登录。"""
+    deadline = asyncio.get_running_loop().time() + _LOGIN_PAGE_GRACE_SECONDS
+    while _is_google_login_url(page.url):
+        if asyncio.get_running_loop().time() >= deadline:
+            return True
+        await page.wait_for_timeout(500)
+    return False
+
+
+async def _wait_studio_channel(page: Page, url: str) -> str | None:
+    """打开 Studio 并返回频道 ID；没登录返回 None；没加载出来时重试一次，仍不行就抛错。"""
+    reason = ""
+    for attempt in range(2):
+        try:
+            await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        except Exception as exc:
+            reason = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+        else:
+            reason = "页面一直空白"
+            deadline = asyncio.get_running_loop().time() + _STUDIO_LOAD_SECONDS
+            while asyncio.get_running_loop().time() < deadline:
+                if await _stays_on_login_page(page):
+                    return None
+                cid = _extract_studio_channel_id(page.url)
+                if cid and not urlsplit(page.url).path.rstrip("/").endswith("/404"):
+                    try:
+                        loc = page.locator("ytcp-navigation-drawer, #create-icon, ytcp-entity-page").first
+                        if await loc.is_visible():
+                            return cid
+                    except Exception:
+                        pass
+                await page.wait_for_timeout(500)
+        if attempt == 0:
+            youtube_logger.warning(_msg("🔄", "YouTube Studio 没加载出来，正在重新打开"))
+    raise YouTubePageNotLoaded(f"YouTube Studio 页面没有加载出来（timeout），暂时无法判断登录状态：{reason}")
+
+
 async def cookie_auth(account_file) -> bool:
     """登录态是否仍有效：优先挂载 persistent browser_profile 以支持 Google DBSC 自动续期。"""
     persistent_profile = _resolve_youtube_persistent_profile(account_file)
@@ -316,41 +370,24 @@ async def cookie_auth(account_file) -> bool:
                 )
             context = await set_init_script(context)
             page = context.pages[0] if getattr(context, "pages", None) else await context.new_page()
-            await page.goto(check_url, wait_until="domcontentloaded")
-            ok = False
-            cid = None
-            for _ in range(16):
-                url = page.url
-                if "accounts.google.com" in url or "/signin" in url.lower():
-                    return False
-                cid = _extract_studio_channel_id(url)
-                if cid and not urlsplit(url).path.rstrip("/").endswith("/404"):
-                    try:
-                        loc = page.locator("ytcp-navigation-drawer, #create-icon, ytcp-entity-page").first
-                        if await loc.is_visible(timeout=400):
-                            ok = True
-                            break
-                    except Exception:
-                        pass
-                await page.wait_for_timeout(500)
-            if ok and cid:
-                if use_persistent:
-                    try:
-                        await context.storage_state(path=account_file)
-                    except Exception:
-                        pass
-                from utils.account_identity import extract_and_write_platform_identity
-                await extract_and_write_platform_identity(
-                    "youtube",
-                    page,
-                    context,
-                    account_file,
-                    known_uid=f"yt_channel:{cid}",
-                    allow_fallback_goto=False,
-                )
-            return ok
-        except Exception:
-            return False
+            cid = await _wait_studio_channel(page, check_url)
+            if cid is None:
+                return False
+            if use_persistent:
+                try:
+                    await context.storage_state(path=account_file)
+                except Exception:
+                    pass
+            from utils.account_identity import extract_and_write_platform_identity
+            await extract_and_write_platform_identity(
+                "youtube",
+                page,
+                context,
+                account_file,
+                known_uid=f"yt_channel:{cid}",
+                allow_fallback_goto=False,
+            )
+            return True
         finally:
             if browser is not None:
                 await browser.close()
@@ -402,7 +439,13 @@ async def youtube_cookie_gen(account_file, headless: bool = False):
 
 async def youtube_setup(account_file, handle: bool = False, return_detail: bool = False, headless: bool = False):
     """校验登录态，失效且 handle=True 时拉起交互式登录。"""
-    if not Path(account_file).exists() or not await cookie_auth(account_file):
+    try:
+        ready = Path(account_file).exists() and await cookie_auth(account_file)
+    except YouTubePageNotLoaded:
+        if not handle:
+            raise
+        ready = False
+    if not ready:
         if not handle:
             result = _build_login_result(False, "cookie_invalid", "登录态不存在或已失效", account_file)
             return result if return_detail else False
@@ -638,6 +681,44 @@ class YouTubeVideo(BaseVideoUploader):
         youtube_logger.info(_msg("🕒", f"YouTube Studio 定时时间已回读确认：{readback}"))
         return readback
 
+    async def _open_upload_page(self, page: Page) -> Any:
+        """打开上传页并返回选文件的控件；白屏时重新打开。这时还没选文件，重开不会重复投稿。"""
+        for attempt in range(1, _UPLOAD_PAGE_ATTEMPTS + 1):
+            try:
+                await page.goto(UPLOAD_URL, wait_until="domcontentloaded", timeout=45000)
+                await page.wait_for_timeout(3000)
+                if await _stays_on_login_page(page):
+                    raise RuntimeError("YouTube 登录态失效，请重新执行 login")
+                file_input = page.locator('input[type="file"]').first
+                await file_input.wait_for(state="attached", timeout=_UPLOAD_INPUT_SECONDS * 1000)
+            except PlaywrightError as exc:
+                if await _stays_on_login_page(page):
+                    raise RuntimeError("YouTube 登录态失效，请重新执行 login") from exc
+                if attempt == _UPLOAD_PAGE_ATTEMPTS:
+                    raise YouTubePageNotLoaded(
+                        f"YouTube 上传页面没有加载出来（timeout），已重新打开 {attempt - 1} 次，视频还没有上传"
+                    ) from exc
+                youtube_logger.warning(_msg("🔄", f"YouTube 上传页面没加载出来，正在重新打开（{attempt}/{_UPLOAD_PAGE_ATTEMPTS - 1}）"))
+                continue
+            await self._ensure_expected_channel(page)
+            return file_input
+
+    async def _ensure_expected_channel(self, page: Page) -> None:
+        expected_uid = os.environ.get("SAU_EXPECTED_PLATFORM_UID", "").strip()
+        if not expected_uid:
+            return
+        expected_cid = expected_uid.removeprefix("yt_channel:").strip()
+        actual_cid = _extract_studio_channel_id(page.url)
+        for _ in range(10):  # 跳转可能还没落定
+            if actual_cid:
+                break
+            await page.wait_for_timeout(500)
+            actual_cid = _extract_studio_channel_id(page.url)
+        if not actual_cid or actual_cid != expected_cid:
+            raise RuntimeError(
+                f"YouTube 当前频道（{actual_cid or '未知'}）与账号绑定频道（{expected_cid}）不一致，已阻止上传"
+            )
+
     async def upload(self, playwright: Playwright) -> None:
         target_schedule = validate_youtube_schedule(self.publish_date)
         persistent_profile = _resolve_youtube_persistent_profile(self.account_file)
@@ -675,31 +756,9 @@ class YouTubeVideo(BaseVideoUploader):
             page.set_default_timeout(60000)
 
             youtube_logger.info(_msg("🎬", f"开始上传: {Path(self.file_path).name}"))
-            await page.goto(UPLOAD_URL, wait_until="domcontentloaded")
-            await page.wait_for_timeout(3000)
-            if "accounts.google.com" in page.url or "signin" in page.url.lower():
-                raise RuntimeError("YouTube 登录态失效，请重新执行 login")
-            expected_uid = os.environ.get("SAU_EXPECTED_PLATFORM_UID", "").strip()
-            if expected_uid:
-                expected_cid = expected_uid.removeprefix("yt_channel:").strip()
-                actual_cid = _extract_studio_channel_id(page.url)
-                if not actual_cid:
-                    # Allow cold DBSC rotation / redirect to settle before rejecting channel ID.
-                    for _ in range(10):
-                        await page.wait_for_timeout(500)
-                        if "accounts.google.com" in page.url or "signin" in page.url.lower():
-                            raise RuntimeError("YouTube 登录态失效，请重新执行 login")
-                        actual_cid = _extract_studio_channel_id(page.url)
-                        if actual_cid:
-                            break
-                if not actual_cid or actual_cid != expected_cid:
-                    raise RuntimeError(
-                        f"YouTube 当前频道（{actual_cid or '未知'}）与账号绑定频道（{expected_cid}）不一致，已阻止上传"
-                    )
+            file_input = await self._open_upload_page(page)
 
             # 1) 选择视频文件
-            file_input = page.locator('input[type="file"]').first
-            await file_input.wait_for(state="attached", timeout=60000)
             await file_input.set_input_files(self.file_path)
 
             # 2) 等详情对话框

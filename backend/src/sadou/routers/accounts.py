@@ -515,6 +515,7 @@ async def check_account(
             if not message and not ok and stderr_tail:
                 message = stderr_tail[:300]
 
+        page_not_loaded = not ok and error_code == "network"
         if (
             online
             and not ok
@@ -635,6 +636,10 @@ async def check_account(
                 message = str(id_res.get("message") or "检测到账号身份异常，已暂停任务")
             else:
                 health_status = "ok"
+        elif page_not_loaded and not was_quarantined:
+            # 页面没加载出来不代表登录失效，保留原来的账号状态
+            updated = account
+            health_status = str(account["health_status"])
         else:
             health_status = "auth_required"
             updated = svc.update_account_health(account_id, health_status, mark_ok=False)

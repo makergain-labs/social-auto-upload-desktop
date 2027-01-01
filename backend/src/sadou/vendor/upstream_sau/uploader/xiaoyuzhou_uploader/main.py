@@ -18,6 +18,7 @@ from patchright.async_api import Page, async_playwright
 from conf import LOCAL_CHROME_PATH, YT_PROXY
 from utils.log import xiaoyuzhou_logger
 from utils.sau_events import emit_sau_event
+from utils.web_schedule import ensure_web_schedule, set_web_schedule
 
 XIAOYUZHOU_LOGIN_URL = "https://podcaster.xiaoyuzhoufm.com/podcast"
 XIAOYUZHOU_CREATOR_URL = "https://podcaster.xiaoyuzhoufm.com/podcast"
@@ -272,6 +273,18 @@ async def _dismiss_xiaoyuzhou_popups(page: Page) -> list[str]:
     return dismissed
 
 
+async def _click_past_popups(page: Page, target: Any, *, attempts: int = 4) -> None:
+    """点输入框；弹窗可能晚几秒才冒出来，被挡住时先关弹窗再点，不干等 45 秒。"""
+    for attempt in range(1, attempts + 1):
+        await _dismiss_xiaoyuzhou_popups(page)
+        try:
+            await target.click(timeout=5000)
+            return
+        except Exception:
+            if attempt == attempts:
+                raise
+
+
 async def _resolve_episode_create_url(page: Page, channel_name: str | None) -> str | None:
     """Resolve https://podcaster.xiaoyuzhoufm.com/podcast/<pid>/episode/create from current page."""
     cur_pid = _extract_podcast_id(str(getattr(page, "url", "") or ""))
@@ -453,10 +466,11 @@ class XiaoyuzhouAudio:
                 except Exception:
                     pass
 
+                await _dismiss_xiaoyuzhou_popups(page)
                 emit_sau_event("progress", percent=60, phase="filling_metadata", message="正在填写单集标题与 Shownotes")
                 title_loc = await _find_first_visible(page, _TITLE_SELECTORS, timeout_ms=10_000)
                 if title_loc is not None and self.title:
-                    await title_loc.click()
+                    await _click_past_popups(page, title_loc)
                     await page.keyboard.press(_select_all_key())
                     await page.keyboard.press("Delete")
                     await title_loc.fill(self.title)
@@ -464,7 +478,7 @@ class XiaoyuzhouAudio:
                 if self.description:
                     desc_loc = await _find_first_visible(page, _SHOWNOTES_SELECTORS, timeout_ms=4_000)
                     if desc_loc is not None:
-                        await desc_loc.click()
+                        await _click_past_popups(page, desc_loc)
                         await page.keyboard.press(_select_all_key())
                         await page.keyboard.press("Delete")
                         try:
@@ -472,6 +486,7 @@ class XiaoyuzhouAudio:
                         except Exception:
                             await page.keyboard.insert_text(self.description)
 
+                await _dismiss_xiaoyuzhou_popups(page)
                 if self.thumbnail_path is not None:
                     try:
                         # Prefer the episode cover ResourceLibraryPicker input (index 0 is EditorToolbar inline image!).
@@ -494,20 +509,9 @@ class XiaoyuzhouAudio:
 
                 await _dismiss_xiaoyuzhou_popups(page)
 
-                if self.publish_date is not None:
-                    try:
-                        sched_toggle = page.locator("text=/定时发布/").first
-                        if await sched_toggle.is_visible(timeout=2000):
-                            await sched_toggle.click()
-                            await page.wait_for_timeout(500)
-                            time_input = page.locator(
-                                "input[placeholder*='时间'], input[placeholder*='日期']"
-                            ).first
-                            if await time_input.is_visible(timeout=2000):
-                                await time_input.fill(self.publish_date.strftime("%Y-%m-%d %H:%M"))
-                                await page.keyboard.press("Enter")
-                    except Exception as exc:
-                        xiaoyuzhou_logger.warning(f"小宇宙定时时间设置异常: {exc}")
+                if self.publish_date is not None and not self.prepare_only:
+                    shown = await set_web_schedule(page, self.publish_date, label="小宇宙")
+                    xiaoyuzhou_logger.info(f"小宇宙定时时间已核对：{shown}")
 
                 # Check the service agreement checkbox if present and unchecked.
                 try:
@@ -567,6 +571,9 @@ class XiaoyuzhouAudio:
                 late_dismissed = await _dismiss_xiaoyuzhou_popups(page)
                 if late_dismissed:
                     await page.wait_for_timeout(300)
+
+                if self.publish_date is not None:
+                    await ensure_web_schedule(page, self.publish_date, label="小宇宙")
 
                 from utils.publish_helpers import finalize_stop_before_commit, is_stop_before_commit
                 if is_stop_before_commit():

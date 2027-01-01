@@ -1269,12 +1269,36 @@ class TencentVideo(TencentBaseUploader):
         await file_input.wait_for(state="attached", timeout=10000)
         await file_input.set_input_files(thumbnail_path)
         await page.wait_for_timeout(2000)
+        await self.confirm_thumbnail_crop(page)
 
         confirm_button = cover_dialog.locator(
             'div.weui-desktop-dialog__ft button.weui-desktop-btn_primary:has-text("确认")'
         ).first
         await confirm_button.wait_for(state="visible", timeout=10000)
         await confirm_button.click()
+        await cover_dialog.wait_for(state="hidden", timeout=10000)
+
+    async def close_cover_dialogs(self, page: Page) -> None:
+        """封面没设成时把封面窗口关掉，否则它会挡住后面的定时和发表按钮。"""
+        dialogs = page.locator("div.weui-desktop-dialog:visible").filter(has_text="封面")
+        for _ in range(3):
+            try:
+                if not await dialogs.count():
+                    return
+                dialog = dialogs.last
+                close_button = dialog.locator(
+                    "button.weui-desktop-dialog__close-btn, .weui-desktop-dialog__close, "
+                    'button:has-text("取消")'
+                ).first
+                if await close_button.count():
+                    await close_button.click(timeout=3000)
+                else:
+                    await page.keyboard.press("Escape")
+                await page.wait_for_timeout(500)
+            except Exception:
+                await page.keyboard.press("Escape")
+        if await dialogs.count():
+            tencent_logger.warning(_msg("⚠️", "封面窗口没能关掉，可能会挡住后面的定时设置"))
 
     async def set_single_thumbnail(
         self,
@@ -1286,14 +1310,16 @@ class TencentVideo(TencentBaseUploader):
     ) -> None:
         cover_dialog = await self.open_thumbnail_dialog(page, selectors, dialog_titles)
         if not cover_dialog:
-            tencent_logger.info(_msg("🧍", f"当前页面没有出现{label}封面编辑弹窗，小人先跳过"))
+            tencent_logger.warning(_msg("⚠️", f"{label}封面没有设上：没有出现封面编辑窗口，请发布后到视频号后台补上"))
+            await self.close_cover_dialogs(page)
             return
 
         try:
             await self.upload_thumbnail_in_dialog(page, cover_dialog, thumbnail_path)
             tencent_logger.success(_msg("🥳", f"{label}封面已经设置完成"))
         except Exception as exc:
-            tencent_logger.warning(_msg("😵", f"{label}封面设置失败，这次先跳过: {exc}"))
+            tencent_logger.warning(_msg("⚠️", f"{label}封面没有设上，请发布后到视频号后台补上: {exc}"))
+            await self.close_cover_dialogs(page)
 
     async def set_thumbnail(self, page: Page) -> None:
         if not self.thumbnail_landscape_path and not self.thumbnail_portrait_path:

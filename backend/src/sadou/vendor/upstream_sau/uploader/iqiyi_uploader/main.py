@@ -20,6 +20,7 @@ from conf import LOCAL_CHROME_PATH, YT_PROXY
 from uploader.base_video import BaseVideoUploader
 from utils.log import iqiyi_logger
 from utils.sau_events import emit_sau_event
+from utils.web_schedule import ensure_web_schedule, set_web_schedule
 
 IQIYI_LOGIN_URL = "https://creator.iqiyi.com/"
 IQIYI_CREATOR_URL = "https://creator.iqiyi.com/"
@@ -969,20 +970,9 @@ class IqiyiVideo(BaseVideoUploader):
 
                 await _select_creation_declaration(page, ai_declaration=self.ai_declaration)
 
-                if self.publish_date is not None:
-                    try:
-                        sched_toggle = page.locator("text=/定时发布/").first
-                        if await sched_toggle.is_visible(timeout=2000):
-                            await sched_toggle.click()
-                            await page.wait_for_timeout(500)
-                            time_input = page.locator(
-                                "input[placeholder*='时间'], input[placeholder*='日期']"
-                            ).first
-                            if await time_input.is_visible(timeout=2000):
-                                await time_input.fill(self.publish_date.strftime("%Y-%m-%d %H:%M"))
-                                await page.keyboard.press("Enter")
-                    except Exception as exc:
-                        iqiyi_logger.warning(f"爱奇艺号定时时间设置异常: {exc}")
+                if self.publish_date is not None and not self.prepare_only:
+                    shown = await set_web_schedule(page, self.publish_date, label="爱奇艺")
+                    iqiyi_logger.info(f"爱奇艺定时时间已核对：{shown}")
 
                 await _wait_for_upload_complete(page)
                 await _upload_cover_image(page, self.thumbnail_path)
@@ -1030,6 +1020,9 @@ class IqiyiVideo(BaseVideoUploader):
                 )
                 if publish_btn is None:
                     raise RuntimeError("未找到爱奇艺号发布按钮，请检查页面结构或改用有头模式确认")
+
+                if self.publish_date is not None:
+                    await ensure_web_schedule(page, self.publish_date, label="爱奇艺")
 
                 if is_stop_before_commit():
                     return await finalize_stop_before_commit(
