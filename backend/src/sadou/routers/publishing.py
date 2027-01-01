@@ -425,6 +425,12 @@ def cancel_job(
     return JobResponse(**cancelled)
 
 
+@router.get("/api/v1/blocked-posts")
+def list_blocked_posts(request: Request) -> list[dict[str, Any]]:
+    """在等账号后台窗口关掉的投稿。"""
+    return request.app.state.scheduler.blocked_posts()
+
+
 @router.post("/api/v1/jobs/waiting/focus-next")
 def focus_next_waiting(request: Request) -> dict[str, Any]:
     """开始检查：把最先填好的窗口放到最前面。"""

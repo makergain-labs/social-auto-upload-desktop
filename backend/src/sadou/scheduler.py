@@ -50,6 +50,8 @@ _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 CONFIRM_REASONS = frozenset({"confirm_publish", "confirm_publish_app"})
 # 平台弹出验证，用户在窗口里处理完会自动继续
 _CHECK_REASON_SIGNALS = {"sms_code": "sms_code", "security_check": "captcha"}
+# 本机定时投稿到点前多久开始提醒“后台窗口还开着”
+_BLOCKED_NOTICE_SECONDS = 600
 _WAITING_TITLES = {"sms_code": "要输入短信验证码"}
 
 _SAFE_PRE_COMMIT_RETRY_PHASES: frozenset[str] = frozenset(
@@ -178,6 +180,8 @@ class JobScheduler:
         self._awaiting_user: dict[str, str] = {}
         self._control_files: dict[str, Path] = {}
         self._filled_notified: set[str] = set()
+        self._blocked_posts: list[dict[str, Any]] = []
+        self._blocked_notified: set[tuple[str, bool]] = set()
         self._review_started = False
         self._last_prune_at: datetime = self._now()
         self._last_media_check_at: datetime | None = None
@@ -372,6 +376,7 @@ class JobScheduler:
                 self._maybe_check_queued_media()
                 self._dispatch_due_jobs()
                 self._maybe_notify_filled()
+                self._maybe_notify_blocked()
             except Exception as exc:
                 logger.exception("Scheduler loop error: %s", exc)
                 self._log_system_event(
@@ -602,6 +607,96 @@ class JobScheduler:
                 self._maybe_notify_batch_complete(failed["batch_id"])
         except (InvalidTransitionError, NotFoundError):
             pass
+
+    def _blocked_post(self, job: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+        """这条投稿是不是（快）被用户开着的账号后台窗口挡住了。"""
+        try:
+            account = self.service.get_account(str(job["account_id"]))
+            holder = self._account_locks.get_holder(account["profile_dir"]) if self._account_locks else None
+            if holder is None or holder.owner_kind != "manual_browser":
+                return None
+            batch = self.service.get_batch(job["batch_id"])
+        except NotFoundError:
+            return None
+        payload = job.get("payload") or {}
+        due_raw = resolve_job_scheduled_at(payload, batch.get("scheduled_at"))
+        due_at = _parse_iso_utc(due_raw)
+        platform = str(job["platform"]).lower()
+        deadline: datetime | None = None
+        overdue = True
+        if due_at is not None:
+            on_platform = effective_publish_mode(payload, batch.get("scheduled_at")) == "scheduled" and (
+                resolve_schedule_strategy(
+                    platform,
+                    payload.get("schedule_strategy"),
+                    content_type=str(batch.get("content_type") or "video"),
+                )
+                == "platform"
+            )
+            if on_platform:
+                # 要赶在到点之前上传，平台才能按时发出
+                lead = get_platform_policy(platform).schedule_min_lead_seconds or 0
+                deadline = due_at - timedelta(seconds=lead)
+            else:
+                if due_at - now > timedelta(seconds=_BLOCKED_NOTICE_SECONDS):
+                    return None
+                overdue = due_at <= now
+                deadline = due_at + timedelta(seconds=self.missed_schedule_grace_seconds)
+        return {
+            "job_id": job["id"],
+            "batch_id": job["batch_id"],
+            "account_id": job["account_id"],
+            "platform": platform,
+            "title": str(payload.get("title") or batch.get("title_hint") or ""),
+            "scheduled_at": due_at.isoformat() if due_at else None,
+            "deadline": deadline.isoformat() if deadline else None,
+            "overdue": overdue,
+        }
+
+    def blocked_posts(self) -> list[dict[str, Any]]:
+        """在等账号后台窗口关掉的投稿；本机定时的提前 10 分钟算进来。"""
+        if self._account_locks is None:
+            return []
+        now = self._now()
+        items = []
+        for job in self.service.list_jobs(status=JobStatus.QUEUED):
+            if job["id"] in self._active_tasks or job.get("paused"):
+                continue
+            try:
+                item = self._blocked_post(job, now)
+            except Exception:
+                logger.exception("Failed to check whether job %s is blocked", job["id"])
+                continue
+            if item is not None:
+                items.append(item)
+        return items
+
+    def _maybe_notify_blocked(self) -> None:
+        items = self.blocked_posts()
+        if items != self._blocked_posts:
+            self._blocked_posts = items
+            self.event_bus.publish("blocked_posts_updated", {"items": items})
+        # 同一个账号，快到点时和到点后各提醒一次
+        stages = {(i["account_id"], i["overdue"]) for i in items}
+        fresh = stages - self._blocked_notified
+        self._blocked_notified = stages
+        if self.notifier is None:
+            return
+        for account_id, overdue in sorted(fresh):
+            mine = [i for i in items if i["account_id"] == account_id and i["overdue"] == overdue]
+            label = get_platform_policy(mine[0]["platform"]).label
+            self.notifier.notify(
+                "waiting_human",
+                title=f"{label}的后台窗口还开着",
+                tag=f"w{account_id[-14:]}",
+                subtitle=mine[0]["title"],
+                message=(
+                    f"有 {len(mine)} 条投稿在等它关掉，关掉后会自动开始。"
+                    if overdue
+                    else f"马上有 {len(mine)} 条投稿要用这个账号，用完请关掉窗口。"
+                ),
+                extra={"job_id": mine[0]["job_id"], "batch_id": mine[0]["batch_id"]},
+            )
 
     def _dispatch_due_jobs(self) -> None:
         if self._busy_count() >= self.max_concurrency:
@@ -1036,10 +1131,8 @@ class JobScheduler:
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
                     fh.write("{}")
                 self._control_files[job_id] = Path(control_name)
-            # 投稿窗口默认看得见：用户能随时看到软件在做什么，验证码也能直接处理。
-            hidden_window = is_dry_run or (
-                commit_mode == "auto" and os.environ.get("SAU_HIDE_PUBLISH_WINDOW", "").strip() == "1"
-            )
+            # 手动发布的窗口看得见；自动发布的窗口默认收到后面，要用户处理验证时才到前面。
+            quiet = commit_mode == "auto" and not self.service.get_show_publish_window()
             request = RunnerRequest(
                 action=action,  # type: ignore[arg-type]
                 job_id=job_id,
@@ -1081,7 +1174,8 @@ class JobScheduler:
                 commit_mode=commit_mode,  # type: ignore[arg-type]
                 control_path=str(self._control_files[job_id]) if job_id in self._control_files else None,
                 human_input=not is_dry_run,
-                headless=hidden_window,
+                headless=is_dry_run,
+                quiet_window=quiet,
                 scheduled_at=effective_scheduled_at,
                 dry_run=bool(payload.get("dry_run", False)),
                 expected_platform_uid=account.get("platform_uid"),

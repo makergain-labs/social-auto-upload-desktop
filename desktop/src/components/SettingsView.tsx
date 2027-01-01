@@ -1,3 +1,4 @@
+import { saveShowPublishWindow, useShowPublishWindow } from "@/lib/publishWindow";
 import { cn } from "@/lib/utils";
 import { TEXT_SIZES, THEME_CHOICES, type Appearance } from "@/lib/appearance";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -195,6 +196,38 @@ function AutostartCard() {
           onCheckedChange={(next) => {
             setFailed(false);
             void host.setAutostart(next).then(() => setEnabled(next), () => setFailed(true));
+          }}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
+function PublishWindowCard() {
+  const show = useShowPublishWindow();
+  const [failed, setFailed] = useState(false);
+  return (
+    <Card>
+      <CardContent className="flex items-center justify-between gap-4 px-5 py-4">
+        <div className="min-w-0">
+          <div className="text-sm font-medium">自动发布时显示窗口</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">
+            {failed
+              ? "没有设置成功，请重试。"
+              : `${
+                  show
+                    ? "每个账号都会弹出窗口，可以看着软件填写和发布。"
+                    : "窗口会收到后面，不打扰你。平台要验证时才到前面。"
+                }AI 助手投稿也一样。`}
+          </div>
+        </div>
+        <Switch
+          aria-label="自动发布时显示窗口"
+          checked={show ?? false}
+          disabled={show === null}
+          onCheckedChange={(next) => {
+            setFailed(false);
+            void saveShowPublishWindow(next).catch(() => setFailed(true));
           }}
         />
       </CardContent>
@@ -677,6 +710,7 @@ export function SettingsView({
       {tab === "general" && (
         <div className="space-y-4">
           <AutostartCard />
+          <PublishWindowCard />
           <Card>
             <CardContent className="divide-y divide-border p-0">
               <Choice label="颜色" value={appearance.theme} options={THEME_CHOICES} onChange={appearance.setTheme} />

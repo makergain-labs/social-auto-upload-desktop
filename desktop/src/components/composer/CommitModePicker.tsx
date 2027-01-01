@@ -1,4 +1,5 @@
 import { AlertTriangle } from "lucide-react";
+import { saveShowPublishWindow, useShowPublishWindow } from "@/lib/publishWindow";
 import { commitModeHints, type CommitMode } from "@/lib/commitMode";
 
 /** 手动发布 / 自动发布。单篇和批量投稿共用。 */
@@ -17,6 +18,7 @@ export function CommitModePicker({
   localPlatforms?: string[];
   disabled?: boolean;
 }) {
+  const showWindow = useShowPublishWindow();
   const hints = commitModeHints(value, { scheduled, platforms, localPlatforms });
   return (
     <div className="space-y-1.5">
@@ -57,6 +59,19 @@ export function CommitModePicker({
             {hint}
           </p>
         ),
+      )}
+      {value === "auto" && showWindow !== null && (
+        <p className="text-xs text-muted-foreground">
+          {showWindow ? "发布时会显示窗口。" : "窗口会收到后面，要验证时才到前面。"}
+          <button
+            type="button"
+            disabled={disabled}
+            className="font-medium text-foreground underline underline-offset-2"
+            onClick={() => void saveShowPublishWindow(!showWindow).catch(() => undefined)}
+          >
+            {showWindow ? "改成收到后面" : "改成显示窗口"}
+          </button>
+        </p>
       )}
     </div>
   );

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from conf import LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
+from utils import check_watch, quiet_window
 
 _OVERRIDE_INSTALLED = False
 AUTHENTICATED_STABLE_CHECKS = 3
@@ -103,6 +104,21 @@ def _has_device_bound_sessions(user_data_dir: str | Path | None) -> bool:
         return (Path(user_data_dir).expanduser() / "Default" / "Device Bound Sessions").is_file()
     except OSError:
         return False
+
+
+def _shared_chrome_updated_login(user_data_dir: str | Path, migration_marker: Path) -> bool:
+    """“进后台”用的共用 Chrome 更新过登录态，而这个浏览器空间还没换上。
+
+    共用 Chrome 只给没有绑定设备的账号用，所以这时可以放心用新的登录态覆盖旧的。
+    """
+    try:
+        synced = (Path(user_data_dir).parent / ".sau_hub_cookies_synced").stat().st_mtime
+    except OSError:
+        return False
+    try:
+        return synced >= migration_marker.stat().st_mtime
+    except OSError:
+        return True
 
 
 def _requires_unified_full_chrome(base_profile: str | Path | None) -> bool:
@@ -479,6 +495,7 @@ class _PersistentContextProxy:
         self._owned_cache_dir = owned_cache_dir
         self._reused_initial_page = False
         self._closed = False
+        self._check_watch: Any = None
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._ctx, name)
@@ -502,6 +519,8 @@ class _PersistentContextProxy:
         if self._closed:
             return None
         self._closed = True
+        if self._check_watch is not None:
+            self._check_watch.cancel()
         try:
             return await self._ctx.close(*args, **kwargs)
         finally:
@@ -623,7 +642,9 @@ class _PersistentBrowserProxy:
             # Do not persist a permanent skip marker when seed state could not be read.
             return
         seed_cookies, promoted_session_cookies = _normalize_seed_cookies(raw_seed_cookies)
-        is_dbsc = _has_device_bound_sessions(self._norm_dir)
+        is_dbsc = _has_device_bound_sessions(self._norm_dir) and not _shared_chrome_updated_login(
+            self._norm_dir, marker_path
+        )
         if marker_fresh:
             if is_dbsc or not promoted_session_cookies:
                 return
@@ -692,6 +713,7 @@ class _PersistentBrowserProxy:
                 except Exception:
                     pass
                 raise
+            await quiet_window.keep_quiet(sec_ctx)
             sec_proxy = _EphemeralContextProxy(ephemeral_browser, sec_ctx)
             self._secondary_contexts.append(sec_proxy)
             return sec_proxy
@@ -700,6 +722,7 @@ class _PersistentBrowserProxy:
         cache_dir, owns_cache = _resolve_or_create_cache_dir()
         merged, seed_state = _merge_persistent_kwargs(self._launch_kwargs, ctx_kwargs, cache_dir=cache_dir)
         Path(self._norm_dir).mkdir(parents=True, exist_ok=True)
+        await quiet_window.remember_user_app()
         try:
             ctx = await self._orig_launch_persistent(
                 self._browser_type, self._norm_dir, **merged
@@ -719,12 +742,14 @@ class _PersistentBrowserProxy:
             _track_context(ctx)
         except Exception:
             pass
+        await quiet_window.keep_quiet(ctx)
         await self._maybe_migrate_seed_cookies(ctx, seed_state)
         self._ctx_proxy = _PersistentContextProxy(
             ctx,
             self._norm_dir,
             owned_cache_dir=(cache_dir if owns_cache else None),
         )
+        self._ctx_proxy._check_watch = check_watch.start(ctx)
         return self._ctx_proxy
 
     async def close(self) -> None:
@@ -881,7 +906,9 @@ class _SyncPersistentBrowserProxy:
             # Do not persist a permanent skip marker when seed state could not be read.
             return
         seed_cookies, promoted_session_cookies = _normalize_seed_cookies(raw_seed_cookies)
-        is_dbsc = _has_device_bound_sessions(self._norm_dir)
+        is_dbsc = _has_device_bound_sessions(self._norm_dir) and not _shared_chrome_updated_login(
+            self._norm_dir, marker_path
+        )
         if marker_fresh:
             if is_dbsc or not promoted_session_cookies:
                 return

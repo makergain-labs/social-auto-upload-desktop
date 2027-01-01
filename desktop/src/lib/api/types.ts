@@ -548,6 +548,19 @@ export interface OpenBrowserItem {
   opened_at?: string;
 }
 
+/** 在等账号后台窗口关掉的投稿。deadline 之前不关掉就发不出去。 */
+export interface BlockedPost {
+  job_id: string;
+  batch_id: string;
+  account_id: string;
+  platform: string;
+  title: string;
+  scheduled_at: string | null;
+  deadline: string | null;
+  /** false：还没到点，提前提醒 */
+  overdue: boolean;
+}
+
 export interface BulkDismissAttentionResponse {
   dismissed_job_ids: string[];
   skipped_waiting_human: number;

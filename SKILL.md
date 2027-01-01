@@ -14,7 +14,7 @@ description: Manage multi-platform creator accounts and submit anti-double-post 
 3. **Prefer `--dry-run` first** when validating a new account or payload before real publishing.
 4. **AI declaration is opt-in.** Only pass `--ai-declaration` / `"ai_declaration": true` when the video actually contains AI-generated content.
 
-5. **The user clicks publish.** By default (`commit_mode: "manual"`) the app opens a browser window, fills everything in and waits (`waiting_human`). Tell the user to check it and click publish there. Only pass `--auto-publish` / `"commit_mode": "auto"` when the user asked for it: some platforms forbid automatic publishing and may limit the account.
+5. **The user clicks publish.** By default (`commit_mode: "manual"`) the app opens a browser window, fills everything in and waits (`waiting_human`). Tell the user to check it and click publish there. Only pass `--auto-publish` / `"commit_mode": "auto"` when the user asked for it: some platforms forbid automatic publishing and may limit the account. Automatic posts run in a Chrome window kept behind the user's other windows; it comes to the front only when the platform asks for a check, so tell the user to finish the check there.
 6. **Ask before going over the suggested frequency.** If a submit is refused because of posting frequency, ask the user first, then repeat with `--confirm-over-limit` / `"confirm_over_limit": true`.
 7. **A video that breaks a platform's length or size limit is refused.** `--confirm-over-limit` does not override this. Use another video or drop those accounts. Only Dayu and Zhihu limits are checked so far.
 

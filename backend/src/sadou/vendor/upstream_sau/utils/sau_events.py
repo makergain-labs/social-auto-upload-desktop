@@ -28,12 +28,23 @@ def get_event_sink() -> EventSink | None:
     return getattr(_sink_local, "sink", None)
 
 
+_last_percent = 0
+
+
+def last_percent() -> int:
+    """最近一次上报的进度，用来在处理完验证后接着显示。"""
+    return _last_percent
+
+
 def emit_sau_event(event: str, **fields: Any) -> None:
     """Emit a structured event via the active in-process sink or stdout marker."""
     payload: dict[str, Any] = {"event": event}
     for key, value in fields.items():
         if value is not None:
             payload[key] = value
+    if event == "progress" and isinstance(fields.get("percent"), (int, float)):
+        global _last_percent
+        _last_percent = int(fields["percent"])
     sink = get_event_sink()
     if sink is not None:
         try:

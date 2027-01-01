@@ -2,6 +2,7 @@
 
 import { apiRequest, getDaemonConnection } from "./http";
 import {
+  type BlockedPost,
   type BulkDismissAttentionResponse,
   type ContentType,
   type ExtractedCoversResponse,
@@ -212,6 +213,7 @@ export const publishingApi = {
       body: options?.switch_to_immediate ? JSON.stringify({ switch_to_immediate: true }) : undefined,
     }),
   /** 开始检查：把最先填好的窗口放到最前面。 */
+  listBlockedPosts: () => apiRequest<BlockedPost[]>("/api/v1/blocked-posts"),
   focusNextWaiting: () =>
     apiRequest<{ ok: boolean; job_id: string | null; waiting: string[] }>(
       "/api/v1/jobs/waiting/focus-next",

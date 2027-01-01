@@ -7,6 +7,7 @@ import {
   type Account,
   type AccountGroup,
   type AIProvider,
+  type BlockedPost,
   type BrowserListResponse,
   type EngineManifest,
   type HealthInfo,
@@ -35,6 +36,7 @@ export function useDaemonSync() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loginSessions, setLoginSessions] = useState<Record<string, LoginSessionInfo>>({});
   const [openBrowsers, setOpenBrowsers] = useState<OpenBrowserItem[]>([]);
+  const [blockedPosts, setBlockedPosts] = useState<BlockedPost[]>([]);
   const [batches, setBatches] = useState<PublishBatch[]>([]);
   const [providers, setProviders] = useState<AIProvider[]>([]);
   const [templates, setTemplates] = useState<PublishTemplate[]>([]);
@@ -161,7 +163,7 @@ export function useDaemonSync() {
     }
     const listGen = ++listReqGenRef.current;
     try {
-      const [h, b, m, pol, g, a, bat, p, tpls, dfts, upd, tel, lss, obs] = await Promise.all([
+      const [h, b, m, pol, g, a, bat, p, tpls, dfts, upd, tel, lss, obs, blk] = await Promise.all([
         sauApi.health(),
         sauApi.browsers(),
         sauApi.manifest(),
@@ -176,6 +178,7 @@ export function useDaemonSync() {
         sauApi.getTelemetryState().catch(() => null),
         sauApi.listLoginSessions().catch(() => null),
         sauApi.listOpenBrowsers().catch(() => null),
+        sauApi.listBlockedPosts().catch(() => null),
       ]);
       if (listGen !== listReqGenRef.current) return;
       setHealth(h);
@@ -186,6 +189,7 @@ export function useDaemonSync() {
       setAccounts(a);
       if (lss !== null) upsertLoginSessions(lss, listGen);
       if (obs !== null) setOpenBrowsers(Array.isArray(obs) ? obs : []);
+      if (Array.isArray(blk)) setBlockedPosts(blk);
       setBatches(bat);
       if (!hydratedRef.current) {
         const seeded = seenSuccessIdsRef.current;
@@ -259,6 +263,10 @@ export function useDaemonSync() {
         }
         if (eventName === "open_browsers_updated") {
           setOpenBrowsers(Array.isArray(data.items) ? (data.items as OpenBrowserItem[]) : []);
+          return;
+        }
+        if (eventName === "blocked_posts_updated") {
+          setBlockedPosts(Array.isArray(data.items) ? (data.items as BlockedPost[]) : []);
           return;
         }
         if (eventName === "login_session_updated" && typeof data.account_id === "string") {
@@ -347,6 +355,7 @@ export function useDaemonSync() {
     accounts,
     loginSessions,
     openBrowsers,
+    blockedPosts,
     batches,
     providers,
     templates,
