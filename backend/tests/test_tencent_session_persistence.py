@@ -679,8 +679,12 @@ def test_shared_hub_syncs_tencent_cookies_and_isolates_wechat_domain(
         wx_tid = mgr._entries[wx["id"]].target_id
         assert wx_tid is not None
         cdp.emit_event("Target.targetDestroyed", {"targetId": wx_tid})
-        await asyncio.sleep(0.1)
-        wx_after = json.loads(wx_state.read_text(encoding="utf-8"))
+        # The sync runs in the background; slow machines need more than a fixed short wait.
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            wx_after = json.loads(wx_state.read_text(encoding="utf-8"))
+            if wx_after["cookies"][0]["value"] != "wx_old":
+                break
         assert wx_after["cookies"][0]["value"] == "wx_rotated_on_destroy"
 
         await mgr.shutdown()
