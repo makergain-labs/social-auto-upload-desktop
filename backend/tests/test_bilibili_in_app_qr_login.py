@@ -210,6 +210,10 @@ def test_in_app_qr_login_refreshes_expired_qr(tmp_path: Path, monkeypatch: pytes
         monkeypatch,
         lambda _p, **_kw: {"valid": True, "mid": 998877, "uname": "测试UP"},
     )
+    # A successful login also looks up the nickname; without this the test asks the real Bilibili.
+    import sadou.vendor.upstream_sau.utils.account_identity as ai_mod
+
+    monkeypatch.setattr(ai_mod, "fetch_and_write_bilibili_identity", lambda _path, proxy_url=None: True)
 
     qr_seq = iter(
         [
