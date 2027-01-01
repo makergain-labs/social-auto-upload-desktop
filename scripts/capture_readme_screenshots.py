@@ -1076,6 +1076,14 @@ def _build_mock_platform_status() -> dict[str, Any]:
 
 
 def _install_route_mocks(page: Any) -> None:
+    page.route(
+        "**/api/v1/kv/publish.show_window",
+        lambda route: route.fulfill(
+            json={"key": "publish.show_window", "value": False, "schema_version": 1, "updated_at": ""},
+            headers={"access-control-allow-origin": "*"},
+        ),
+    )
+
     def handle_storage(route: Any) -> None:
         resp = route.fetch()
         try:
@@ -1381,7 +1389,7 @@ def _navigate_to_view(page: Any, view: str) -> None:
     if view == "hero-dashboard":
         page.get_by_role("button", name="工作台").click()
         page.locator('aside[data-connected="true"]').wait_for(state="visible", timeout=10000)
-        page.locator("main svg").first.wait_for(state="visible", timeout=10000)
+        page.locator("main svg:visible").first.wait_for(state="visible", timeout=10000)
         page.wait_for_timeout(400)
         # Switch trend chart to 分发数 + 按分组 for richer dual-series curves
         dist_btn = page.locator("main").get_by_role("button", name="分发数", exact=True)
@@ -1609,6 +1617,8 @@ def main(argv: list[str] | None = None) -> int:
                             close_btns.first.click()
                             page.wait_for_timeout(200)
 
+                    # 示例数据里有一条在等验证的任务，顶部提醒会挡住每个页面的主角
+                    page.add_style_tag(content="[role=status].border-sky-300\\/70 { display: none !important; }")
                     for theme in themes:
                         _set_theme(page, theme)
                         for view in views:
