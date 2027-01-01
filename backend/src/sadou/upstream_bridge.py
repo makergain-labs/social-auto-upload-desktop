@@ -666,6 +666,7 @@ def _build_env(
     is_publish = req.action in {"publish_video", "publish_note", "publish_article", "publish_audio"}
     env["SAU_COMMIT_MODE"] = "manual" if is_publish and req.commit_mode == "manual" else "auto"
     env["SAU_MANUAL_WAIT_SECONDS"] = str(req.manual_wait_seconds)
+    env["SAU_QUIET_WINDOW"] = "1" if is_publish and req.quiet_window and not headless else "0"
     env["SAU_HUMAN_INPUT"] = "1" if is_publish and req.human_input else "0"
     if req.control_path:
         env["SAU_CONTROL_FILE"] = req.control_path

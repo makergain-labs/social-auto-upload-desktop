@@ -62,6 +62,7 @@ logger = logging.getLogger("sadou.browser_sessions")
 
 _MOCK_KEYCHAIN_MARKER = ".sau_mock_keychain_v1"
 _CHROME_COOKIE_SYNC_MARKER = ".sau_chrome_cookie_sync_v2"
+_HUB_SYNC_MARKER = ".sau_hub_cookies_synced"
 
 
 def _has_device_bound_sessions(browser_profile: Path) -> bool:
@@ -70,6 +71,27 @@ def _has_device_bound_sessions(browser_profile: Path) -> bool:
         return (browser_profile / "Default" / "Device Bound Sessions").is_file()
     except OSError:
         return False
+
+
+def _has_live_bound_sessions(browser_profile: Path) -> bool:
+    """这个账号是不是真的把登录绑定到了设备上。
+
+    macOS / Windows 版 Chrome 会给每个配置都建 ``Device Bound Sessions`` 文件，所以要看里面有没有记录。
+    读不出来时按“有”处理：单独开窗口总是安全的。
+    """
+    if not _has_device_bound_sessions(browser_profile):
+        return False
+    import sqlite3
+
+    db_path = browser_profile / "Default" / "Device Bound Sessions"
+    try:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=1.0)
+        try:
+            return conn.execute("SELECT 1 FROM dbsc_session_tbl LIMIT 1").fetchone() is not None
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError, ValueError):
+        return True
 
 
 def _profile_has_v10_cookies(browser_profile: Path) -> bool:
@@ -894,7 +916,7 @@ class ManualBrowserSessionManager:
                 expected_uid = str(acc.get("platform_uid") or "").strip() or None
             except Exception:
                 expected_uid = None
-            await asyncio.to_thread(
+            changed = await asyncio.to_thread(
                 sync_embedded_session,
                 platform=entry.platform,
                 profile_dir=entry.browser_profile.parent,
@@ -904,6 +926,9 @@ class ManualBrowserSessionManager:
                 expected_platform_uid=expected_uid,
                 allow_empty_wipe=False,
             )
+            if changed.get("ok") and not changed.get("skipped_empty_wipe"):
+                # 投稿用的是账号自己的浏览器空间，看到这个标记才会换上共用 Chrome 里更新过的登录态
+                (entry.browser_profile.parent / _HUB_SYNC_MARKER).write_text("1\n", encoding="utf-8")
         except Exception as exc:
             logger.debug(
                 "Failed to sync hub tab cookies for %s (%s): %s",
@@ -1048,7 +1073,7 @@ class ManualBrowserSessionManager:
 
             raw_proxy = self._service.get_account_proxy_raw(account_id)
             requires_persistent_profile = (
-                platform == "youtube" or _has_device_bound_sessions(browser_profile)
+                platform == "youtube" or _has_live_bound_sessions(browser_profile)
             )
             if not (raw_proxy and str(raw_proxy).strip()) and not requires_persistent_profile:
                 # Path A: Single-Process Shared Chrome Hub (1 Dock/Taskbar icon total).

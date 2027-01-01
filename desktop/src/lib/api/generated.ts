@@ -856,6 +856,7 @@ export const API_ROUTES = [
   { method: "GET", path: "/api/v1/batches/{batch_id}" },
   { method: "POST", path: "/api/v1/batches/{batch_id}/relink-media" },
   { method: "POST", path: "/api/v1/batches/{batch_id}/retry-failed" },
+  { method: "GET", path: "/api/v1/blocked-posts" },
   { method: "POST", path: "/api/v1/daemon/shutdown" },
   { method: "GET", path: "/api/v1/drafts" },
   { method: "POST", path: "/api/v1/drafts" },

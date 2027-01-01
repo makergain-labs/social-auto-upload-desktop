@@ -15,11 +15,13 @@ import asyncio
 import json
 import os
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from utils import sau_events
+from utils import quiet_window, sau_events
 
 WAIT_REASON = "confirm_publish"
 DEFAULT_WAIT_SECONDS = 2 * 60 * 60
@@ -117,6 +119,31 @@ def _page_closed(page: Any) -> bool:
 def _url_key(page: Any) -> tuple[str, str]:
     parts = urlsplit(str(getattr(page, "url", "") or ""))
     return parts.netloc, parts.path.rstrip("/")
+
+
+_user_checks = 0
+
+
+def is_user_check_active() -> bool:
+    """用户正在窗口里处理验证。"""
+    return _user_checks > 0
+
+
+@contextmanager
+def user_check() -> Iterator[None]:
+    global _user_checks
+    _user_checks += 1
+    quiet_window.mark_shown(True)
+    try:
+        yield
+    finally:
+        _user_checks -= 1
+        quiet_window.mark_shown(_user_checks > 0)
+
+
+async def put_window_back(page: Any) -> None:
+    """用户处理完了，不打扰模式下把窗口收回去。"""
+    await quiet_window.tuck_away(page)
 
 
 async def bring_window_to_front(page: Any) -> None:
@@ -259,18 +286,22 @@ async def wait_for_user_check(
     if not await _visible():
         return False
     sau_events.emit_sau_event("waiting_human", reason=reason, message=message)
-    await bring_window_to_front(page)
-    focus_seen = read_control().get("focus")
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
-        if _page_closed(page):
-            raise RuntimeError("验证还没完成，窗口就关掉了")
-        if not await _visible():
-            sau_events.emit_sau_event("progress", percent=95, phase="verifying", message="验证完成，继续发布")
-            return True
-        focus = read_control().get("focus")
-        if focus is not None and focus != focus_seen:
-            focus_seen = focus
-            await bring_window_to_front(page)
-        await asyncio.sleep(0.5)
-    raise RuntimeError("等了 10 分钟没有完成验证")
+    with user_check():
+        await bring_window_to_front(page)
+        focus_seen = read_control().get("focus")
+        deadline = time.monotonic() + timeout_seconds
+        while time.monotonic() < deadline:
+            if _page_closed(page):
+                raise RuntimeError("验证还没完成，窗口就关掉了")
+            if not await _visible():
+                sau_events.emit_sau_event("progress", percent=95, phase="verifying", message="验证完成，继续发布")
+                break
+            focus = read_control().get("focus")
+            if focus is not None and focus != focus_seen:
+                focus_seen = focus
+                await bring_window_to_front(page)
+            await asyncio.sleep(0.5)
+        else:
+            raise RuntimeError("等了 10 分钟没有完成验证")
+    await put_window_back(page)
+    return True

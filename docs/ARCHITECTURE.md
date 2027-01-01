@@ -116,6 +116,8 @@ unknown → 人工核对或后台检查 → success / failed
 3. **幂等键**：`idempotency_key = sha256(video_sha256 + account_id + platform + canonical_payload_hash)`。单平台补投仅重跑 `failed` 状态任务，跳过 `success` 与 `unknown`。
 4. **滑块与验证码**：仅在有界面浏览器中交由用户完成（进入 `waiting_human` 状态并弹桌面通知），后台运行时遇验证码直接暂停，绝不硬闯。
    - **手动发布（默认）**：`commit_mode=manual` 时，引擎把内容填好后发出 `waiting_human`（`confirm_publish`，官方接口的平台是 `confirm_publish_app`），由用户点发布；用户点下去之后才发 `commit_point`。等待中的任务不占同平台的位置，下一个账号可以接着填，全部填好后只通知一次。`auto` 要用户主动切换，微信公众号始终是 `manual`。
+   - **自动发布不打扰**：`auto` 的窗口也是正常 Chrome（不用 headless），但打开后收到后面（macOS / Linux 最小化，Windows 放到其他窗口后面），不抢用户正在用的窗口（`utils/quiet_window.py`）。平台弹出验证时，`utils/check_watch.py` 发 `waiting_human` 并把同一个窗口放到最前面，处理完再收回去。设置里的「自动发布时显示窗口」（KV `publish.show_window`，默认关）对软件、命令行和 MCP 投稿都生效。
+   - **后台窗口占住账号**：用户开着账号后台时，这个账号的投稿会排队等它关掉。调度器通过 `GET /api/v1/blocked-posts` 和 `blocked_posts_updated` 事件告诉界面，并在本机定时到点前 10 分钟和到点后各提醒一次；只有用户点了「关掉并投稿」才会关窗口。
    - **风控信号**：平台提示按 `risk_signals.py` 的固定名单归类。`rate_limited` 和 `account_restricted` 会暂停同一账号后面排队的投稿。用户同意时，只上报名单里的名字，不带原文。
 5. **被动式 Cookie 状态灯**：依据「上次登录/发布成功时间」及用户手动点击「检测」刷新，**不在后台高频静默拉起浏览器巡检**，降低平台风控概率。
 6. **错误责任分类**：`user_input` / `auth_required` / `platform_risk` / `engine_bug` / `network`。`engine_bug` 支持一键生成脱敏反馈包（引擎 commit、适配层版本、平台、脱敏日志与截图）。

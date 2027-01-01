@@ -123,10 +123,17 @@ from sadou.state_machine import (
 
 
 _UPDATE_CHANNEL_CHOSEN_KEY = "updates.channel_chosen"
+SHOW_PUBLISH_WINDOW_KEY = "publish.show_window"
 
 
 class SettingsServiceMixin:
     """Mixin providing settings_store domain operations for ControlPlaneService."""
+
+    def get_show_publish_window(self) -> bool:
+        """自动发布时要不要把窗口显示在前面。默认不显示，软件、命令行和 AI 助手投稿都一样。"""
+        item = self.get_kv(SHOW_PUBLISH_WINDOW_KEY)
+        return bool(item and item["value"] is True)
+
 
     def get_notification_settings(self) -> dict[str, Any]:
         from sadou.notifier import detect_webhook_kind

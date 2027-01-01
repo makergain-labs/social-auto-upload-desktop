@@ -1,3 +1,4 @@
+import { BlockedPostsBanner } from "@/components/tasks/BlockedPostsBanner";
 import { ReadyToPublishBanner } from "@/components/tasks/ReadyToPublishBanner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -54,6 +55,7 @@ export default function App() {
     accounts,
     loginSessions,
     openBrowsers,
+    blockedPosts,
     batches,
     providers,
     templates,
@@ -408,6 +410,7 @@ export default function App() {
           </AnimatePresence>
 
           <div className="[&>*]:mb-5">
+            <BlockedPostsBanner posts={blockedPosts} onChanged={() => void refreshAll()} />
             <ReadyToPublishBanner batches={batches} onChanged={() => void refreshAll()} onOpen={openLogs} />
           </div>
 
