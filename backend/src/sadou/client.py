@@ -488,11 +488,24 @@ def build_cover_map(
 
 
 def ensure_within_limits(client: DaemonClient, plan: dict[str, Any], *, confirmed: bool) -> None:
-    """超出平台的建议发布频率时先停下来，得到明确确认才继续提交。"""
-    if confirmed or plan.get("dry_run"):
+    """视频不符合平台限制时直接拦下；超出建议发布频率时，得到明确确认才继续提交。"""
+    if plan.get("dry_run"):
         return
     result = client.validate_batch(plan)
     checks = result.get("accounts") if isinstance(result, dict) else None
+    video_lines = [
+        f"{c.get('display_name') or c.get('account_id')}：{'；'.join(c['video_errors'])}"
+        for c in checks or []
+        if isinstance(c, dict) and c.get("video_errors")
+    ]
+    if video_lines:
+        raise DaemonClientError(
+            "这个视频不符合下面这些平台的限制，任务没有提交：\n"
+            + "\n".join(video_lines)
+            + "\n请换一个视频，或去掉这些账号再提交。"
+        )
+    if confirmed:
+        return
     lines = [
         f"{c.get('display_name') or c.get('account_id')}：{'；'.join(c['limit_warnings'])}"
         for c in checks or []

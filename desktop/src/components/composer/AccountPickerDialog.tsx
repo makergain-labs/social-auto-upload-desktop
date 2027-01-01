@@ -15,6 +15,7 @@ import {
   type ContentType,
   type PlatformPolicyItem,
 } from "@/lib/api";
+import { groupAccountsOnPlatform, matchesPlatform, type PlatformFilter } from "@/lib/accountFilter";
 
 export function AccountPickerDialog({
   open,
@@ -41,11 +42,13 @@ export function AccountPickerDialog({
 }) {
   const [tempIds, setTempIds] = useState<Set<string>>(() => new Set(selectedIds));
   const [search, setSearch] = useState("");
+  const [platform, setPlatform] = useState<PlatformFilter>(null);
 
   useEffect(() => {
     if (open) {
       setTempIds(new Set(selectedIds));
       setSearch("");
+      setPlatform(null);
     }
   }, [open, selectedIds]);
 
@@ -57,6 +60,7 @@ export function AccountPickerDialog({
     const q = search.trim().toLowerCase();
     return accounts
       .filter((acc) => {
+        if (!matchesPlatform(acc, platform)) return false;
         if (!q) return true;
         const names = (acc.groups ?? []).map((g) => g.name).join(" ");
         const label = PLATFORM_LABELS[acc.platform] ?? acc.platform;
@@ -65,7 +69,7 @@ export function AccountPickerDialog({
           .includes(q);
       })
       .sort((a, b) => a.platform.localeCompare(b.platform));
-  }, [accounts, search]);
+  }, [accounts, platform, search]);
 
   const toggleOne = (acc: Account) => {
     if (!canSelectAccount(acc)) return;
@@ -78,12 +82,7 @@ export function AccountPickerDialog({
   };
 
   const groupMembers = (group: AccountGroup) =>
-    accounts.filter(
-      (a) =>
-        (group.account_ids ?? []).includes(a.id) &&
-        canSelectAccount(a) &&
-        !(group.excluded_platforms ?? []).includes(a.platform),
-    );
+    groupAccountsOnPlatform(accounts, group, platform).filter(canSelectAccount);
 
   /** Selects all of them, or clears them when all are already selected. */
   const toggleMany = (members: Account[]) => {
@@ -174,6 +173,11 @@ export function AccountPickerDialog({
     { key: "all", label: search.trim() ? "全选搜到的" : "全选", members: eligibleVisible },
     ...groups.map((g) => ({ key: g.id, label: g.name, members: groupMembers(g), color: getGroupColor(g.id) })),
   ].filter((p) => p.members.length > 0);
+  const platformOptions = Array.from(new Set(accounts.filter(canSelectAccount).map((a) => a.platform))).sort(
+    (a, b) => a.localeCompare(b),
+  );
+  const visibleIds = new Set(visibleAccounts.map((a) => a.id));
+  const hiddenSelectedCount = accounts.filter((a) => tempIds.has(a.id) && !visibleIds.has(a.id)).length;
 
   return (
     <Dialog open={open} onClose={onClose} title="发到哪些账号？" maxWidthClass="max-w-3xl">
@@ -188,6 +192,31 @@ export function AccountPickerDialog({
             className="h-9 pl-8 text-xs"
           />
         </div>
+
+        {platformOptions.length > 1 && (
+          <div
+            role="group"
+            aria-label="只看哪个平台"
+            className="flex max-h-20 flex-wrap items-center gap-1 overflow-y-auto"
+          >
+            {[null, ...platformOptions].map((key) => (
+              <button
+                key={key ?? "all"}
+                type="button"
+                aria-pressed={platform === key}
+                onClick={() => setPlatform(key)}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${
+                  platform === key
+                    ? "bg-secondary font-medium text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {key && <PlatformIcon platform={key} size="xs" />}
+                {key ? (PLATFORM_LABELS[key] ?? key) : "所有平台"}
+              </button>
+            ))}
+          </div>
+        )}
 
         {quickPicks.length > 0 && (
           <div className="flex max-h-20 flex-wrap items-center gap-1.5 overflow-y-auto">
@@ -232,6 +261,9 @@ export function AccountPickerDialog({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <span className="font-semibold tabular-nums">已选 {tempIds.size} 个</span>
+            {hiddenSelectedCount > 0 && (
+              <span className="tabular-nums text-muted-foreground">其中 {hiddenSelectedCount} 个没显示在上面</span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {tempIds.size > 0 && (

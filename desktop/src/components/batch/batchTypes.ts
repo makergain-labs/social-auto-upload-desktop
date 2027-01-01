@@ -243,7 +243,13 @@ export function extractVideoMetaFromFile(
   });
 }
 
-export function getRowScheduleError(row: BatchRow): string | null {
+type RowTiming = Pick<BatchRow, "timingMode" | "scheduledAt">;
+
+/** The post already has a publish time that can still be kept; a missed one has to be planned again. */
+export const hasUsableTime = (row: RowTiming): boolean =>
+  row.timingMode === "scheduled" && getRowScheduleError(row) === null;
+
+export function getRowScheduleError(row: RowTiming): string | null {
   if (row.timingMode !== "scheduled") return null;
   if (!row.scheduledAt || !row.scheduledAt.trim()) {
     return "定时发布必须设置有效的未来时间";

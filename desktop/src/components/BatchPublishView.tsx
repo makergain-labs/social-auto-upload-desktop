@@ -1,5 +1,6 @@
 import { CommitModePicker } from "@/components/composer/CommitModePicker";
 import { readCommitMode, saveCommitMode, schedulesOnPlatform, type CommitMode } from "@/lib/commitMode";
+import { planBatchTimes } from "@/lib/batchSchedule";
 import { planStaggeredTimes } from "@/lib/stagger";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -88,6 +89,7 @@ import {
   formatDuration,
   formatImportNotice,
   getRowScheduleError,
+  hasUsableTime,
   hydrateBatchRowModes,
   lastPathSegment,
   parseCsvLines,
@@ -161,6 +163,7 @@ export function BatchPublishView({
   const [genStartTime, setGenStartTime] = useState("12:00");
   const [genPerDay, setGenPerDay] = useState(2);
   const [genIntervalHours, setGenIntervalHours] = useState(6);
+  const [genReplanAll, setGenReplanAll] = useState(false);
   const [showCsvModal, setShowCsvModal] = useState(false);
   const [showTemplateManager, setShowTemplateManager] = useState(false);
   const [csvText, setCsvText] = useState("");
@@ -1024,35 +1027,41 @@ export function BatchPublishView({
       return;
     }
 
-    const selectedToSchedule = rows.filter((r) => r.selected);
+    // Times already set stay as they are unless the user asked to plan everything again.
+    const selectedToSchedule = rows.filter((r) => r.selected && (genReplanAll || !hasUsableTime(r)));
     if (selectedToSchedule.length === 0) {
-      setNotice("先勾选要排时间的稿件");
+      setNotice("没有要排时间的稿件");
       return;
     }
-    selectedToSchedule.forEach((r) => bumpRowVersion(r.rowId));
-    setRows((prev) => {
-      let slotIdx = 0;
-      return prev.map((r) => {
-        if (!r.selected) return r;
-        const dayOffset = Math.floor(slotIdx / perDay);
-        const idxInDay = slotIdx % perDay;
-        const scheduledMs = baseMs + dayOffset * 86400_000 + idxInDay * intervalMs;
-        slotIdx += 1;
+    const times = planBatchTimes({
+      rowIds: selectedToSchedule.map((r) => r.rowId),
+      baseMs,
+      perDay,
+      intervalMs,
+      keptMs: genReplanAll ? [] : rows.filter(hasUsableTime).map((r) => new Date(r.scheduledAt!).getTime()),
+    });
+    times.forEach((_, rowId) => bumpRowVersion(rowId));
+    setRows((prev) =>
+      prev.map((r) => {
+        const scheduledAt = times.get(r.rowId);
+        if (!scheduledAt) return r;
         return {
           ...r,
           // P0-3 safety: auto-scheduling ONLY sets time & timingMode, NEVER flips dry_run -> live!
           timingMode: "scheduled",
-          scheduledAt: new Date(scheduledMs).toISOString(),
+          scheduledAt,
           rowErrors: r.rowErrors.filter((e) => !e.includes("排期") && !e.includes("时间")),
           preflight: null,
         };
-      });
-    });
+      }),
+    );
     setShowScheduleGen(false);
     const keptDryCount = selectedToSchedule.filter((r) => r.executionMode === "dry_run").length;
+    const keptTimeCount = rows.filter((r) => r.selected).length - selectedToSchedule.length;
     setNotice(
       `已给 ${selectedToSchedule.length} 条排好时间` +
-        (keptDryCount > 0 ? `，其中 ${keptDryCount} 条仍是演练，不会发出去` : ""),
+        (keptDryCount > 0 ? `，其中 ${keptDryCount} 条仍是演练，不会发出去` : "") +
+        (keptTimeCount > 0 ? `。另外 ${keptTimeCount} 条的时间没有动` : ""),
     );
   };
 
@@ -1641,6 +1650,12 @@ export function BatchPublishView({
   const uncheckedRows = selectedRows.filter(
     (r) => r.preflight === null && r.rowErrors.length === 0 && !getRowScheduleError(r),
   );
+  const timedCount = selectedRows.filter(hasUsableTime).length;
+  const toPlanCount = genReplanAll ? selectedRows.length : selectedRows.length - timedCount;
+  const openScheduleGen = () => {
+    setGenReplanAll(false);
+    setShowScheduleGen(true);
+  };
   /** Starts from the accounts every ticked row already has. */
   const openAccountPicker = () => {
     const [first, ...rest] = selectedRows;
@@ -2074,7 +2089,7 @@ export function BatchPublishView({
             size="sm"
             variant="outline"
             disabled={selectedRows.length === 0}
-            onClick={() => setShowScheduleGen(true)}
+            onClick={openScheduleGen}
           >
             <CalendarClock className="h-3.5 w-3.5" />
             排时间
@@ -3223,7 +3238,7 @@ export function BatchPublishView({
                 onClick={() => {
                   setShowConfirmDialog(false);
                   setConfirmSnapshotRows(null);
-                  setShowScheduleGen(true);
+                  openScheduleGen();
                 }}
               >
                 帮我隔开
@@ -3554,10 +3569,33 @@ export function BatchPublishView({
       <Dialog
         open={showScheduleGen}
         onClose={() => setShowScheduleGen(false)}
-        title={`给 ${selectedRows.length} 条排时间`}
+        title={`给 ${toPlanCount} 条排时间`}
         description="按列表里的顺序，从上往下排。都是北京时间。"
       >
         <div className="space-y-3 text-xs">
+          {timedCount > 0 && (
+            <fieldset className="space-y-2 rounded-lg border border-border px-3 py-2.5">
+              <legend className="sr-only">已经定好时间的稿件怎么办</legend>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="radio"
+                  name="schedule-scope"
+                  checked={!genReplanAll}
+                  onChange={() => setGenReplanAll(false)}
+                />
+                只排还没定时间的 {selectedRows.length - timedCount} 条，定好的 {timedCount} 条不动
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="radio"
+                  name="schedule-scope"
+                  checked={genReplanAll}
+                  onChange={() => setGenReplanAll(true)}
+                />
+                {selectedRows.length} 条全部重排，定好的时间会被换掉
+              </label>
+            </fieldset>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block font-medium">从哪天开始</label>
@@ -3605,7 +3643,9 @@ export function BatchPublishView({
                 改成马上发
               </Button>
             )}
-            <Button onClick={handleGenerateSchedule}>排好</Button>
+            <Button disabled={toPlanCount === 0} onClick={handleGenerateSchedule}>
+              排好
+            </Button>
           </div>
         </div>
       </Dialog>

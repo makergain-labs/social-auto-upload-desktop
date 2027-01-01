@@ -124,6 +124,7 @@ from sadou.state_machine import (
     compute_idempotency_key,
     validate_transition,
 )
+from sadou.video_limits import check_video_limits
 
 
 def _waiting_failure_code(payload_json: str | None) -> str:
@@ -734,7 +735,8 @@ class PublishingServiceMixin:
         sql = "SELECT * FROM publish_jobs"
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
-        sql += " ORDER BY created_at ASC, id ASC"
+        # 同一批或紧挨着创建的任务时间会相同；id 是随机的，按它排会打乱投稿先后
+        sql += " ORDER BY created_at ASC, rowid ASC"
         rows = self.db.fetchall(sql, tuple(params))
         return [_row_to_job(r) for r in rows]
 
@@ -2023,6 +2025,7 @@ class PublishingServiceMixin:
                 f"无效的发布模式「{resolved_mode}」，仅支持 automatic / scheduled / manual"
             )
 
+        video_checks: dict[str, tuple[list[str], list[str]]] = {}
         for aid in account_ids:
             acc = self.get_account(aid)
             platform = acc["platform"]
@@ -2110,6 +2113,19 @@ class PublishingServiceMixin:
                 check["warnings"].append("该账号尚未登录，模拟投稿可继续，正式发布前需先扫码登录")
 
             policy = get_platform_policy(platform)
+            # video_errors 单独列出：命令行和 AI 助手提交时据此直接拦下
+            video_errors: list[str] = []
+            if content_type == "video" and check_file_exists:
+                if platform not in video_checks:
+                    video_checks[platform] = check_video_limits(policy, video_path)
+                video_problems, video_notes = video_checks[platform]
+                if dry_run:
+                    check["warnings"].extend(f"{p}，正式发布会被拦下" for p in video_problems)
+                else:
+                    video_errors = list(video_problems)
+                    check["errors"].extend(video_problems)
+                check["warnings"].extend(video_notes)
+
             recent_rows = self.db.fetchall(
                 """
                 SELECT j.id, j.platform, j.work_id, j.work_url, j.payload_json, j.updated_at,
@@ -2240,6 +2256,7 @@ class PublishingServiceMixin:
                     "errors": check["errors"],
                     "warnings": check["warnings"],
                     "limit_warnings": limit_warnings,
+                    "video_errors": video_errors,
                 }
             )
         return {"ok": not has_errors, "accounts": results}

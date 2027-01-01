@@ -67,6 +67,12 @@ def test_clean_risk_signal_drops_anything_off_the_list() -> None:
     assert clean_risk_signal("我的账号 abc 被封了") is None
 
 
+@pytest.fixture(autouse=True)
+def _own_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scheduler looks up the browser setting in the app's data folder; never use the real one."""
+    monkeypatch.setenv("SADOU_HOME", str(tmp_path / "home"))
+
+
 class _FillAdapter(EngineAdapter):
     """填好内容后等“用户”点击；控制文件里的 focus / confirm 会被记下来。"""
 
@@ -283,6 +289,26 @@ def test_too_frequent_pauses_only_that_accounts_queue(tmp_path: Path) -> None:
         assert svc.get_job(ids[1])["status"] not in {"running", "failed", "success"}
 
     _with_scheduler(tmp_path, adapter, body)
+
+
+def test_queue_keeps_creation_order_when_times_are_equal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Windows clock can give several new jobs the same time; their random ids must not decide the order."""
+    monkeypatch.setattr("sadou.services.publishing._utc_now", lambda: "2026-01-01T00:00:00+00:00")
+    db = Database(tmp_path / "state.db")
+    db.init_schema()
+    svc = ControlPlaneService(db, tmp_path / "profiles")
+    try:
+        acc = svc.create_account("douyin", "A", account_id="acc_a")
+        created = []
+        for i in range(8):
+            batch = svc.create_batch_with_jobs(
+                title_hint=f"t{i}", video_path=f"/tmp/{i}.mp4", video_sha256=f"sha{i}",
+                jobs_spec=[{"account_id": acc["id"], "payload": {"title": f"t{i}"}}],
+            )
+            created.append(batch["jobs"][0]["id"])
+        assert [j["id"] for j in svc.list_jobs()] == created
+    finally:
+        db.close()
 
 
 def test_invalid_commit_mode_is_refused(tmp_path: Path) -> None:

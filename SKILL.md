@@ -16,6 +16,7 @@ description: Manage multi-platform creator accounts and submit anti-double-post 
 
 5. **The user clicks publish.** By default (`commit_mode: "manual"`) the app opens a browser window, fills everything in and waits (`waiting_human`). Tell the user to check it and click publish there. Only pass `--auto-publish` / `"commit_mode": "auto"` when the user asked for it: some platforms forbid automatic publishing and may limit the account.
 6. **Ask before going over the suggested frequency.** If a submit is refused because of posting frequency, ask the user first, then repeat with `--confirm-over-limit` / `"confirm_over_limit": true`.
+7. **A video that breaks a platform's length or size limit is refused.** `--confirm-over-limit` does not override this. Use another video or drop those accounts. Only Dayu and Zhihu limits are checked so far.
 
 ## CLI Quick Reference (`sadou --json`)
 

@@ -81,6 +81,13 @@ class PlatformPolicy:
     risk_level: str = "normal"  # "normal" | "high"
     min_interval_seconds: int = 30 * 60
     max_per_24h: int = 6
+    # 视频文件限制，只填上传程序里已有的数值；没填不代表平台没有限制。
+    video_min_bytes: int | None = None
+    video_max_bytes: int | None = None
+    video_min_seconds: int | None = None
+    video_max_seconds: int | None = None
+    video_portrait_max_bytes: int | None = None
+    video_portrait_max_seconds: int | None = None
     notes: str = ""
 
     def supports_draft_for(self, content_type: str) -> bool:
@@ -322,6 +329,11 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         schedule_min_lead_seconds=7200,
         schedule_max_lead_seconds=7 * 86400,
         schedule_minute_step=5,
+        # 与 dayu_uploader/main.py 的 validate_upload_args 一致
+        video_min_seconds=5,
+        video_max_bytes=10 * 1024**3,
+        video_portrait_max_bytes=5 * 1024**3,
+        video_portrait_max_seconds=30 * 60,
         notes="标题 5~60 字；视频发布必填封面，定时需提前 2 小时且按 5 分钟步进（7 天内）。",
     ),
     "zhihu": PlatformPolicy(
@@ -338,6 +350,10 @@ PLATFORM_POLICIES: dict[str, PlatformPolicy] = {
         supports_delete=False,
         schedule_min_lead_seconds=1800,
         schedule_max_lead_seconds=48 * 3600,
+        # 与 zhihu_uploader/constants.py 一致；恰好 100 KB 也会被拒绝，所以加 1
+        video_min_bytes=100 * 1024 + 1,
+        video_max_bytes=20 * 1024**3,
+        video_max_seconds=4 * 3600,
         categories=("科技", "互联网", "人工智能", "数码", "商业", "职场", "教育", "生活", "文化", "科学"),
         notes="支持文章保留原位插图及视频原创/领域分类声明；支持核验与仅填写不发布。",
     ),
