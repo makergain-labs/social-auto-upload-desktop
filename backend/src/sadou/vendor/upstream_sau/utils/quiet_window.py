@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from typing import Any
 
 _shown_to_user = False
@@ -177,13 +178,14 @@ def _win_send_to_back() -> None:
         return True
 
     user.EnumWindows(_collect, 0)
-    front = user.GetForegroundWindow()
-    for hwnd in found:
-        if hwnd == front:
-            # 先最小化，系统会把焦点还给用户刚才的窗口；再不抢焦点地还原
+    if user.GetForegroundWindow() in found:
+        # 全部最小化，系统会把焦点还给用户刚才的窗口；只收前面那个的话，焦点会落到自己的另一个窗口上
+        for hwnd in found:
             user.ShowWindow(hwnd, 6)
+        time.sleep(0.2)
+    for hwnd in found:
         if user.IsIconic(hwnd):
-            user.ShowWindow(hwnd, 4)
+            user.ShowWindow(hwnd, 4)  # 还原，但不抢焦点
         # HWND_BOTTOM；不改大小和位置，不激活
         user.SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
 

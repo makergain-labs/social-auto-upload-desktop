@@ -57,7 +57,7 @@ def test_bridge_passes_quiet_window_for_posts_only(tmp_path: Path) -> None:
 
     assert env(action="publish_video") == "1"
     assert env(action="publish_video", headless=True) == "0"
-    assert env(action="login") == "0"
+    assert env(action="login_account") == "0"
 
 
 def _blocked_scheduler(tmp_path: Path, body: Any) -> None:
