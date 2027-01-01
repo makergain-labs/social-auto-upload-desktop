@@ -29,6 +29,7 @@ import { AddAccountDialog } from "@/components/AddAccountDialog";
 import {
   tryExtractGoogleClientSecret,
 } from "@/components/OfficialApiGuide";
+import { LoginImport } from "@/components/LoginImport";
 import { OpenBackendButton } from "@/components/OpenBackendButton";
 import { AccountAvatar, PlatformIcon, getGroupColor } from "@/components/PlatformIcon";
 import { Badge } from "@/components/ui/badge";
@@ -940,6 +941,34 @@ export function AccountsView({
     return ordered;
   }, [filteredAccounts]);
 
+  const startLogin = async (accountId: string, name: string, account: Account | null) => {
+    setBusyAccountId(accountId);
+    try {
+      const sess = await sauApi.startAccountLogin(accountId);
+      applySession(sess);
+      if (sess.status === "failed") {
+        setFeedbackTone("error");
+        setFeedbackAccount(account);
+        setFeedback(`${name} 扫码登录失败：${sess.message}`);
+      } else {
+        const caution = getLoginSessionCaution(sess);
+        setFeedbackTone("info");
+        setFeedbackAccount(null);
+        setFeedback(
+          caution
+            ? `${name}：${getLoginSessionHeadline(sess)}（${caution}）`
+            : `${name}：${getLoginSessionHeadline(sess)}`,
+        );
+      }
+    } catch (err) {
+      setFeedbackTone("error");
+      setFeedback(`${name} 启动扫码登录失败：${err instanceof Error ? err.message : String(err)}`);
+      setFeedbackAccount(account);
+    } finally {
+      setBusyAccountId((curr) => (curr === accountId ? null : curr));
+    }
+  };
+
   const handleBatchCheck = async () => {
     if (filteredAccounts.length === 0 || batchChecking) return;
     setBatchChecking(true);
@@ -1070,10 +1099,18 @@ export function AccountsView({
           </span>
         </div>
         {tab === "accounts" ? (
-          <Button size="sm" onClick={() => setShowAddAccount(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            添加账号
-          </Button>
+          <div className="flex items-center gap-2">
+            <LoginImport
+              onRefresh={onRefresh}
+              onLogin={(accountId, name) =>
+                void startLogin(accountId, name, accounts.find((a) => a.id === accountId) ?? null)
+              }
+            />
+            <Button size="sm" onClick={() => setShowAddAccount(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              添加账号
+            </Button>
+          </div>
         ) : (
           <Button size="sm" onClick={() => setShowAddGroup(true)}>
             <Plus className="h-3.5 w-3.5" />
@@ -1699,35 +1736,7 @@ export function AccountsView({
                       size="sm"
                       className="h-7 gap-1 px-2 text-[11px]"
                       disabled={isBusy}
-                      onClick={async () => {
-                        setBusyAccountId(acc.id);
-                        try {
-                          const sess = await sauApi.startAccountLogin(acc.id);
-                          applySession(sess);
-                          if (sess.status === "failed") {
-                            setFeedbackTone("error");
-                            setFeedbackAccount(acc);
-                            setFeedback(`${acc.display_name} 扫码登录失败：${sess.message}`);
-                          } else {
-                            const caution = getLoginSessionCaution(sess);
-                            setFeedbackTone("info");
-                            setFeedbackAccount(null);
-                            setFeedback(
-                              caution
-                                ? `${acc.display_name}：${getLoginSessionHeadline(sess)}（${caution}）`
-                                : `${acc.display_name}：${getLoginSessionHeadline(sess)}`,
-                            );
-                          }
-                        } catch (err) {
-                          setFeedbackTone("error");
-                          setFeedback(
-                            `${acc.display_name} 启动扫码登录失败：${err instanceof Error ? err.message : String(err)}`,
-                          );
-                          setFeedbackAccount(acc);
-                        } finally {
-                          setBusyAccountId((curr) => (curr === acc.id ? null : curr));
-                        }
-                      }}
+                      onClick={() => void startLogin(acc.id, acc.display_name, acc)}
                     >
                       {isBusy ? (
                         <Loader2 className="h-3 w-3 animate-spin" />

@@ -81,7 +81,8 @@ async def check_dayu_account(account_file: str | Path) -> bool:
     account_file = Path(account_file)
     if not account_file.is_file():
         return False
-    expected = load_dayu_identity(account_file)
+    from utils.import_binding import load_binding, save_binding
+    expected = load_binding(account_file, load_dayu_identity)
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
             executable_path=LOCAL_CHROME_PATH or None, channel="chrome", headless=True,
@@ -94,7 +95,9 @@ async def check_dayu_account(account_file: str | Path) -> bool:
             if await page.locator('iframe[src*="uop.dayu.com/cas/"]').count():
                 return False
             actual = await read_dayu_identity(page)
-            if actual["wmid"] != expected["wmid"]:
+            if expected is None:
+                save_binding(account_file, actual)
+            elif actual["wmid"] != expected["wmid"]:
                 raise RuntimeError("大鱼号主体与账号文件绑定不一致")
             from utils.account_identity import extract_and_write_platform_identity
             await extract_and_write_platform_identity(

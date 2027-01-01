@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>撒豆登录助手</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { width: 268px; margin: 0; padding: 16px; font: 13px/1.6 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; }
+      h1 { margin: 0 0 4px; font-size: 15px; }
+      p { margin: 0 0 12px; }
+      button { width: 100%; height: 36px; border: 0; border-radius: 8px; background: #111827; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+      button:disabled { opacity: 0.55; cursor: default; }
+      #status { margin: 12px 0 0; }
+      #status:empty { display: none; }
+      .error { color: #b42318; }
+      .ok { color: #067647; }
+      @media (prefers-color-scheme: dark) {
+        button { background: #f3f4f6; color: #111827; }
+        .error { color: #fda29b; }
+        .ok { color: #75e0a7; }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>发送到撒豆</h1>
+    <p>只发送撒豆支持的创作平台，只发给这台电脑上的撒豆。</p>
+    <button id="send" type="button">发送</button>
+    <p id="status" role="status"></p>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

@@ -46,6 +46,8 @@ What each platform supports differs. See the [Chinese README](README.md#支持�
 2. Download from [Releases](https://github.com/makergain-labs/social-auto-upload-desktop/releases): `Sadou-mac-<version>.pkg` (macOS 14+) or `Sadou-Setup-<version>.exe` (Windows 10/11 x64).
 3. Open the app, add an account, log in, and create your first post.
 
+Already logged in in your everyday browser, or moving to another computer? Use **导入登录** (Import logins) on the accounts page: import from Chrome, Edge or Brave, paste cookies, or bring everything over in an encrypted move file. Bilibili, YouTube and X cannot be imported from a browser and need a login in the app. A platform may still ask you to log in again.
+
 ## Development
 
 ```bash

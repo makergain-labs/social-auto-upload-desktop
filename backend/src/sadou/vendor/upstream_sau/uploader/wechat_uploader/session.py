@@ -133,7 +133,8 @@ async def check_wechat_account(account_file: str | Path, headless: bool = True) 
     account_file = Path(account_file)
     if not account_file.is_file():
         return False
-    expected = load_wechat_identity(account_file)
+    from utils.import_binding import load_binding, save_binding
+    expected = load_binding(account_file, load_wechat_identity)
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(**browser_launch_kwargs(headless))
         try:
@@ -146,7 +147,9 @@ async def check_wechat_account(account_file: str | Path, headless: bool = True) 
             if wechat_is_login_url(page.url) or wechat_token_from_url(page.url) is None:
                 return False
             actual = await read_wechat_identity(page)
-            if actual["nickname"] != expected["nickname"]:
+            if expected is None:
+                save_binding(account_file, actual)
+            elif actual["nickname"] != expected["nickname"]:
                 raise RuntimeError("微信公众号当前账号与本地绑定不一致")
             from utils.account_identity import extract_and_write_platform_identity
             await extract_and_write_platform_identity(

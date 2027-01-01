@@ -136,6 +136,34 @@ export interface OpenApiAccountIdentityVerifyRequest {
   source?: string | null;
 }
 
+export interface OpenApiAccountMoveExportRequest {
+  directory: string;
+  password: string;
+}
+
+export interface OpenApiAccountMoveExportResponse {
+  count: number;
+  filename: string;
+  path: string;
+}
+
+export interface OpenApiAccountMoveImportRequest {
+  password: string;
+  path: string;
+}
+
+export interface OpenApiAccountMoveImportResponse {
+  accounts: Array<OpenApiAccountMoveItem>;
+}
+
+export interface OpenApiAccountMoveItem {
+  account_id: string;
+  display_name: string;
+  message: string;
+  platform: string;
+  state: "kept" | "check" | "login";
+}
+
 export interface OpenApiAccountResponse {
   api_configured?: boolean;
   auth_mode?: "api" | "browser" | "both" | null;
@@ -440,6 +468,59 @@ export interface OpenApiLoginFocusResponse {
   focused: boolean;
   message: string;
   ok: boolean;
+}
+
+export interface OpenApiLoginImportApplyRequest {
+  account_id?: string | null;
+  inbox_id: string;
+  platform: string;
+}
+
+export interface OpenApiLoginImportApplyResponse {
+  account_id: string;
+  display_name: string;
+  message: string;
+  ok: boolean;
+  platform: string;
+}
+
+export interface OpenApiLoginImportChoice {
+  id: string;
+  name: string;
+}
+
+export interface OpenApiLoginImportItem {
+  accounts: Array<OpenApiLoginImportChoice>;
+  label: string;
+  logged_in: "yes" | "maybe";
+  matched_account_id?: string | null;
+  needs_choice: boolean;
+  platform: string;
+}
+
+export interface OpenApiLoginImportPasteRequest {
+  platform?: string | null;
+  text: string;
+}
+
+export interface OpenApiLoginImportPlatform {
+  label: string;
+  platform: string;
+}
+
+export interface OpenApiLoginImportState {
+  browser: string;
+  inbox_id?: string | null;
+  items: Array<OpenApiLoginImportItem>;
+  platforms: Array<OpenApiLoginImportPlatform>;
+  unsupported: Array<OpenApiLoginImportUnsupported>;
+  waiting: boolean;
+}
+
+export interface OpenApiLoginImportUnsupported {
+  label: string;
+  platform: string;
+  reason: string;
 }
 
 export interface OpenApiLoginSessionResponse {
@@ -804,6 +885,8 @@ export const API_ROUTES = [
   { method: "POST", path: "/api/v1/account-groups/{group_id}/members" },
   { method: "PUT", path: "/api/v1/account-groups/{group_id}/members" },
   { method: "DELETE", path: "/api/v1/account-groups/{group_id}/members/{account_id}" },
+  { method: "POST", path: "/api/v1/account-move/export" },
+  { method: "POST", path: "/api/v1/account-move/import" },
   { method: "GET", path: "/api/v1/accounts" },
   { method: "POST", path: "/api/v1/accounts" },
   { method: "POST", path: "/api/v1/accounts/embedded-browser/release-all" },
@@ -893,6 +976,12 @@ export const API_ROUTES = [
   { method: "DELETE", path: "/api/v1/kv/{key}" },
   { method: "GET", path: "/api/v1/kv/{key}" },
   { method: "PUT", path: "/api/v1/kv/{key}" },
+  { method: "DELETE", path: "/api/v1/login-import" },
+  { method: "GET", path: "/api/v1/login-import" },
+  { method: "POST", path: "/api/v1/login-import/apply" },
+  { method: "POST", path: "/api/v1/login-import/extension" },
+  { method: "POST", path: "/api/v1/login-import/paste" },
+  { method: "POST", path: "/api/v1/login-import/start" },
   { method: "POST", path: "/api/v1/logs/client-error" },
   { method: "GET", path: "/api/v1/logs/export" },
   { method: "POST", path: "/api/v1/logs/prune" },

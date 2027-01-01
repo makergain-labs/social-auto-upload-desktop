@@ -1,5 +1,19 @@
 /** Domain types, platform catalog, and pure helpers for Sadou desktop API. */
 
+import type {
+  OpenApiAccountMoveExportResponse,
+  OpenApiAccountMoveImportResponse,
+  OpenApiLoginImportApplyResponse,
+  OpenApiLoginImportItem,
+  OpenApiLoginImportState,
+} from "./generated";
+
+export type AccountMoveExportResult = OpenApiAccountMoveExportResponse;
+export type AccountMoveImportResult = OpenApiAccountMoveImportResponse;
+export type LoginImportApplyResult = OpenApiLoginImportApplyResponse;
+export type LoginImportItem = OpenApiLoginImportItem;
+export type LoginImportState = OpenApiLoginImportState;
+
 export interface DaemonConnection {
   host: string;
   port: number;

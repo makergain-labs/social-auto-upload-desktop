@@ -5,7 +5,11 @@ import {
   getAccountDisplayName,
   type Account,
   type AccountGroup,
+  type AccountMoveExportResult,
+  type AccountMoveImportResult,
   type BrowserListResponse,
+  type LoginImportApplyResult,
+  type LoginImportState,
   type LoginSessionInfo,
   type OpenBrowserItem,
   type ThreadsCredentialsStatus,
@@ -265,6 +269,31 @@ export const accountsApi = {
     }),
   deleteAccount: (id: string) =>
     apiRequest<{ deleted: boolean }>(`/api/v1/accounts/${id}`, { method: "DELETE" }),
+  startLoginImport: () => apiRequest<LoginImportState>("/api/v1/login-import/start", { method: "POST" }),
+  getLoginImport: () => apiRequest<LoginImportState>("/api/v1/login-import"),
+  stopLoginImport: () => apiRequest<{ ok: boolean }>("/api/v1/login-import", { method: "DELETE" }),
+  pasteLoginImport: (body: { text: string; platform: string | null }) =>
+    apiRequest<LoginImportState>("/api/v1/login-import/paste", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  openLoginExtensionFolder: () =>
+    apiRequest<{ ok: boolean; path: string }>("/api/v1/login-import/extension", { method: "POST" }),
+  applyLoginImport: (body: { inbox_id: string; platform: string; account_id: string | null }) =>
+    apiRequest<LoginImportApplyResult>("/api/v1/login-import/apply", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  exportAccountMove: (body: { password: string; directory: string }) =>
+    apiRequest<AccountMoveExportResult>("/api/v1/account-move/export", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  importAccountMove: (body: { password: string; path: string }) =>
+    apiRequest<AccountMoveImportResult>("/api/v1/account-move/import", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   checkAccount: (id: string, online = false) =>
     apiRequest<{ ok: boolean; health_status: string; message: string }>(
       `/api/v1/accounts/${id}/check${online ? "?online=true" : ""}`,

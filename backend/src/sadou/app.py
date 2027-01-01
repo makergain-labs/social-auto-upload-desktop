@@ -24,6 +24,7 @@ from sadou.config import Settings, ensure_secure_dir, exclude_from_macos_backup
 from sadou.db import Database
 from sadou.events import EventBus
 from sadou.logging_store import default_retention_days, prune_old_logs, setup_file_logging
+from sadou.login_import import LoginImportManager
 from sadou.login_sessions import LoginSessionManager
 from sadou.notifier import Notifier
 from sadou.routers import register_routers
@@ -172,6 +173,9 @@ def create_app(
         app.state.account_locks = account_locks
         app.state.manual_browsers = manual_browsers
         app.state.login_sessions = login_sessions
+        app.state.login_import = LoginImportManager(
+            on_received=lambda: event_bus.publish("login_import_received", {})
+        )
         app.state.scheduler = scheduler
         if enable_scheduler:
             scheduler.start()
@@ -181,6 +185,7 @@ def create_app(
             yield
         finally:
             logger.info("Daemon shutting down (v%s)", __version__)
+            app.state.login_import.stop()
             await login_sessions.stop_all()
             await manual_browsers.shutdown()
             if enable_scheduler:

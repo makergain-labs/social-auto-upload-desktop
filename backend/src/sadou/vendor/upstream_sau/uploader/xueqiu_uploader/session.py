@@ -80,7 +80,8 @@ async def check_xueqiu_account(account_file: str | Path, headless=False) -> bool
     account_file = Path(account_file)
     if not account_file.is_file():
         return False
-    expected = load_xueqiu_identity(account_file)
+    from utils.import_binding import load_binding, save_binding
+    expected = load_binding(account_file, load_xueqiu_identity)
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
             executable_path=LOCAL_CHROME_PATH or None, channel="chrome", headless=headless,
@@ -95,7 +96,9 @@ async def check_xueqiu_account(account_file: str | Path, headless=False) -> bool
             if target.hostname in {"xueqiu.com", "www.xueqiu.com"} and target.path == "/account/login":
                 return False
             actual = await read_xueqiu_identity(page)
-            if actual["uid"] != expected["uid"]:
+            if expected is None:
+                save_binding(account_file, actual)
+            elif actual["uid"] != expected["uid"]:
                 raise RuntimeError("雪球会话主体与本地绑定不一致")
             from utils.account_identity import extract_and_write_platform_identity
             await extract_and_write_platform_identity(

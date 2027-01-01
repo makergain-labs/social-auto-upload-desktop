@@ -7,6 +7,7 @@ from sadou.routers import (
     ai,
     drafts_templates,
     embedded_browser,
+    login_import,
     media,
     oauth,
     publishing,
@@ -19,6 +20,7 @@ def register_routers(app: FastAPI) -> None:
     """Register all domain routers preserving static-before-dynamic path order."""
     app.include_router(system.router)
     app.include_router(embedded_browser.router)
+    app.include_router(login_import.router)
     app.include_router(accounts.router)
     app.include_router(oauth.router)
     app.include_router(media.router)

@@ -82,7 +82,8 @@ async def check_zhihu_account(account_file: str | Path, headless: bool = True) -
     account_file = Path(account_file)
     if not account_file.is_file():
         return False
-    expected = load_zhihu_identity(account_file)
+    from utils.import_binding import load_binding, save_binding
+    expected = load_binding(account_file, load_zhihu_identity)
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
             executable_path=LOCAL_CHROME_PATH or None, channel="chrome", headless=headless,
@@ -97,7 +98,9 @@ async def check_zhihu_account(account_file: str | Path, headless: bool = True) -
             if target.path.startswith(("/signin", "/account/unlogin")):
                 return False
             actual = await read_zhihu_identity(page)
-            if actual != expected:
+            if expected is None:
+                save_binding(account_file, actual)
+            elif actual != expected:
                 raise RuntimeError("知乎当前页头与本地账号绑定不一致")
             from utils.account_identity import extract_and_write_platform_identity
             await extract_and_write_platform_identity(

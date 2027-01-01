@@ -1,0 +1,48 @@
+{
+  "manifest_version": 3,
+  "name": "撒豆登录助手",
+  "version": "1.0.0",
+  "description": "把这个浏览器里已经登录的创作平台发送到本机的撒豆，不用重新登录。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwmRG+SZHnHf1fX6nh5euziE0BRCvxIL8950fz+Ji/Hy+kuHUmbstrOeplgGsWB244gdbFTvGlmeK4hkuysrpt4B4dmzeNHJZJ423VM1hG75O5pTYYggrtXLXQ4lJJfiAMYG02z594Q7bRziJO44HwS5EpnO/qc92+3gLJqg4cfJANh4S3dRaFPch03FVamJwh8ytJsEpyjliqnoVSSef+ZmdtMpy2pz9tOX5I7kxURx6dPDEeiur8flVZ0315tNWrOG9ecxlgqHzI58F+4SxywV7rohHTnSVQkBT7iwn9SadkEFNsKYNdztDMOuBXPTP17wEopG0mQtwX2Ap0B5EiwIDAQAB",
+  "minimum_chrome_version": "110",
+  "icons": {
+    "32": "icon32.png",
+    "128": "icon128.png"
+  },
+  "action": {
+    "default_title": "发送到撒豆",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "32": "icon32.png"
+    }
+  },
+  "permissions": [
+    "cookies",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://*.douyin.com/*",
+    "https://*.bytedance.com/*",
+    "https://*.snssdk.com/*",
+    "https://*.kuaishou.com/*",
+    "https://*.toutiao.com/*",
+    "https://*.weibo.com/*",
+    "https://*.weibo.cn/*",
+    "https://*.dayu.com/*",
+    "https://*.uc.cn/*",
+    "https://*.zhihu.com/*",
+    "https://*.alipay.com/*",
+    "https://*.hupu.com/*",
+    "https://*.xueqiu.com/*",
+    "https://*.tiktok.com/*",
+    "https://*.instagram.com/*",
+    "https://*.facebook.com/*",
+    "https://*.threads.net/*",
+    "https://*.threads.com/*",
+    "https://*.iqiyi.com/*",
+    "https://*.xiaoyuzhoufm.com/*",
+    "https://*.qq.com/*",
+    "https://*.baidu.com/*",
+    "http://127.0.0.1/*"
+  ]
+}
