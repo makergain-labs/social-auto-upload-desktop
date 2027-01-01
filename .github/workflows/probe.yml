@@ -1,0 +1,16 @@
+name: window-probe
+on:
+  push:
+    branches: [claude/window-probe]
+jobs:
+  probe:
+    strategy: {fail-fast: false, matrix: {os: [macos-latest, windows-latest]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      - working-directory: backend
+        run: |
+          uv sync --extra engine
+          uv run pytest -v -rA tests/test_quiet_window.py tests/test_manual_publish_browser.py tests/test_manual_browser_sessions.py tests/test_browser_headless_and_cleanup.py
