@@ -1,5 +1,11 @@
 # Project Rules
 
+## Git Workflow
+
+- 目前只有一人开发，没有其他协作者：后续直接在 `main` 分支开发，不需要另开功能分支或 PR。有新协作者加入时再调整。
+- 推送、打 tag 和发布仍需用户当次明确授权；不得强推，不得覆盖或丢弃未提交的改动。
+- 工作流里的外部 Action 固定到完整提交 SHA，并在行尾注释原版本标签。`dtolnay/rust-toolchain` 必须使用 `master` 历史中的 SHA，并显式写 `toolchain: stable`。
+
 ## UI Conventions
 
 - 工作台（`desktop/src/components/DashboardView.tsx`）不得显示「需要人工处理的异常」列表卡片或内联人工核对/异常处理列表。
