@@ -307,9 +307,16 @@ async def _extract_and_write_douyin_identity(page: Page, context, account_file: 
         douyin_logger.warning(_msg("⚠️", f"提取抖音账号昵称/头像失败（不影响登录）: {exc}"))
 
 
+class DouyinPageNotLoaded(RuntimeError):
+    """页面没加载出来，不代表登录失效。"""
+
+
 async def cookie_auth(account_file):
+    """登录有效返回 True，失效返回 False；三次都没打开页面时抛 DouyinPageNotLoaded。"""
     if not os.path.exists(account_file):
         return False
+    page_loaded = False
+    reason = ""
 
     use_headless = os.environ.get("DOUYIN_COOKIE_AUTH_HEADLESS", "true").lower() in ("1", "true", "yes")
     launch_kwargs = _build_launch_kwargs(
@@ -324,19 +331,28 @@ async def cookie_auth(account_file):
                 page = await context.new_page()
                 await page.goto("https://creator.douyin.com/creator-micro/content/upload", wait_until="domcontentloaded", timeout=90000)
                 await page.wait_for_timeout(2500)  # 等页面稳定，避免瞬时跳转误判
+                page_loaded = page_loaded or not page.url.startswith("chrome-error://")
                 has_login = await page.get_by_text("手机号登录").count() or await page.get_by_text("扫码登录").count()
                 if "content/upload" in page.url and not has_login:
                     await _extract_and_write_douyin_identity(page, context, account_file)
                     return True
-            except Exception:
-                pass
+            except Exception as exc:
+                reason = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
             finally:
                 await browser.close()
+    if not page_loaded:
+        raise DouyinPageNotLoaded(f"抖音创作者中心没有加载出来（timeout），暂时无法判断登录状态：{reason}")
     return False
 
 
 async def douyin_setup(account_file, handle=False, return_detail=False, qrcode_callback=None, headless: bool = LOCAL_CHROME_HEADLESS, cdp_url: str | None = None):
-    if not os.path.exists(account_file) or not await cookie_auth(account_file):
+    try:
+        ready = os.path.exists(account_file) and await cookie_auth(account_file)
+    except DouyinPageNotLoaded:
+        if not handle:
+            raise
+        ready = False
+    if not ready:
         if not handle:
             result = _build_login_result(False, "cookie_invalid", "cookie文件不存在或已失效", account_file)
             return result if return_detail else False
