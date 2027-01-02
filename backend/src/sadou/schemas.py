@@ -338,7 +338,24 @@ class AccountActionResponse(BaseModel):
     ok: bool
     health_status: str
     message: str
+    inconclusive: bool = False
     events: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class AccountsCheckRequest(BaseModel):
+    account_ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class AccountsCheckItem(BaseModel):
+    account_id: str
+    ok: bool
+    health_status: str
+    message: str
+    inconclusive: bool = False
+
+
+class AccountsCheckResponse(BaseModel):
+    items: list[AccountsCheckItem]
 
 
 class LoginStartRequest(BaseModel):

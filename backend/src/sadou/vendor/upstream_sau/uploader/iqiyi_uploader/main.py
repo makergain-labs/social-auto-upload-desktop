@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from patchright.async_api import Page, async_playwright
 
+from utils import login_check
 from conf import LOCAL_CHROME_PATH, YT_PROXY
 from uploader.base_video import BaseVideoUploader
 from utils.log import iqiyi_logger
@@ -174,6 +175,7 @@ async def iqiyi_cookie_auth(account_file: str | Path, *, proxy: str | None = Non
             return False
         except Exception as exc:
             iqiyi_logger.warning(f"爱奇艺登录态核验异常: {exc}")
+            login_check.inconclusive(exc)
             return False
         finally:
             await browser.close()

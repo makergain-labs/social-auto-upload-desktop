@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { describeAutoCheck, setAccountsCheckProgress, summarizeAccountChecks, useAccountsCheckProgress } from "@/lib/accountCheck";
 import { MOTION_SPRINGS, MOTION_TRANSITIONS } from "@/lib/motion";
 import {
   AlertTriangle,
@@ -128,7 +129,7 @@ export function AccountsView({
   const [healthFilter, setHealthFilter] = useState<"all" | "ok" | "auth_required" | "unknown">("all");
   const [groupByPlatform, setGroupByPlatform] = useState<boolean>(readInitialGroupByPlatform);
   const [batchChecking, setBatchChecking] = useState(false);
-  const [batchCheckProgress, setBatchCheckProgress] = useState<string | null>(null);
+  const checkProgress = useAccountsCheckProgress();
 
   const changeLayoutMode = (next: AccountLayoutMode) => {
     setLayoutMode(next);
@@ -969,30 +970,27 @@ export function AccountsView({
     }
   };
 
+  const autoCheckLine = describeAutoCheck(accounts);
+
   const handleBatchCheck = async () => {
     if (filteredAccounts.length === 0 || batchChecking) return;
+    const ids = filteredAccounts.map((acc) => acc.id);
     setBatchChecking(true);
-    let okCount = 0;
-    let warnCount = 0;
+    setAccountsCheckProgress({ done: 0, total: ids.length });
     try {
-      for (let i = 0; i < filteredAccounts.length; i += 1) {
-        const acc = filteredAccounts[i];
-        setBatchCheckProgress(`检测中 ${i + 1}/${filteredAccounts.length}：${acc.display_name}`);
-        try {
-          const res = await sauApi.checkAccount(acc.id, true);
-          if (res.health_status === "ok") okCount += 1;
-          else warnCount += 1;
-        } catch {
-          warnCount += 1;
-        }
-      }
-      setFeedbackTone(warnCount > 0 ? "info" : "success");
+      const { items } = await sauApi.checkAccounts(ids);
+      const summary = summarizeAccountChecks(items);
+      setFeedbackTone(summary.allOk ? "success" : "info");
       setFeedbackAccount(null);
-      setFeedback(`批量检测完成：共 ${filteredAccounts.length} 个账号，已登录 ${okCount} 个，需关注/待登录 ${warnCount} 个。`);
+      setFeedback(summary.text);
       onRefresh();
+    } catch (err) {
+      setFeedbackTone("error");
+      setFeedbackAccount(null);
+      setFeedback(`批量检测没有完成：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBatchChecking(false);
-      setBatchCheckProgress(null);
+      setAccountsCheckProgress(null);
     }
   };
 
@@ -1341,7 +1339,7 @@ export function AccountsView({
                             <ShieldCheck className="h-3.5 w-3.5" />
                           )}
                           {batchChecking
-                            ? batchCheckProgress ?? "检测中..."
+                            ? `检测中 ${checkProgress?.done ?? 0}/${checkProgress?.total ?? filteredAccounts.length}`
                             : `批量检测 (${filteredAccounts.length})`}
                         </Button>
 
@@ -1399,6 +1397,10 @@ export function AccountsView({
                             <span>列表</span>
                           </button>
                         </div>
+                      </div>
+                      <div className="flex w-full items-center gap-1.5 px-1 pb-0.5 text-[11px] text-muted-foreground">
+                        <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-600" />
+                        <span>{autoCheckLine}</span>
                       </div>
                     </div>
                   );

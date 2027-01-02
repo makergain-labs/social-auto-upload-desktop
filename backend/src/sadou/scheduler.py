@@ -245,6 +245,9 @@ class JobScheduler:
         """正在上传和填写的任务数；等用户点发布的窗口不占名额。"""
         return sum(1 for jid in self._active_tasks if jid not in self._awaiting_user)
 
+    def is_posting(self) -> bool:
+        return self._busy_count() > 0
+
     def _write_control(self, job_id: str, **fields: Any) -> bool:
         path = self._control_files.get(job_id)
         if path is None:

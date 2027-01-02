@@ -14,6 +14,7 @@ from patchright.async_api import Page
 from patchright.async_api import Playwright
 from patchright.async_api import async_playwright
 
+from utils import login_check
 from conf import DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import select_all_shortcut, set_init_script
@@ -407,9 +408,11 @@ async def cookie_auth(account_file):
                     return False
                 # 都没命中：保守判定为失效，避免假阳性
                 kuaishou_logger.warning(_msg("😵", "无法确认 cookie 有效性，按失效处理"))
+                login_check.inconclusive("页面上没有上传按钮，也没有登录提示")
                 return False
         except Exception as exc:
             kuaishou_logger.warning(_msg("😵", f"cookie 校验时出错，按失效处理: {exc}"))
+            login_check.inconclusive(exc)
             return False
         finally:
             await browser.close()

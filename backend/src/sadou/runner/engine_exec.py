@@ -435,6 +435,16 @@ def _terminate_child_proc(proc: subprocess.Popen[str]) -> None:
         pass
 
 
+def _classify_login_check(lines: list[str], code: str, message: str) -> tuple[str, str]:
+    """检测命令失败时，分清“确认失效”和“网页没打开、没查清”。"""
+    for line in reversed(lines):
+        if "[login-check] inconclusive" in line:
+            return "network", f"网页没有正常打开，这次没查清登录状态（{line.split(':', 1)[-1].strip()[:200]}）"
+    if code == "engine_bug" and lines and lines[-1].strip() == "invalid":
+        return "auth_required", "登录已失效，需要重新登录"
+    return code, message
+
+
 def _stream_upstream_command(
     req: RunnerRequest,
     *,
@@ -625,6 +635,8 @@ def _stream_upstream_command(
                 exit_code = proc.wait(timeout=10)
             if exit_code != 0:
                 code, message = _classify_upstream_error(collected_lines, exit_code)
+                if req.action == "check_account":
+                    code, message = _classify_login_check(collected_lines, code, message)
                 _emit(
                     make_log_event(
                         f"执行引擎异常退出 (exit_code={exit_code}, code={code}): {message}",

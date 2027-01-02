@@ -20,6 +20,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal
 from urllib.parse import unquote, urlparse
 
@@ -58,6 +59,8 @@ from sadou.file_picker import pick_local_files
 from sadou.spreadsheet import parse_spreadsheet_bytes
 from sadou.schemas import (
     AccountActionResponse,
+    AccountsCheckRequest,
+    AccountsCheckResponse,
     AccountCreateRequest,
     AccountGroupCreateRequest,
     AccountGroupResponse,
@@ -361,12 +364,37 @@ def delete_account(request: Request, account_id: str) -> dict[str, Any]:
     return result
 
 
+def _is_inconclusive(error_code: str | None, message: str, *, cancelled: bool) -> bool:
+    if is_account_mismatch_error(message):
+        return False
+    return cancelled or error_code in ("network", "engine_bug") or "被占用" in message
+
+
 @router.post("/api/v1/accounts/{account_id}/check", response_model=AccountActionResponse)
 async def check_account(
     request: Request,
     account_id: str,
     online: bool = Query(default=False),
 ) -> AccountActionResponse:
+    return await run_account_check(request.app, account_id, online=online)
+
+
+@router.post("/api/v1/accounts/check-many", response_model=AccountsCheckResponse)
+async def check_many_accounts(request: Request, body: AccountsCheckRequest) -> AccountsCheckResponse:
+    """在线检测多个账号：不同平台同时查，同一个平台一个一个查。"""
+    items = await request.app.state.account_checks.check_many(body.account_ids)
+    return AccountsCheckResponse(items=items)
+
+
+async def run_account_check(
+    app: FastAPI,
+    account_id: str,
+    *,
+    online: bool,
+    apply_failure: bool = True,
+) -> AccountActionResponse:
+    """检测一个账号。``apply_failure=False`` 时，没通过只返回结果，不改账号状态（登录的是别的账号时除外）。"""
+    request = SimpleNamespace(app=app)
     svc = _get_service(request)
     locks: AccountLockManager = request.app.state.account_locks
     account = svc.get_account(account_id)
@@ -515,7 +543,6 @@ async def check_account(
             if not message and not ok and stderr_tail:
                 message = stderr_tail[:300]
 
-        page_not_loaded = not ok and error_code == "network"
         if (
             online
             and not ok
@@ -618,6 +645,7 @@ async def check_account(
                 detail=retry_transcript,
             )
 
+        inconclusive = False
         if ok and not online and was_quarantined:
             # Local file checks MUST NOT release authentication quarantine!
             ok = False
@@ -628,6 +656,7 @@ async def check_account(
             id_res = svc.check_identity_change_and_apply(
                 account_id,
                 require_uid_to_release_quarantine=was_quarantined,
+                quarantine_on_failure=apply_failure,
             )
             updated = id_res["account"]
             if not id_res.get("ok"):
@@ -636,10 +665,14 @@ async def check_account(
                 message = str(id_res.get("message") or "检测到账号身份异常，已暂停任务")
             else:
                 health_status = "ok"
-        elif page_not_loaded and not was_quarantined:
-            # 页面没加载出来不代表登录失效，保留原来的账号状态
+        elif _is_inconclusive(error_code, message, cancelled=cancelled_flag):
+            # 页面没加载出来、浏览器正被占用等，不代表登录失效，保留原来的账号状态
+            inconclusive = True
             updated = account
             health_status = str(account["health_status"])
+        elif not apply_failure and not is_account_mismatch_error(message):
+            health_status = "auth_required"
+            updated = account
         else:
             health_status = "auth_required"
             updated = svc.update_account_health(account_id, health_status, mark_ok=False)
@@ -650,6 +683,7 @@ async def check_account(
             ok=ok,
             health_status=health_status,
             message=message or ("登录态正常" if ok else "未检测到有效登录态"),
+            inconclusive=inconclusive,
             events=events,
         )
     finally:

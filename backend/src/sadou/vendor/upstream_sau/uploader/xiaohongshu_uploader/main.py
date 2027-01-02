@@ -11,6 +11,7 @@ from patchright.async_api import Page
 from patchright.async_api import Playwright
 from patchright.async_api import async_playwright
 
+from utils import login_check
 from conf import DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import select_all_shortcut, set_init_script
@@ -222,6 +223,7 @@ async def cookie_auth(account_file):
             return True
         except Exception as exc:
             xiaohongshu_logger.warning(_msg("😵", f"cookie 校验时出错，按失效处理: {exc}"))
+            login_check.inconclusive(exc)
             return False
         finally:
             await browser.close()

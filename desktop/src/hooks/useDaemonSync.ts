@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { setAccountsCheckProgress } from "@/lib/accountCheck";
 import { formatLogMessage } from "@/lib/logFormat";
 import {
   mergeLoginSession,
@@ -263,6 +264,10 @@ export function useDaemonSync() {
         }
         if (eventName === "open_browsers_updated") {
           setOpenBrowsers(Array.isArray(data.items) ? (data.items as OpenBrowserItem[]) : []);
+          return;
+        }
+        if (eventName === "accounts_check_progress") {
+          setAccountsCheckProgress({ done: Number(data.done ?? 0), total: Number(data.total ?? 0) });
           return;
         }
         if (eventName === "blocked_posts_updated") {

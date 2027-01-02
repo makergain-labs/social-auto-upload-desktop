@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from patchright.async_api import Page, async_playwright
 
+from utils import login_check
 from conf import LOCAL_CHROME_PATH, YT_PROXY
 from utils.log import xiaoyuzhou_logger
 from utils.sau_events import emit_sau_event
@@ -164,6 +165,7 @@ async def xiaoyuzhou_cookie_auth(account_file: str | Path, *, proxy: str | None 
             return False
         except Exception as exc:
             xiaoyuzhou_logger.warning(f"小宇宙登录态核验异常: {exc}")
+            login_check.inconclusive(exc)
             return False
         finally:
             await browser.close()

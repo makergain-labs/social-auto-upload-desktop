@@ -1007,8 +1007,13 @@ class AccountsServiceMixin:
         *,
         expected_previous_uid: str | None = None,
         require_uid_to_release_quarantine: bool = False,
+        quarantine_on_failure: bool = True,
     ) -> dict[str, Any]:
-        """Atomically verify live identity against bound/expected UID and update account health."""
+        """Atomically verify live identity against bound/expected UID and update account health.
+
+        With ``quarantine_on_failure=False`` an identity that could not be read is only
+        reported, not stored. A different identity always pauses the account.
+        """
         now = _utc_now()
         exp_prev = (expected_previous_uid or "").strip()
         with self.db.transaction() as conn:
@@ -1076,14 +1081,15 @@ class AccountsServiceMixin:
                 }
             was_quarantined = str(row["health_status"]) == "auth_required"
             if (ref_uid or (require_uid_to_release_quarantine and was_quarantined)) and not extracted_uid:
-                conn.execute(
-                    "UPDATE accounts SET health_status = 'auth_required', last_checked_at = ? WHERE id = ?",
-                    (now, account_id),
-                )
-                conn.execute(
-                    "UPDATE publish_jobs SET paused = 1, updated_at = ? WHERE account_id = ? AND status IN ('queued', 'validating')",
-                    (now, account_id),
-                )
+                if quarantine_on_failure:
+                    conn.execute(
+                        "UPDATE accounts SET health_status = 'auth_required', last_checked_at = ? WHERE id = ?",
+                        (now, account_id),
+                    )
+                    conn.execute(
+                        "UPDATE publish_jobs SET paused = 1, updated_at = ? WHERE account_id = ? AND status IN ('queued', 'validating')",
+                        (now, account_id),
+                    )
                 updated_row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
                 assert updated_row is not None
                 enriched = self._enrich_accounts(conn, [updated_row])[0]

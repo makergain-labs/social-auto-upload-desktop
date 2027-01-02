@@ -79,6 +79,7 @@ export interface OpenApiAccountActionResponse {
   account_id: string;
   events?: Array<Record<string, unknown>>;
   health_status: string;
+  inconclusive?: boolean;
   message: string;
   ok: boolean;
   platform: string;
@@ -198,6 +199,22 @@ export interface OpenApiAccountUpdateRequest {
   group_ids?: Array<string> | null;
   notes?: string | null;
   proxy_url?: string | null;
+}
+
+export interface OpenApiAccountsCheckItem {
+  account_id: string;
+  health_status: string;
+  inconclusive?: boolean;
+  message: string;
+  ok: boolean;
+}
+
+export interface OpenApiAccountsCheckRequest {
+  account_ids: Array<string>;
+}
+
+export interface OpenApiAccountsCheckResponse {
+  items: Array<OpenApiAccountsCheckItem>;
 }
 
 export interface OpenApiAppKvPutRequest {
@@ -889,6 +906,7 @@ export const API_ROUTES = [
   { method: "POST", path: "/api/v1/account-move/import" },
   { method: "GET", path: "/api/v1/accounts" },
   { method: "POST", path: "/api/v1/accounts" },
+  { method: "POST", path: "/api/v1/accounts/check-many" },
   { method: "POST", path: "/api/v1/accounts/embedded-browser/release-all" },
   { method: "GET", path: "/api/v1/accounts/login-sessions" },
   { method: "GET", path: "/api/v1/accounts/open-browsers" },

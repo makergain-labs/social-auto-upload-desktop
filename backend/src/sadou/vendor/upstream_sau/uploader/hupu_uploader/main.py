@@ -24,6 +24,7 @@ from pathlib import Path
 
 from patchright.async_api import BrowserContext, Page, Playwright, async_playwright
 
+from utils import login_check
 from conf import BASE_DIR, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.log import hupu_logger
@@ -298,6 +299,7 @@ async def cookie_auth(account_file):
             return False
         except Exception as exc:
             hupu_logger.warning(_msg("😵", f"cookie 校验出错，按失效处理: {exc}"))
+            login_check.inconclusive(exc)
             return False
         finally:
             await browser.close()

@@ -299,6 +299,20 @@ export const accountsApi = {
       `/api/v1/accounts/${id}/check${online ? "?online=true" : ""}`,
       { method: "POST" },
     ),
+  /** 不同平台同时查，同一个平台一个一个查；进度走 accounts_check_progress 事件。 */
+  checkAccounts: (accountIds: string[]) =>
+    apiRequest<{
+      items: Array<{
+        account_id: string;
+        ok: boolean;
+        health_status: string;
+        message: string;
+        inconclusive: boolean;
+      }>;
+    }>("/api/v1/accounts/check-many", {
+      method: "POST",
+      body: JSON.stringify({ account_ids: accountIds }),
+    }),
   loginAccount: (id: string) =>
     apiRequest<{ ok: boolean; health_status: string; message: string }>(
       `/api/v1/accounts/${id}/login`,

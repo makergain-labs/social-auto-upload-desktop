@@ -21,6 +21,7 @@ from typing import Any
 
 from patchright.async_api import Page, Playwright, TimeoutError as PWTimeoutError, async_playwright
 
+from utils import login_check
 from conf import BASE_DIR, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import select_all_shortcut
@@ -221,6 +222,7 @@ async def cookie_auth(account_file):
                 return True
         except Exception as exc:
             baijiahao_logger.warning(_msg("😵", f"cookie 校验出错，按失效处理: {exc}"))
+            login_check.inconclusive(exc)
             return False
         finally:
             await browser.close()

@@ -19,6 +19,7 @@ from sadou.account_locks import AccountBusyError, AccountLockManager
 from sadou.adapters.native_api import NativeApiAdapter
 from sadou.adapters.router import CompositeAdapter
 from sadou.adapters.sau_adapter import SauAdapter
+from sadou.auto_check import AccountChecks, AutoAccountChecker
 from sadou.browser_sessions import ManualBrowserSessionManager
 from sadou.config import Settings, ensure_secure_dir, exclude_from_macos_backup
 from sadou.db import Database
@@ -177,8 +178,16 @@ def create_app(
             on_received=lambda: event_bus.publish("login_import_received", {})
         )
         app.state.scheduler = scheduler
+        app.state.account_checks = AccountChecks(app)
+        auto_checker = AutoAccountChecker(
+            service=service,
+            checks=app.state.account_checks,
+            notifier=notifier,
+            posting_busy=scheduler.is_posting,
+        )
         if enable_scheduler:
             scheduler.start()
+            auto_checker.start()
             updater.start()
             telemetry.start()
         try:
@@ -189,6 +198,7 @@ def create_app(
             await login_sessions.stop_all()
             await manual_browsers.shutdown()
             if enable_scheduler:
+                await auto_checker.stop()
                 await telemetry.stop()
                 await updater.stop()
                 await scheduler.stop()
