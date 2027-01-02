@@ -1060,7 +1060,7 @@ wheels = [
 
 [[package]]
 name = "sadou"
-version = "0.1.0a12"
+version = "0.1.0a13"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography", version = "48.0.1", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
