@@ -145,11 +145,11 @@ Path(out).write_text(
 PY
 
 if [[ "$SKIP_FRONTEND" -eq 0 ]]; then
-    echo "==> [2/5] Building React 19 frontend"
+    # "tauri build" runs "npm run build" itself (beforeBuildCommand), so only install here.
+    echo "==> [2/5] Installing React 19 frontend dependencies"
     npm ci --prefix "$REPO_ROOT/desktop" --no-audit --no-fund
-    npm run --prefix "$REPO_ROOT/desktop" build
 else
-    echo "==> [2/5] Skipping frontend build (--skip-frontend)"
+    echo "==> [2/5] Skipping frontend dependency install (--skip-frontend)"
 fi
 
 echo "==> [3/5] Building Tauri v2 native app ($RUST_TARGET)"

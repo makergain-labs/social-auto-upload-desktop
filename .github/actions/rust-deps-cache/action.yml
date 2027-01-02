@@ -1,0 +1,48 @@
+name: Cache compiled Rust dependencies
+description: >-
+  Restores the compiled third-party crates. Everything that belongs to Sadou itself is removed
+  after the restore, so the app is always compiled from the checked-out sources.
+
+inputs:
+  target:
+    description: Rust target triple the app is built for
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      run: |
+        set -euo pipefail
+        # The app's own version changes with every release; leave it out so that a version bump
+        # does not throw the cache away.
+        deps="$(tr -d '\r' < desktop/src-tauri/Cargo.lock \
+          | awk '/^name = "sadou"$/ {own=1; print; next} own && /^version = / {own=0; next} {own=0; print}' \
+          | git hash-object --stdin)"
+        rustc="$(rustc --version | awk '{print $2}')"
+        echo "prefix=rust-deps-v1-${RUNNER_OS}-${RUNNER_ARCH}-${{ inputs.target }}-${rustc}-" >> "$GITHUB_OUTPUT"
+        echo "deps=${deps}" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        # Only compiled crates: no bundles and no copied resources, which could go stale.
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          desktop/src-tauri/target/release/.fingerprint
+          desktop/src-tauri/target/release/build
+          desktop/src-tauri/target/release/deps
+          desktop/src-tauri/target/${{ inputs.target }}/release/.fingerprint
+          desktop/src-tauri/target/${{ inputs.target }}/release/build
+          desktop/src-tauri/target/${{ inputs.target }}/release/deps
+        key: ${{ steps.key.outputs.prefix }}${{ steps.key.outputs.deps }}
+        restore-keys: ${{ steps.key.outputs.prefix }}
+
+    - shell: bash
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+        for dir in desktop/src-tauri/target/release "desktop/src-tauri/target/${{ inputs.target }}/release"; do
+          rm -rf "$dir"/.fingerprint/sadou-* "$dir"/build/sadou-* "$dir"/deps/*sadou*
+        done

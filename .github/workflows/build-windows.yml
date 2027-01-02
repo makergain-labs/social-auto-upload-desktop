@@ -27,6 +27,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          target: x86_64-pc-windows-msvc
 
       - name: Install Inno Setup 6
         shell: pwsh

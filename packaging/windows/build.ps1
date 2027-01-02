@@ -44,18 +44,17 @@ try {
 }
 
 if (-not $SkipFrontend) {
-    Write-Host "==> [2/5] Building React 19 frontend" -ForegroundColor Cyan
+    # "tauri build" runs "npm run build" itself (beforeBuildCommand), so only install here.
+    Write-Host "==> [2/5] Installing React 19 frontend dependencies" -ForegroundColor Cyan
     Push-Location $DesktopDir
     try {
         npm ci --no-audit --no-fund
         if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
-        npm run build
-        if ($LASTEXITCODE -ne 0) { throw "npm run build failed" }
     } finally {
         Pop-Location
     }
 } else {
-    Write-Host "==> [2/5] Skipping frontend build" -ForegroundColor DarkGray
+    Write-Host "==> [2/5] Skipping frontend dependency install" -ForegroundColor DarkGray
 }
 
 Write-Host "==> [3/5] Building Tauri v2 Windows binary" -ForegroundColor Cyan

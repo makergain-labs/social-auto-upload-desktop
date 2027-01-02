@@ -40,10 +40,12 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-15
+            rust-target: aarch64-apple-darwin
+          # Built on Apple silicon too: GitHub's Intel Macs take two to three times as long.
+          # The self-tests of the Intel app run through Rosetta.
           - arch: x86_64
-            runner: macos-15-intel
-    runs-on: ${{ matrix.runner }}
+            rust-target: x86_64-apple-darwin
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -55,6 +57,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          target: ${{ matrix.rust-target }}
 
       - name: Import Apple Developer ID Certificate (optional)
         if: env.MAC_CERTIFICATE_P12_BASE64 != ''
