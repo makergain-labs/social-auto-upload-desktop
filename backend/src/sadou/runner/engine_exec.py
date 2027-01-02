@@ -440,8 +440,12 @@ def _classify_login_check(lines: list[str], code: str, message: str) -> tuple[st
     for line in reversed(lines):
         if "[login-check] inconclusive" in line:
             return "network", f"网页没有正常打开，这次没查清登录状态（{line.split(':', 1)[-1].strip()[:200]}）"
+    for line in reversed(lines):
+        if "[login-check] expired" in line:
+            reason = line.split(":", 1)[-1].strip()[:200]
+            return "auth_required", f"登录已失效，请点「扫码登录」重新登录（{reason}）"
     if code == "engine_bug" and lines and lines[-1].strip() == "invalid":
-        return "auth_required", "登录已失效，需要重新登录"
+        return "auth_required", "登录已失效，请点「扫码登录」重新登录"
     return code, message
 
 

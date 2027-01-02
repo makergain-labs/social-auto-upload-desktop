@@ -113,3 +113,39 @@ def test_setup_still_opens_login_but_never_calls_it_expired(
     assert asyncio.run(dy.douyin_setup(account, handle=True)) is True
     with pytest.raises(dy.DouyinPageNotLoaded):
         asyncio.run(dy.douyin_setup(account, handle=False))
+
+
+@needs_chrome
+def test_account_known_to_douyin_is_valid_even_with_login_words_on_page(
+    dy: Any, account: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve(monkeypatch, dy, [_LOGIN])
+
+    async def known(_context: Any) -> tuple[bool, int]:
+        return True, 200
+
+    monkeypatch.setattr(dy, "_douyin_api_user", known)
+    assert asyncio.run(dy.cookie_auth(account)) is True
+
+
+@needs_chrome
+def test_expired_login_says_why(
+    dy: Any, account: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _serve(monkeypatch, dy, [_LOGIN])
+    assert asyncio.run(dy.cookie_auth(account)) is False
+    out = capsys.readouterr().out
+    assert "[login-check] expired: 页面停在 /creator-micro/content/upload，出现登录提示" in out
+    assert "没有登录凭据" in out
+
+
+def test_posting_goes_on_when_the_open_window_was_signed_in(
+    dy: Any, account: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def not_recognised(_file: str) -> bool:
+        return False
+
+    monkeypatch.setattr(dy, "cookie_auth", not_recognised)
+    assert asyncio.run(dy.douyin_setup(account)) is False
+    dy.login_check.mark_window_confirmed(Path(account).parent)
+    assert asyncio.run(dy.douyin_setup(account)) is True

@@ -45,6 +45,7 @@ from sadou.browser_sessions import ManualBrowserSessionManager
 from sadou.db import Database
 from sadou.events import EventBus
 from sadou.login_sessions import DEFAULT_LOGIN_TIMEOUT_SECONDS, LoginSessionManager
+from sadou.log_export import logs_zip_filename, reveal_file, save_logs_zip
 from sadou.logging_store import (
     default_retention_days,
     export_logs_zip,
@@ -387,18 +388,42 @@ def prune_logs(request: Request, body: LogPruneRequest | None = None) -> dict[st
     )
 
 
-@router.get("/api/v1/logs/export")
-def download_logs_zip(request: Request) -> Response:
-    data = export_logs_zip(
+def _build_logs_zip(request: Request) -> bytes:
+    return export_logs_zip(
         request.app.state.settings.logs_dir,
         request.app.state.db,
         retention_days=default_retention_days(),
         engine_logs_dir=request.app.state.settings.engine_logs_dir,
     )
+
+
+@router.post("/api/v1/logs/export-to-downloads")
+def export_logs_to_downloads(request: Request) -> dict[str, Any]:
+    """存到“下载”文件夹，并在访达 / 文件资源管理器里选中。"""
+    try:
+        target = save_logs_zip(_build_logs_zip(request))
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"日志包没有保存成功：{exc}") from exc
+    # 只有最近导出的这一个文件可以用下面的接口再次打开
+    request.app.state.last_logs_export = target
+    return {"ok": True, "path": str(target), "filename": target.name, "revealed": reveal_file(target)}
+
+
+@router.post("/api/v1/logs/reveal-export")
+def reveal_logs_export(request: Request) -> dict[str, Any]:
+    target = getattr(request.app.state, "last_logs_export", None)
+    if target is None or not target.is_file():
+        raise HTTPException(status_code=404, detail="日志包已经不在原来的位置，请重新导出")
+    return {"ok": reveal_file(target)}
+
+
+@router.get("/api/v1/logs/export")
+def download_logs_zip(request: Request) -> Response:
+    data = _build_logs_zip(request)
     return Response(
         content=data,
         media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="sadou-logs.zip"'},
+        headers={"Content-Disposition": f'attachment; filename="{logs_zip_filename()}"'},
     )
 
 

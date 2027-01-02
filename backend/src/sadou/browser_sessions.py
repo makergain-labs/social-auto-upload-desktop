@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -43,6 +45,7 @@ from sadou.embedded_sync import (
     sync_embedded_session,
 )
 from sadou.events import EventBus
+from sadou.open_window_login import LIVE_IDENTITY_PLATFORMS, read_window_identity
 from sadou.platforms import platform_cookie_domains_map
 from sadou.services.identity import _cookie_domain_matches
 from sadou.login_sessions import (
@@ -325,6 +328,7 @@ class _OpenBrowserEntry:
     browser_context_id: str | None = None
     cred_mtime: float = 0.0
     injected_cookie_keys: list[str] = field(default_factory=list)
+    different_login_logged: bool = False
 
 
 def _domains_overlap(d1: tuple[str, ...], d2: tuple[str, ...]) -> bool:
@@ -366,8 +370,10 @@ class ManualBrowserSessionManager:
         service: ControlPlaneService,
         account_locks: AccountLockManager,
         event_bus: EventBus,
+        recheck_login: Callable[[str], Awaitable[Any]] | None = None,
     ) -> None:
         self._service = service
+        self._recheck_login = recheck_login
         self._account_locks = account_locks
         self._event_bus = event_bus
         self._entries: dict[str, _OpenBrowserEntry] = {}
@@ -881,6 +887,7 @@ class ManualBrowserSessionManager:
             except Exception:
                 pass
         self._account_locks.release(entry.lease)
+        self._recheck_after_close(entry.account_id)
         has_hub_tabs = any(e.is_hub_tab for e in self._entries.values())
         if not has_hub_tabs and self._hub is not None:
             await self._shutdown_hub()
@@ -898,18 +905,20 @@ class ManualBrowserSessionManager:
         if removed:
             self._publish_open_browsers()
 
-    async def _sync_hub_entry_cookies(self, hub: _ChromeHub, entry: _OpenBrowserEntry) -> None:
+    async def _sync_hub_entry_cookies(
+        self, hub: _ChromeHub, entry: _OpenBrowserEntry, *, same_account_confirmed: bool = False
+    ) -> bool:
         """Fail-soft sync of rotated cookies from a Hub tab back into storage_state.json."""
         try:
             if not hub.cdp.connected or entry.platform in UNSUPPORTED_SYNC_PLATFORMS:
-                return
+                return False
             params: dict[str, Any] = {}
             if entry.browser_context_id:
                 params["browserContextId"] = entry.browser_context_id
             res = await hub.cdp.send("Storage.getCookies", params, timeout=3.0)
             raw_cookies = res.get("cookies") if isinstance(res, dict) else None
             if not isinstance(raw_cookies, list) or not raw_cookies:
-                return
+                return False
             expected_uid: str | None = None
             try:
                 acc = self._service.get_account(entry.account_id)
@@ -923,12 +932,15 @@ class ManualBrowserSessionManager:
                 base_injected_keys=list(entry.injected_cookie_keys),
                 raw_cookies=raw_cookies,
                 raw_origins=None,
-                expected_platform_uid=expected_uid,
+                expected_platform_uid=None if same_account_confirmed else expected_uid,
                 allow_empty_wipe=False,
             )
             if changed.get("ok") and not changed.get("skipped_empty_wipe"):
                 # 投稿用的是账号自己的浏览器空间，看到这个标记才会换上共用 Chrome 里更新过的登录态
                 (entry.browser_profile.parent / _HUB_SYNC_MARKER).write_text("1\n", encoding="utf-8")
+                return True
+            if changed.get("rejected_reason") == "account_mismatch":
+                self._log_different_login(entry)
         except Exception as exc:
             logger.debug(
                 "Failed to sync hub tab cookies for %s (%s): %s",
@@ -936,6 +948,124 @@ class ManualBrowserSessionManager:
                 entry.platform,
                 exc,
             )
+        return False
+
+    def _needs_login(self, account_id: str) -> bool:
+        try:
+            return self._service.get_account(account_id).get("health_status") != "ok"
+        except Exception:
+            return False
+
+    def _log_different_login(self, entry: _OpenBrowserEntry) -> None:
+        if entry.different_login_logged:
+            return
+        entry.different_login_logged = True
+        self._service.append_system_log(
+            level="warning",
+            category="account_check",
+            action="confirm_login_in_window",
+            platform=entry.platform,
+            account_id=entry.account_id,
+            error_code="platform_risk",
+            message="后台窗口里登录的和原来绑定的不是同一个账号，没有保存这次登录，账号状态不变",
+        )
+
+    async def _watch_login_in_window(self, entry: _OpenBrowserEntry) -> None:
+        """后台窗口开着时，认出同一个账号已登录，就保存登录并恢复账号状态。"""
+        for delay in itertools.chain((4, 4, 6, 10, 15), itertools.repeat(30)):
+            await asyncio.sleep(delay)
+            hub = self._hub
+            if (
+                self._entries.get(entry.account_id) is not entry
+                or hub is None
+                or not hub.cdp.connected
+            ):
+                return
+            try:
+                if await self._confirm_login_in_window(hub, entry):
+                    return
+            except Exception as exc:
+                logger.debug("Login not confirmed in window for %s: %s", entry.account_id, exc)
+
+    async def _confirm_login_in_window(self, hub: _ChromeHub, entry: _OpenBrowserEntry) -> bool:
+        found = await read_window_identity(hub.cdp, str(entry.session_id), entry.platform)
+        if found is None:
+            return False
+        account = self._service.get_account(entry.account_id)
+        bound_uid = str(account.get("platform_uid") or "").strip()
+        bound_nick = str(account.get("platform_nickname") or "").strip()
+        # 有的平台只能拿 Cookie 里的编号当账号编号，重新登录后可能会变。平台接口刚报出的昵称
+        # 和绑定的一样，而且软件里同平台没有重名账号，就认定是同一个账号，不再只看编号
+        same_account = bool(bound_nick) and found.nickname == bound_nick and not any(
+            a["id"] != entry.account_id
+            and a["platform"] == entry.platform
+            and bound_nick in (a.get("platform_nickname"), a.get("display_name"))
+            for a in self._service.list_accounts()
+        )
+        if not same_account and found.uid and bound_uid and found.uid != bound_uid:
+            self._log_different_login(entry)
+            return False
+        if not await self._sync_hub_entry_cookies(hub, entry, same_account_confirmed=same_account):
+            return False
+        if self._entries.get(entry.account_id) is not entry:
+            return False
+
+        from sadou.adapters._engine_loader import load_engine_module
+
+        identity = load_engine_module("utils.account_identity")
+        state_file = entry.browser_profile.parent / "storage_state.json"
+        spec = identity.PLATFORM_IDENTITY_SPECS[entry.platform]
+        cookies = json.loads(state_file.read_text(encoding="utf-8")).get("cookies") or []
+        cookie_uid = identity.extract_cookie_uid(
+            cookies, names=spec.cookie_uid_names, domains=spec.cookie_domains
+        )
+        identity.write_verified_identity_snapshot(
+            state_file,
+            platform=entry.platform,
+            uid=cookie_uid or found.uid,
+            nickname=found.nickname,
+            avatar_url=found.avatar_url,
+        )
+        if same_account:
+            self._service.verify_account_identity(
+                entry.account_id, source="open_window", allow_uid_change=True
+            )
+        result = self._service.check_identity_change_and_apply(
+            entry.account_id,
+            require_uid_to_release_quarantine=True,
+            quarantine_on_failure=False,
+        )
+        ok = bool(result.get("ok"))
+        if ok:
+            load_engine_module("utils.login_check").mark_window_confirmed(entry.browser_profile.parent)
+        if ok and account.get("health_status") == "ok":
+            return True
+        if ok or not entry.different_login_logged:
+            entry.different_login_logged = not ok
+            self._service.append_system_log(
+                level="info" if ok else "warning",
+                category="account_check",
+                action="confirm_login_in_window",
+                platform=entry.platform,
+                account_id=entry.account_id,
+                error_code=None if ok else "platform_risk",
+                message="后台窗口里已登录，账号状态已恢复" if ok else str(result.get("message") or ""),
+            )
+        self._event_bus.publish("account_updated", result["account"])
+        return ok
+
+    def _recheck_after_close(self, account_id: str) -> None:
+        """关掉后台时账号还没恢复，就用刚保存的登录再检测一次。"""
+        if self._recheck_login is None or not self._needs_login(account_id):
+            return
+
+        async def _run() -> None:
+            try:
+                await self._recheck_login(account_id)
+            except Exception as exc:
+                logger.info("Login recheck after closing the window skipped for %s: %s", account_id, exc)
+
+        self._spawn_bg_task(_run())
 
     async def _inject_hub_session_state(
         self,
@@ -1011,6 +1141,7 @@ class ManualBrowserSessionManager:
                 await asyncio.sleep(1.0)
                 if self._reap(account_id):
                     self._publish_open_browsers()
+                    self._recheck_after_close(account_id)
                     break
         except asyncio.CancelledError:
             return
@@ -1198,6 +1329,8 @@ class ManualBrowserSessionManager:
                     injected_cookie_keys=injected_keys,
                 )
                 self._entries[account_id] = entry
+                if platform in LIVE_IDENTITY_PLATFORMS:
+                    self._spawn_bg_task(self._watch_login_in_window(entry))
                 await asyncio.to_thread(self._focus_entry, entry)
                 self._publish_open_browsers()
                 return {
@@ -1416,6 +1549,7 @@ class ManualBrowserSessionManager:
                     except Exception:
                         pass
             self._account_locks.release(entry.lease)
+            self._recheck_after_close(account_id)
             if not any(e.is_hub_tab for e in self._entries.values()) and self._hub is not None:
                 await self._shutdown_hub()
             if publish:
@@ -1435,6 +1569,7 @@ class ManualBrowserSessionManager:
         finally:
             self._cleanup_entry_resources(entry)
             self._account_locks.release(entry.lease)
+            self._recheck_after_close(account_id)
         if publish:
             self._publish_open_browsers()
         label = entry.display_name or account_id

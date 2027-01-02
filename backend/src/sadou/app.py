@@ -132,6 +132,7 @@ def create_app(
             service=service,
             account_locks=account_locks,
             event_bus=event_bus,
+            recheck_login=lambda account_id: app.state.account_checks.check_one(service.get_account(account_id)),
         )
         login_sessions = LoginSessionManager(
             service=service,

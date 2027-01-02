@@ -1237,6 +1237,7 @@ class AccountsServiceMixin:
             "youtube_api_credentials.json",
             "threads_api_credentials.json",
             ".sau_verified_identity.json",
+            ".sau_window_login_confirmed",
             "qrcode.png",
             "storage_state_verification_qr.png",
             ".biliup_login.command",

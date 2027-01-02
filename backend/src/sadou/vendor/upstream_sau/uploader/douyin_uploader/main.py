@@ -9,6 +9,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from patchright.async_api import Page
 from patchright.async_api import Playwright
@@ -17,6 +18,7 @@ from patchright.async_api import async_playwright
 from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import select_all_shortcut, set_init_script
+from utils import login_check
 from utils.login_qrcode import build_login_qrcode_path
 from utils.login_qrcode import decode_qrcode_from_path
 from utils.login_qrcode import print_terminal_qrcode
@@ -307,8 +309,40 @@ async def _extract_and_write_douyin_identity(page: Page, context, account_file: 
         douyin_logger.warning(_msg("⚠️", f"提取抖音账号昵称/头像失败（不影响登录）: {exc}"))
 
 
+async def _douyin_api_user(context) -> tuple[bool, int]:
+    """直接问抖音“现在登录的是谁”，不看页面长什么样。返回（认得出人, HTTP 状态码）。"""
+    try:
+        resp = await context.request.get(DOUYIN_USER_INFO_API, timeout=8000)
+        data = await resp.json() if resp.ok else None
+        user = data.get("user") if isinstance(data, dict) else None
+        return bool(isinstance(user, dict) and _valid_dy_nickname(user.get("nickname"))), resp.status
+    except Exception:
+        return False, 0
+
+
+def _saved_session_state(cookies: list[dict]) -> str:
+    """只说登录 Cookie 在不在、到哪天，不写内容。"""
+    for ck in cookies:
+        if ck.get("name") == "sessionid" and str(ck.get("domain") or "").lstrip(".").endswith("douyin.com"):
+            expires = float(ck.get("expires") or -1)
+            if expires <= 0:
+                return "保存的登录没有写到期日"
+            return f"保存的登录写着 {datetime.fromtimestamp(expires):%Y-%m-%d} 到期"
+    return "保存的登录里没有登录凭据"
+
+
 class DouyinPageNotLoaded(RuntimeError):
     """页面没加载出来，不代表登录失效。"""
+
+
+async def _ready_to_post(account_file) -> bool:
+    """投稿前检查。后台检测没认出来、但用户窗口里刚确认过登录时照常投稿，真失效的话打开投稿页会停下。"""
+    if await cookie_auth(account_file):
+        return True
+    if os.path.exists(account_file) and login_check.window_confirmed_recently(Path(account_file).parent):
+        douyin_logger.warning(_msg("🧐", "后台检测没认出登录，但后台窗口里刚确认过已登录，继续投稿"))
+        return True
+    return False
 
 
 async def cookie_auth(account_file):
@@ -317,6 +351,7 @@ async def cookie_auth(account_file):
         return False
     page_loaded = False
     reason = ""
+    expired_reason = ""
 
     use_headless = os.environ.get("DOUYIN_COOKIE_AUTH_HEADLESS", "true").lower() in ("1", "true", "yes")
     launch_kwargs = _build_launch_kwargs(
@@ -336,18 +371,31 @@ async def cookie_auth(account_file):
                 if "content/upload" in page.url and not has_login:
                     await _extract_and_write_douyin_identity(page, context, account_file)
                     return True
+                landed = urlsplit(page.url).path or "/"
+                known, api_status = await _douyin_api_user(context)
+                if known:
+                    # 页面没停在投稿页，或者页面上恰好有“扫码登录”字样，但抖音认得这个账号
+                    douyin_logger.warning(_msg("🧐", f"登录有效，只是页面停在 {landed}（登录提示：{'有' if has_login else '无'}）"))
+                    await _extract_and_write_douyin_identity(page, context, account_file)
+                    return True
+                expired_reason = (
+                    f"页面停在 {landed}，{'出现' if has_login else '没有出现'}登录提示，"
+                    f"账号接口返回 {api_status or '无响应'}；{_saved_session_state(await context.cookies())}"
+                )
             except Exception as exc:
                 reason = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
             finally:
                 await browser.close()
     if not page_loaded:
         raise DouyinPageNotLoaded(f"抖音创作者中心没有加载出来（timeout），暂时无法判断登录状态：{reason}")
+    if expired_reason:
+        login_check.expired(expired_reason)
     return False
 
 
 async def douyin_setup(account_file, handle=False, return_detail=False, qrcode_callback=None, headless: bool = LOCAL_CHROME_HEADLESS, cdp_url: str | None = None):
     try:
-        ready = os.path.exists(account_file) and await cookie_auth(account_file)
+        ready = os.path.exists(account_file) and await (cookie_auth if handle else _ready_to_post)(account_file)
     except DouyinPageNotLoaded:
         if not handle:
             raise
@@ -581,7 +629,7 @@ class DouYinBaseUploader(BaseVideoUploader):
     async def validate_base_args(self):
         if not os.path.exists(self.account_file):
             raise RuntimeError(f"cookie文件不存在，请先完成抖音登录: {self.account_file}")
-        if not await cookie_auth(self.account_file):
+        if not await _ready_to_post(self.account_file):
             raise RuntimeError(f"cookie文件已失效，请先完成抖音登录: {self.account_file}")
         if self.publish_strategy not in {DOUYIN_PUBLISH_STRATEGY_IMMEDIATE, DOUYIN_PUBLISH_STRATEGY_SCHEDULED}:
             raise ValueError(f"不支持的发布策略: {self.publish_strategy}")

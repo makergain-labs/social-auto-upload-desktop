@@ -17,6 +17,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 from patchright.async_api import Page, Playwright, TimeoutError as PWTimeoutError, async_playwright
@@ -210,15 +211,21 @@ async def cookie_auth(account_file):
             await page.goto(BAIJIAHAO_HOME_URL, timeout=60000, wait_until="domcontentloaded")
             await page.wait_for_timeout(5000)
 
-            if await page.get_by_text("注册/登录百家号").count():
+            # 登录失效时会跳到 /builder/theme/bjh/login，那一页不一定有“注册/登录百家号”这几个字
+            on_login_page = "/login" in urlsplit(page.url).path
+            if on_login_page or await page.get_by_text("注册/登录百家号").count():
                 baijiahao_logger.info(_msg("🥹", "cookie 已失效"))
                 return False
             else:
                 baijiahao_logger.success(_msg("🥳", "cookie 有效"))
                 from utils.account_identity import extract_and_write_platform_identity
-                await extract_and_write_platform_identity(
-                    "baijiahao", page, context, account_file, logger=baijiahao_logger
-                )
+                for attempt in range(2):
+                    identity = await extract_and_write_platform_identity(
+                        "baijiahao", page, context, account_file, logger=baijiahao_logger
+                    )
+                    if (identity or {}).get("platform_uid") or attempt:
+                        break
+                    await page.wait_for_timeout(2000)
                 return True
         except Exception as exc:
             baijiahao_logger.warning(_msg("😵", f"cookie 校验出错，按失效处理: {exc}"))

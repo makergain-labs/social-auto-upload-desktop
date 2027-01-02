@@ -177,20 +177,12 @@ export const publishingApi = {
     const qs = sp.toString();
     return apiRequest<SystemLogEntry[]>(`/api/v1/logs/system${qs ? `?${qs}` : ""}`);
   },
-  async downloadLogsZip(): Promise<void> {
-    const conn = await getDaemonConnection();
-    const res = await fetch(`http://${conn.host}:${conn.port}/api/v1/logs/export`, {
-      headers: { Authorization: `Bearer ${conn.token}` },
-    });
-    if (!res.ok) throw new Error(`导出脱敏日志包失败: HTTP ${res.status}`);
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "sadou-logs.zip";
-    a.click();
-    URL.revokeObjectURL(url);
-  },
+  exportLogsToDownloads: () =>
+    apiRequest<{ ok: boolean; path: string; filename: string; revealed: boolean }>(
+      "/api/v1/logs/export-to-downloads",
+      { method: "POST" },
+    ),
+  revealLogsExport: () => apiRequest<{ ok: boolean }>("/api/v1/logs/reveal-export", { method: "POST" }),
   listBatches: () => apiRequest<PublishBatch[]>("/api/v1/batches"),
   createBatch: (body: Record<string, unknown>) =>
     apiRequest<PublishBatch>("/api/v1/batches", {

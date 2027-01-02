@@ -65,12 +65,14 @@ export function SystemLogsSection({
   initialAccountId,
   onClearInitialAccount,
   onNotice,
+  onExported,
 }: {
   accounts: Account[];
   storage: StorageSummary | null;
   initialAccountId?: string | null;
   onClearInitialAccount?: () => void;
   onNotice: (msg: string) => void;
+  onExported: (filename: string, revealed: boolean) => void;
 }) {
   const [sysLogs, setSysLogs] = useState<SystemLogEntry[]>([]);
   const [sysLoading, setSysLoading] = useState(false);
@@ -152,8 +154,8 @@ export function SystemLogsSection({
     if (exporting) return;
     setExporting(true);
     try {
-      await sauApi.downloadLogsZip();
-      onNotice("已导出脱敏日志包（不含账号 Cookie 与登录态）");
+      const { filename, revealed } = await sauApi.exportLogsToDownloads();
+      onExported(filename, revealed);
     } catch (err) {
       onNotice(err instanceof Error ? err.message : "导出脱敏日志包失败，请稍后重试。");
     } finally {
@@ -208,7 +210,7 @@ export function SystemLogsSection({
         <div className="flex items-start gap-2 bg-emerald-50/50 px-5 py-2.5 text-xs text-emerald-900 dark:bg-emerald-950/25 dark:text-emerald-200">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
           <span>
-            仅导出运行与异常日志并自动脱敏凭证，不包含账号 Cookie、登录态文件、浏览器配置目录及账号昵称。
+            仅导出运行与异常日志并自动脱敏凭证，不包含账号 Cookie、登录态文件与浏览器配置目录，文字里的账号昵称也会隐去。失败截图里可能看得到账号页面，公开发送前请先看一眼。
           </span>
         </div>
       </Card>

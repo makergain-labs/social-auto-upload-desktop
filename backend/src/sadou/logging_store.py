@@ -10,6 +10,7 @@ import platform as py_platform
 import re
 import sqlite3
 import zipfile
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from typing import Any
 from sadou import __version__
 from sadou.config import ensure_secure_dir
 from sadou.db import Database
+from sadou.log_export import system_name, system_version
 
 DEFAULT_LOG_RETENTION_DAYS = 7
 MAX_EXPORT_FILE_BYTES = 4 * 1024 * 1024
@@ -141,7 +143,7 @@ class _DailySecureFileHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            day = datetime.now().strftime("%Y-%m-%d")
             log_file = self.logs_dir / f"daemon-{day}.log"
             msg = redact_secrets(self.format(record))
             is_new = not log_file.exists()
@@ -160,9 +162,10 @@ def setup_file_logging(logs_dir: Path) -> logging.Logger:
     ensure_secure_dir(logs_dir, mode=0o700)
     resolved = str(Path(logs_dir).resolve())
 
+    # asctime 是电脑的本地时间，后面带上时区，才能和数据库里的 UTC 时间对得上
     formatter = logging.Formatter(
-        fmt="%(asctime)sZ [%(levelname)s] %(name)s: %(message)s",
-        datefmt="%Y-%m-%dT%H:%M:%S",
+        fmt="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        datefmt="%Y-%m-%dT%H:%M:%S%z",
     )
 
     active_handler: _DailySecureFileHandler | None = None
@@ -338,6 +341,29 @@ def prune_old_logs(
     }
 
 
+def _account_name_hider(db: Database) -> Callable[[str], str]:
+    """返回一个函数，把文字里出现的账号昵称换成“[账号 编号]”。"""
+    names: dict[str, str] = {}
+    try:
+        for row in db.fetchall("SELECT id, display_name, platform_nickname FROM accounts ORDER BY id"):
+            for raw in (row["display_name"], row["platform_nickname"]):
+                name = str(raw or "").strip()
+                # 太短的名字会误伤正常文字
+                if len(name) >= (3 if name.isascii() else 2):
+                    names.setdefault(name, f"[账号 {row['id']}]")
+    except sqlite3.OperationalError:
+        pass
+    if not names:
+        return lambda text: text
+    # 长的在前，避免“明明”先替换掉“明明爱做饭”的一半；英文名要求前后不是字母数字
+    parts = [
+        rf"(?<![A-Za-z0-9_]){re.escape(n)}(?![A-Za-z0-9_])" if n.isascii() else re.escape(n)
+        for n in sorted(names, key=len, reverse=True)
+    ]
+    pattern = re.compile("|".join(parts))
+    return lambda text: pattern.sub(lambda m: names[m.group(0)], text)
+
+
 def export_logs_zip(
     logs_dir: Path,
     db: Database,
@@ -358,6 +384,11 @@ def export_logs_zip(
     cutoff_date = cutoff_dt.date()
     cutoff_iso = cutoff_dt.isoformat()
 
+    hide_names = _account_name_hider(db)
+
+    def clean(value: str | None) -> str:
+        return hide_names(redact_text(value))
+
     rows = db.fetchall(
         "SELECT id, job_id, ts, level, message FROM job_logs WHERE ts >= ? ORDER BY id ASC",
         (cutoff_iso,),
@@ -368,7 +399,7 @@ def export_logs_zip(
             "job_id": r["job_id"],
             "ts": r["ts"],
             "level": r["level"],
-            "message": redact_text(r["message"]),
+            "message": clean(r["message"]),
         }
         for r in rows
     ]
@@ -395,8 +426,8 @@ def export_logs_zip(
                 "account_id": r["account_id"],
                 "job_id": r["job_id"],
                 "error_code": r["error_code"],
-                "message": redact_text(r["message"]),
-                "detail": redact_text(r["detail"]),
+                "message": clean(r["message"]),
+                "detail": clean(r["detail"]),
             }
             for r in sys_rows
         ]
@@ -424,7 +455,7 @@ def export_logs_zip(
                 "platform": r["platform"],
                 "status": r["status"],
                 "error_code": r["error_code"],
-                "error_detail": redact_text(r["error_detail"]) if r["error_detail"] else None,
+                "error_detail": clean(r["error_detail"]) if r["error_detail"] else None,
                 "clicked_publish": bool(r["clicked_publish"]),
                 "created_at": r["created_at"],
                 "updated_at": r["updated_at"],
@@ -472,7 +503,7 @@ def export_logs_zip(
                 except OSError:
                     continue
                 raw = _read_text_tail(path, MAX_EXPORT_FILE_BYTES)
-                zf.writestr(f"file_logs/{path.name}", redact_text(raw))
+                zf.writestr(f"file_logs/{path.name}", clean(raw))
                 included_files.append(path.name)
 
         if engine_path.is_dir():
@@ -485,7 +516,7 @@ def export_logs_zip(
                 except OSError:
                     continue
                 raw = _read_text_tail(path, MAX_EXPORT_ENGINE_FILE_BYTES)
-                zf.writestr(f"engine_logs/{path.name}", redact_text(raw))
+                zf.writestr(f"engine_logs/{path.name}", clean(raw))
                 included_engine_files.append(path.name)
 
         if failures_path.is_dir():
@@ -600,17 +631,17 @@ def export_logs_zip(
                                 sanitized_pages.append(clean_pg)
                         sanitized_meta["pages"] = sanitized_pages
                         raw = json.dumps(sanitized_meta, ensure_ascii=False, indent=2) + "\n"
-                        zf.writestr(f"failures/{path.name}", redact_text(raw))
+                        zf.writestr(f"failures/{path.name}", clean(raw))
                         included_failure_files.append(path.name)
                         continue
                     raw = _read_text_tail(path, MAX_EXPORT_ENGINE_FILE_BYTES)
-                    zf.writestr(f"failures/{path.name}", redact_text(raw))
+                    zf.writestr(f"failures/{path.name}", clean(raw))
                     included_failure_files.append(path.name)
                 elif ext in {".txt", ".log"}:
                     if cls != "safe":
                         continue
                     raw = _read_text_tail(path, MAX_EXPORT_ENGINE_FILE_BYTES)
-                    zf.writestr(f"failures/{path.name}", redact_text(raw))
+                    zf.writestr(f"failures/{path.name}", clean(raw))
                     included_failure_files.append(path.name)
                 else:
                     if cls != "safe" or meta_obj is None:
@@ -654,6 +685,8 @@ def export_logs_zip(
                     "app": "撒豆自动投稿",
                     "version": __version__,
                     "exported_at": current.isoformat(),
+                    "exported_at_local": current.astimezone().strftime("%Y-%m-%d %H:%M:%S %z"),
+                    "system": f"{system_name()} {system_version()}",
                     "retention_days": days,
                     "environment": {
                         "os": py_platform.system(),
@@ -661,7 +694,7 @@ def export_logs_zip(
                         "machine": py_platform.machine(),
                         "python_version": py_platform.python_version(),
                     },
-                    "privacy_note": "不包含账号 Cookie、登录态文件、浏览器配置目录及账号昵称",
+                    "privacy_note": "不包含账号 Cookie、登录态文件与浏览器配置目录；文字里的账号昵称已隐去，失败截图里可能看得到账号页面",
                     "account_count": len(account_health),
                     "accounts": account_health,
                     "included_log_files": included_files,

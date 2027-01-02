@@ -30,6 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 
 from sadou import __version__
 from sadou.account_locks import AccountBusyError, AccountLockManager
+from sadou.adapters._engine_loader import load_engine_module
 from sadou.adapters.sau_adapter import SauAdapter
 from sadou.browser import (
     BROWSER_INSTALL_LINKS,
@@ -509,6 +510,12 @@ async def run_account_check(
                     )
                 )
             )
+            if online and not ok and error_code == "auth_required":
+                login_check = load_engine_module("utils.login_check")
+                if login_check.window_confirmed_recently(account["profile_dir"]):
+                    # 按“没查清”处理，保留原来的状态
+                    error_code = "network"
+                    message = f"后台检测没认出登录，但最近一天打开的后台窗口里是登录着的，账号状态不变（{message}）"
         except Exception as exc:
             ok = False
             tb = traceback.format_exc()
@@ -663,6 +670,17 @@ async def run_account_check(
                 ok = False
                 health_status = "auth_required"
                 message = str(id_res.get("message") or "检测到账号身份异常，已暂停任务")
+                # 上面那条日志写的是“登录态校验通过”，不补这一条就看不出账号为什么还要重新登录
+                _safe_append_system_log(
+                    request,
+                    level="warning",
+                    category="account_check",
+                    action="check_account_identity",
+                    platform=account["platform"],
+                    account_id=account_id,
+                    error_code="platform_risk" if id_res.get("identity_changed") else "auth_required",
+                    message=message,
+                )
             else:
                 health_status = "ok"
         elif _is_inconclusive(error_code, message, cancelled=cancelled_flag):

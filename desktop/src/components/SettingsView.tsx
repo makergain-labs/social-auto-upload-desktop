@@ -289,6 +289,7 @@ export function SettingsView({
   const [newWebhookName, setNewWebhookName] = useState("");
   const [newWebhookUrl, setNewWebhookUrl] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [exportedLogs, setExportedLogs] = useState<{ filename: string; revealed: boolean } | null>(null);
   const [lastDeletedWebhook, setLastDeletedWebhook] = useState<WebhookTarget | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
@@ -364,6 +365,7 @@ export function SettingsView({
   };
 
   const showNotice = useCallback((msg: string) => {
+    setExportedLogs(null);
     setNotice(msg);
     if (noticeTimerRef.current !== null) {
       window.clearTimeout(noticeTimerRef.current);
@@ -372,6 +374,16 @@ export function SettingsView({
       setNotice(null);
       noticeTimerRef.current = null;
     }, 4000);
+  }, []);
+
+  // 文件位置要留着给人看，不像普通提示那样几秒后消失
+  const showExportedLogs = useCallback((filename: string, revealed: boolean) => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+    setNotice(null);
+    setExportedLogs({ filename, revealed });
   }, []);
 
   useEffect(() => {
@@ -662,7 +674,7 @@ export function SettingsView({
       </div>
 
       <AnimatePresence initial={false}>
-        {notice && (
+        {(notice || exportedLogs) && (
           <motion.div
             key="settings-notice"
             initial={{ opacity: 0, y: -6 }}
@@ -671,7 +683,25 @@ export function SettingsView({
             transition={MOTION_TRANSITIONS.disclosure}
             className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2 text-xs text-foreground shadow-2xs"
           >
-            <span>{notice}</span>
+            {exportedLogs ? (
+              <span>
+                日志包已保存到{" "}
+                <button
+                  type="button"
+                  className="break-all rounded-sm font-medium underline underline-offset-2 hover:text-primary"
+                  onClick={() =>
+                    void sauApi
+                      .revealLogsExport()
+                      .catch((err) => showNotice(err instanceof Error ? err.message : String(err)))
+                  }
+                >
+                  下载 / {exportedLogs.filename}
+                </button>
+                {exportedLogs.revealed ? "，已在文件夹中选中" : "，点文件名打开所在文件夹"}
+              </span>
+            ) : (
+              <span>{notice}</span>
+            )}
             <div className="flex items-center gap-2">
               {lastDeletedWebhook && (
                 <Button
@@ -690,6 +720,7 @@ export function SettingsView({
                 aria-label="关闭提示"
                 onClick={() => {
                   setNotice(null);
+                  setExportedLogs(null);
                   setLastDeletedWebhook(null);
                 }}
                 className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -1266,6 +1297,7 @@ export function SettingsView({
           initialAccountId={initialLogAccountId}
           onClearInitialAccount={onClearInitialLogAccount}
           onNotice={showNotice}
+          onExported={showExportedLogs}
         />
       )}
 
